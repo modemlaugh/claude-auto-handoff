@@ -1,0 +1,458 @@
+#!/usr/bin/env bash
+# tests for how bin/test-auto-handoff-mutations.sh scores a mutated copy
+# and how it runs its copies. hermetic: a fixture mod with two
+# test files, a fixture mutation list (AUTO_HANDOFF_MUTATIONS) and a stub
+# `claude` first on PATH, all under one mktemp dir; the real mod and `claude
+# plugin test` are never run. each fixture mutation writes a mark into the
+# copy, and the stub prints, for each test file the copy holds, the results
+# that mark stands for, under the file's name, as the real runner does. the
+# stub logs each run it makes (the copy, its mark, its test files, and how
+# many runs were going at once), so a case can check which way the gate ran a
+# copy, not only what it said. MUTS overrides the script under test (a
+# baseline run against an older copy).
+
+set -u
+cd "$(dirname "$0")/.." || exit 1
+MUTS="${MUTS:-bin/test-auto-handoff-mutations.sh}"
+# the gate's own settings are what these cases test: each case sets the
+# ones it needs, so a caller's are cleared, or the "no list named" case
+# would run the caller's list.
+unset AUTO_HANDOFF_MUTATIONS AUTO_HANDOFF_MOD MUTATION_TMP MUTATION_JOBS
+WORK=$(mktemp -d) || exit 1
+trap 'rm -r "$WORK"' EXIT
+fails=0
+
+mkdir -p "$WORK/mod/hooks" "$WORK/mod/tests" "$WORK/stub"
+mark() { printf "const MARK = '%s'\n" "$1" >"$WORK/mod/hooks/register.ts"; }
+mark none
+: >"$WORK/mod/tests/a.test.ts"
+: >"$WORK/mod/tests/b.test.ts"
+: >"$WORK/mod/tests/harness.ts"
+
+# the stub: `claude plugin test <dir>`. a.test.ts holds "suite > guard one"
+# to "guard six" and "dup > same"; b.test.ts holds "other > elsewhere" and
+# "dup > same". a mark that stands for a load failure prints the load line
+# after each test it fails, the named one included where it fails. the
+# timeout line is the real runner's text. "worker-dies" kills the stub's
+# parent: in the gate's design that is the background process running one
+# copy, so its verdict is never written; if the parent were the gate itself,
+# the case fails loudly (exit 137), never falsely green. "edit-source"
+# changes the mark in the fixture mod itself (STUB_MOD) mid-run.
+cat >"$WORK/stub/claude" <<'EOF'
+#!/usr/bin/env bash
+dir=$3
+mark=$(sed -n "s/^const MARK = '\(.*\)'$/\1/p" "$dir/hooks/register.ts")
+files=$(cd "$dir" && find . -name '*.test.ts' |sed 's|^\./||' |sort)
+nfiles=$(printf '%s\n' "$files" |grep -c .)
+mkdir -p "$STUB_STATE/running"
+mkdir "$STUB_STATE/running/$$"
+trap 'rmdir "$STUB_STATE/running/$$"' EXIT
+at_once=$(find "$STUB_STATE/running" -mindepth 1 -maxdepth 1 |wc -l |tr -d ' ')
+printf '%s\t%s\t%s\t%s\n' "${dir##*/}" "$mark" "$(printf '%s' "$files" |tr '\n' ' ')" "$at_once" >>"$STUB_STATE/log"
+case "$mark" in
+  slow) sleep 0.4 ;;
+  slow-other) sleep 0.3 ;;
+  worker-dies) kill -9 "$PPID"; exit 1 ;;
+  nofail) echo 'error: the runner stopped'; exit 1 ;;
+  edit-source)
+    sed "s/'none'/'pass'/" "$STUB_MOD/hooks/register.ts" >"$STUB_STATE/edited.ts"
+    mv "$STUB_STATE/edited.ts" "$STUB_MOD/hooks/register.ts" ;;
+esac
+load="  HooksError: fixture: hooks module did not load: $dir/hooks/register.ts, compiled line 1"
+titles() { # the tests in a file
+  case "$1" in
+    tests/a.test.ts) printf '%s\n' 'suite > guard one' 'suite > guard two' 'suite > guard three' \
+      'suite > guard four' 'suite > guard five' 'suite > guard six' 'dup > same' ;;
+    tests/b.test.ts) printf '%s\n' 'other > elsewhere' 'dup > same' ;;
+  esac
+}
+failing() { # the tests the mark fails in a file
+  case "$mark:$1" in
+    control-fails:tests/a.test.ts|caught:tests/a.test.ts|slow:tests/a.test.ts|edit-source:tests/a.test.ts) echo 'suite > guard one' ;;
+    loadfail-other:tests/a.test.ts|loadfail-otherfile:tests/a.test.ts|timeout-*:tests/a.test.ts) echo 'suite > guard one' ;;
+    loadfail-named:tests/a.test.ts) echo 'suite > guard two' ;;
+    loadfail-*:tests/b.test.ts|other:tests/b.test.ts|slow-other:tests/b.test.ts) echo 'other > elsewhere' ;;
+    unmapped-caught:tests/a.test.ts) echo 'nowhere > test' ;;
+    dup-caught:tests/b.test.ts) echo 'dup > same' ;;
+    alone-fails:tests/a.test.ts) [ "$nfiles" -eq 1 ] && echo 'suite > guard one' ;;
+  esac
+}
+loads() { # the mark's failures in a file come with a load failure
+  case "$mark:$1" in
+    loadfail-named:*|loadfail-other:*|loadfail-otherfile:tests/b.test.ts) return 0 ;;
+  esac
+  return 1
+}
+timedout() { # the mark's failure ran out of time
+  case "$mark" in
+    timeout-always) return 0 ;;
+    timeout-alone) [ "$nfiles" -eq 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+any=0
+for f in $files; do
+  printf '\n%s:\n' "$f"
+  bad=$(failing "$f")
+  all=$( { titles "$f"; printf '%s\n' "$bad"; } |awk 'NF && !seen[$0]++')
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    if printf '%s\n' "$bad" |grep -qxF -- "$t"; then
+      echo "(fail) $t [1.00ms]"
+      if timedout; then echo '  Error: timed out after 5000 ms'; fi
+      if loads "$f"; then echo "$load"; fi
+      any=1
+    else
+      echo "(pass) $t [1.00ms]"
+    fi
+  done <<<"$all"
+done
+exit "$any"
+EOF
+chmod +x "$WORK/stub/claude"
+
+# score <name> <mutation lines> [<argument>...] — runs the script on the
+# fixture, with MUTATION_JOBS=$JOBS when JOBS is set; output in
+# $WORK/<name>.out, exit status in $code, the stub's log in $WORK/<name>.stub.
+# a gate that hangs (a pool that never frees a place) is stopped after 60 s
+# (exit 124) and fails the case, rather than hanging the suite.
+JOBS=
+score() {
+  local name=$1 lines=$2
+  shift 2
+  if [ -z "$lines" ]; then : >"$WORK/$name.list"; else printf '%s\n' "$lines" >"$WORK/$name.list"; fi
+  mkdir -p "$WORK/$name.stub"
+  timeout 60 env ${JOBS:+"MUTATION_JOBS=$JOBS"} PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/$name.stub" \
+    STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/$name.work" \
+    AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" bash "$MUTS" "$@" >"$WORK/$name.out" 2>&1
+  code=$?
+}
+
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1 ($2)"; fails=$((fails + 1)); }
+
+# ran_none <case> <name> — the last score ran the suite on no copy: none of the
+# outputs the stub writes is there
+ran_none() {
+  local outs
+  outs=$(find "$WORK/$2.work" -maxdepth 1 -name '*.out' 2>/dev/null)
+  if [ -n "$outs" ]; then fail "$1" "a suite ran: $(printf '%s' "$outs" |tr '\n' ' ')"; else pass "$1"; fi
+}
+
+# expect <case> <file> <line prefix> — the output holds a line starting so
+expect() {
+  if awk -v p="$3" 'index($0, p) == 1 { found = 1 } END { exit !found }' "$WORK/$2.out"; then
+    pass "$1"
+  else
+    fail "$1" "no line starting '$3': $(tr '\n' '|' <"$WORK/$2.out")"
+  fi
+}
+
+# exits <case> <want> — the last score's exit status
+exits() {
+  if [ "$code" = "$2" ]; then pass "$1"; else fail "$1" "exit $code, want $2"; fi
+}
+
+# the stub's log: one line per run, "<copy>\t<mark>\t<test files>\t<runs at once>"
+log() { cat "$WORK/$1.stub/log" 2>/dev/null; }
+
+# ran <case> <name> <copy> <test files> — the stub ran <copy> holding exactly
+# <test files>
+ran() {
+  if log "$2" |awk -F'\t' -v c="$3" -v f="$4" '$1 == c && $3 == f { found = 1 } END { exit !found }'; then
+    pass "$1"
+  else
+    fail "$1" "no run of $3 with '$4': $(log "$2" |tr '\t\n' ' |')"
+  fi
+}
+
+# one_file_runs <case> <name> <test file> <i>... — each copy m<i> ran once on
+# its own, holding exactly <test file>: the line took the one-file way
+one_file_runs() {
+  local c=$1 nm=$2 f=$3 i missing=
+  shift 3
+  for i in "$@"; do
+    log "$nm" |awk -F'\t' -v c="m$i" -v f="$f" '$1 == c && $3 == f { found = 1 } END { exit !found }' ||
+      missing="$missing m$i"
+  done
+  if [ -z "$missing" ]; then pass "$c"; else fail "$c" "no one-file run of$missing: $(log "$nm" |tr '\t\n' ' |')"; fi
+}
+
+# never_ran <case> <name> <copy> — the stub never ran <copy>
+never_ran() {
+  if log "$2" |awk -F'\t' -v c="$3" '$1 == c { found = 1 } END { exit !found }'; then
+    fail "$1" "$3 ran: $(log "$2" |tr '\t\n' ' |')"
+  else
+    pass "$1"
+  fi
+}
+
+# mark_was <case> <name> <copy> <mark> — the stub ran <copy> with <mark> in it
+mark_was() {
+  if log "$2" |awk -F'\t' -v c="$3" -v m="$4" '$1 == c && $2 == m { found = 1 } END { exit !found }'; then
+    pass "$1"
+  else
+    fail "$1" "no run of $3 with mark $4: $(log "$2" |tr '\t\n' ' |')"
+  fi
+}
+
+# most_at_once <case> <name> <want> — the most runs the stub saw going at once
+most_at_once() {
+  local most
+  most=$(log "$2" |awk -F'\t' '$4 > m { m = $4 } END { print m + 0 }')
+  if [ "$most" = "$3" ]; then pass "$1"; else fail "$1" "at most $most at once, want $3"; fi
+}
+
+# full_runs_alone <case> <name> — each full-suite re-run (a copy named
+# m<i>.full) ran with no other run going, and there was one
+full_runs_alone() {
+  if log "$2" |awk -F'\t' '$1 ~ /\.full$/ { n++; if ($4 != 1) bad = 1 } END { exit !(n && !bad) }'; then
+    pass "$1"
+  else
+    fail "$1" "$(log "$2" |tr '\t\n' ' |')"
+  fi
+}
+
+# every_run_full <case> <name> — every run of the last score held both test
+# files, and there was one
+every_run_full() {
+  if log "$2" |awk -F'\t' '{ n++; if ($3 != "tests/a.test.ts tests/b.test.ts") bad = 1 } END { exit !(n && !bad) }'; then
+    pass "$1"
+  else
+    fail "$1" "$(log "$2" |tr '\t\n' ' |')"
+  fi
+}
+
+# file_controls <case> <name> — before the mutations, each test file ran
+# alone in an unmutated copy
+file_controls() {
+  local seen
+  seen=$(log "$2" |awk -F'\t' '$1 ~ /^control\./ && $2 == "none" { print $3 }' |sort -u |tr '\n' '|')
+  if [ "$seen" = "tests/a.test.ts|tests/b.test.ts|" ]; then pass "$1"; else fail "$1" "one-file controls: $seen"; fi
+}
+
+SIX="caught alone|suite > guard one|s/'none'/'caught'/
+caught with a load failure|suite > guard two|s/'none'/'loadfail-named'/
+load failure, named test not among the failures|suite > guard three|s/'none'/'loadfail-other'/
+survives|suite > guard four|s/'none'/'pass'/
+red elsewhere|suite > guard five|s/'none'/'other'/
+red with no failing test|suite > guard six|s/'none'/'nofail'/"
+
+score all "$SIX"
+expect "a copy caught by its named test alone is caught" all "caught    caught alone"
+expect "a copy that does not load is broken, though its named test failed" all "BROKEN    caught with a load failure:"
+expect "a copy that does not load is broken, whatever else failed" all "BROKEN    load failure, named test not among the failures:"
+expect "a copy that stays green survives" all "SURVIVED  survives:"
+expect "a copy red only elsewhere is missed" all "MISSED    red elsewhere:"
+expect "a copy red with no failing test is broken" all "BROKEN    red with no failing test:"
+expect "the summary counts every line not caught alone" all "mutations: 6; not caught by their own test: 5;"
+exits "any line not caught alone fails the gate" 1
+# the way each copy ran
+ran "a copy runs only its named test's file" all m1 "tests/a.test.ts"
+one_file_runs "every line of the list runs its one file first" all tests/a.test.ts 1 2 3 4 5 6
+never_ran "a copy caught in its own file is not run again" all m1.full
+ran "a copy not caught in its own file runs again on the full suite" all m5.full "tests/a.test.ts tests/b.test.ts"
+mark_was "the full-suite re-run is of the mutated copy, not a restored one" all m5.full other
+file_controls "each test file runs alone, unmutated, before the mutations" all
+
+score clean "caught alone|suite > guard one|s/'none'/'caught'/"
+expect "a list caught alone passes" clean "mutations: 1; not caught by their own test: 0;"
+exits "a list caught alone exits 0" 0
+
+# a test the control run did not print, or one printed in two files, has no
+# one file to run: the copy runs on the full suite, as the old gate did.
+score map "unmapped|nowhere > test|s/'none'/'unmapped-caught'/
+ambiguous|dup > same|s/'none'/'dup-caught'/"
+expect "a test the control did not run is caught on the full suite" map "caught    unmapped"
+expect "a test name in two files is caught on the full suite" map "caught    ambiguous"
+never_ran "a test the control did not run gets no one-file run" map m1
+never_ran "a test name in two files gets no one-file run" map m2
+ran "a test the control did not run runs on the full suite" map m1.full "tests/a.test.ts tests/b.test.ts"
+ran "a test name in two files runs on the full suite" map m2.full "tests/a.test.ts tests/b.test.ts"
+
+# the trade the gate takes: a load failure that shows only in another file is not
+# seen by the one-file run. --full-suite, the old gate, still sees it.
+score trade "trade|suite > guard one|s/'none'/'loadfail-otherfile'/"
+expect "the trade: a load failure only in another file is caught in the one-file run" trade "caught    trade"
+exits "the trade: the one-file run passes it" 0
+one_file_runs "the trade: the line ran its one file" trade tests/a.test.ts 1
+score tradefull "trade|suite > guard one|s/'none'/'loadfail-otherfile'/" --full-suite
+expect "the trade: --full-suite calls it broken, as the old gate did" tradefull "BROKEN    trade:"
+exits "the trade: --full-suite fails it" 1
+
+# a catch by a timeout is run again alone, on the full suite; a catch by a
+# timeout there too is not a catch. --full-suite keeps the old rule.
+JOBS=2 score timeout "timeout alone|suite > guard one|s/'none'/'timeout-alone'/
+timeout always|suite > guard one|s/'none'/'timeout-always'/"
+expect "a catch by a timeout, caught when run alone, is caught" timeout "caught    timeout alone"
+expect "a catch by a timeout also when run alone is not a catch" timeout "TIMEOUT   timeout always:"
+expect "a catch by a timeout counts against the gate" timeout "mutations: 2; not caught by their own test: 1;"
+exits "a catch by a timeout also when run alone fails the gate" 1
+ran "a catch by a timeout runs again on the full suite" timeout m1.full "tests/a.test.ts tests/b.test.ts"
+one_file_runs "a catch by a timeout came from the one-file run" timeout tests/a.test.ts 1 2
+score timeoutfull "timeout always|suite > guard one|s/'none'/'timeout-always'/" --full-suite
+expect "--full-suite counts a catch by a timeout, and flags it" timeoutfull "caught    timeout always (by a timeout"
+exits "--full-suite passes a catch by a timeout" 0
+
+# --full-suite is the old gate: every test file, one copy at a time, and no
+# one-file control.
+JOBS=2 score allfull "$SIX" --full-suite
+expect "--full-suite: caught alone" allfull "caught    caught alone"
+expect "--full-suite: broken, named test failed" allfull "BROKEN    caught with a load failure:"
+expect "--full-suite: broken, named test not failed" allfull "BROKEN    load failure, named test not among the failures:"
+expect "--full-suite: survived" allfull "SURVIVED  survives:"
+expect "--full-suite: missed" allfull "MISSED    red elsewhere:"
+expect "--full-suite: broken, no failing test" allfull "BROKEN    red with no failing test:"
+expect "--full-suite: the summary" allfull "mutations: 6; not caught by their own test: 5;"
+exits "--full-suite: exits 1" 1
+every_run_full "--full-suite runs every copy on every test file" allfull
+most_at_once "--full-suite runs one copy at a time, whatever MUTATION_JOBS says" allfull 1
+
+# a test file that fails alone, unmutated, would make its copies' failures
+# mean nothing: the run stops before any mutation.
+mark alone-fails
+score alonectl "caught alone|suite > guard one|s/'alone-fails'/'caught'/"
+expect "a test file that fails alone, unmutated, stops the run" alonectl "CONTROL FAILED"
+exits "a test file that fails alone exits 3" 3
+never_ran "no mutation runs after a failed one-file control" alonectl m1
+mark none
+
+# MUTATION_JOBS copies run at once, no more; the full-suite re-runs wait until
+# no other copy runs.
+JOBS=2 score pool "slow 1|suite > guard one|s/'none'/'slow'/
+slow 2|suite > guard one|s/'none'/'slow'/
+slow 3|suite > guard one|s/'none'/'slow'/
+slow 4|suite > guard one|s/'none'/'slow'/
+slow 5|suite > guard one|s/'none'/'slow'/
+slow 6|suite > guard one|s/'none'/'slow'/"
+expect "slow copies are each caught" pool "mutations: 6; not caught by their own test: 0;"
+most_at_once "MUTATION_JOBS=2 runs two copies at once, no more" pool 2
+one_file_runs "slow copies each ran their one file" pool tests/a.test.ts 1 2 3 4 5 6
+JOBS=3 score pool3 "slow 1|suite > guard one|s/'none'/'slow'/
+slow 2|suite > guard one|s/'none'/'slow'/
+slow 3|suite > guard one|s/'none'/'slow'/
+slow 4|suite > guard one|s/'none'/'slow'/
+slow 5|suite > guard one|s/'none'/'slow'/
+slow 6|suite > guard one|s/'none'/'slow'/"
+most_at_once "MUTATION_JOBS=3 runs three copies at once, no more" pool3 3
+# two re-runs that each last long enough to overlap anything run beside them:
+# they must run one at a time, after the pool.
+JOBS=2 score drain "red elsewhere 1|suite > guard five|s/'none'/'slow-other'/
+red elsewhere 2|suite > guard five|s/'none'/'slow-other'/
+slow 1|suite > guard one|s/'none'/'slow'/
+slow 2|suite > guard one|s/'none'/'slow'/
+slow 3|suite > guard one|s/'none'/'slow'/
+slow 4|suite > guard one|s/'none'/'slow'/"
+expect "a re-run copy is still scored" drain "MISSED    red elsewhere 1:"
+expect "a second re-run copy is still scored" drain "MISSED    red elsewhere 2:"
+ran "the first re-run is on the full suite" drain m1.full "tests/a.test.ts tests/b.test.ts"
+ran "the second re-run is on the full suite" drain m2.full "tests/a.test.ts tests/b.test.ts"
+full_runs_alone "full-suite re-runs run one at a time, after every other copy" drain
+
+# every copy comes from one snapshot taken at the start: an edit to the mod
+# during the run reaches no copy. the first copy's run changes the mod's
+# mark, so a second copy made from the mod would no longer take its
+# mutation.
+JOBS=1 score snapshot "edits the mod|suite > guard one|s/'none'/'edit-source'/
+caught alone|suite > guard one|s/'none'/'caught'/"
+expect "a copy made after the mod changed is still made from the snapshot" snapshot "caught    caught alone"
+exits "an edit to the mod during the run changes no verdict" 0
+mark none
+
+# a line that no longer applies is an ERROR in a run with suites too, and it
+# counts against the gate.
+score drift "caught alone|suite > guard one|s/'none'/'caught'/
+drifted|suite > guard two|s/'gone'/'caught'/"
+expect "a line that does not apply is an error in a full run" drift "ERROR     drifted: the mutation did not apply"
+expect "a line that does not apply counts against the gate" drift "mutations: 2; not caught by their own test: 1;"
+exits "a line that does not apply fails the gate" 1
+
+# MUTATION_JOBS must be a whole number from 1: anything else is a setup error.
+for j in 0 abc -1 2x; do
+  JOBS=$j score "jobs$j" "caught alone|suite > guard one|s/'none'/'caught'/"
+  expect "MUTATION_JOBS=$j is named as the setup error" "jobs$j" "bad MUTATION_JOBS"
+  exits "MUTATION_JOBS=$j exits 2" 2
+  ran_none "MUTATION_JOBS=$j runs no suite" "jobs$j"
+done
+JOBS=
+
+# a copy whose run leaves no verdict is an error, never a pass, and the
+# copies after it still run. a verdict left in the work dir by an earlier run
+# is not read as this run's.
+score dies "worker dies|suite > guard one|s/'none'/'worker-dies'/
+caught alone|suite > guard one|s/'none'/'caught'/"
+expect "a copy whose run left no verdict is an error" dies "ERROR     worker dies:"
+expect "the copies after it still run" dies "caught    caught alone"
+expect "a copy with no verdict counts against the gate" dies "mutations: 2; not caught by their own test: 1;"
+exits "a copy with no verdict fails the gate" 1
+one_file_runs "both copies ran their one file" dies tests/a.test.ts 1 2
+score stale "worker dies|suite > guard one|s/'none'/'caught'/"
+expect "the first run of the same work dir is caught" stale "caught    worker dies"
+score stale "worker dies|suite > guard one|s/'none'/'worker-dies'/"
+expect "a verdict left by an earlier run is not read" stale "ERROR     worker dies:"
+exits "a verdict left by an earlier run does not pass the gate" 1
+
+# a list with no line to run checks nothing: a setup error, never a pass.
+# the cases: an empty file, and one of blank lines.
+score empty ""
+expect "an empty list is a setup error" empty "NO MUTATIONS"
+exits "an empty list exits 2" 2
+score blank "
+
+"
+expect "a list of blank lines is a setup error" blank "NO MUTATIONS"
+exits "a list of blank lines exits 2" 2
+
+# the list is a file. named by AUTO_HANDOFF_MUTATIONS, or the mod's own.
+mkdir -p "$WORK/missing.stub"
+PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/missing.stub" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/missing.work" \
+  AUTO_HANDOFF_MUTATIONS="$WORK/no-such.list" bash "$MUTS" >"$WORK/missing.out" 2>&1
+code=$?
+expect "a list file that is not there is a setup error" missing "no mutation list at $WORK/no-such.list"
+exits "a list file that is not there exits 2" 2
+printf '%s\n' "caught alone|suite > guard one|s/'none'/'caught'/" >"$WORK/mod/tests/mutations.txt"
+mkdir -p "$WORK/default.stub"
+PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/default.stub" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/default.work" \
+  bash "$MUTS" >"$WORK/default.out" 2>&1
+code=$?
+expect "with no list named, the mod's tests/mutations.txt runs" default "mutations: 1; not caught by their own test: 0;"
+exits "with no list named, the mod's list passes" 0
+
+# --apply-only prepares each copy and runs no suite: a line that no longer
+# changes the file is an error, a line that does is counted.
+score apply "caught alone|suite > guard one|s/'none'/'caught'/
+drifted|suite > guard two|s/'gone'/'caught'/
+survives|suite > guard four|s/'none'/'pass'/" --apply-only
+expect "apply-only names a line that no longer applies" apply "ERROR     drifted: the mutation did not apply"
+expect "apply-only counts the lines" apply "checked: 3; not applying: 1"
+exits "apply-only with a line that does not apply exits 1" 1
+ran_none "apply-only runs no suite, not even on a copy that would survive" apply
+score applied "caught alone|suite > guard one|s/'none'/'caught'/" --apply-only
+exits "apply-only with every line applying exits 0" 0
+score wrong "caught alone|suite > guard one|s/'none'/'caught'/" --check
+exits "an option the gate does not know is a setup error" 2
+
+# the gate takes one option at most: a second argument is refused, never
+# dropped.
+score extra "caught alone|suite > guard one|s/'none'/'caught'/" --apply-only --check
+expect "an option after --apply-only is refused" extra "usage:"
+exits "an option after --apply-only exits 2" 2
+ran_none "a refused option runs no suite" extra
+score second "caught alone|suite > guard one|s/'none'/'caught'/" "" --check
+expect "an option after an empty first argument is refused" second "usage:"
+exits "an option after an empty first argument exits 2" 2
+ran_none "the refused second argument runs no suite" second
+score both "caught alone|suite > guard one|s/'none'/'caught'/" --full-suite --apply-only
+expect "--full-suite and --apply-only together are refused" both "usage:"
+exits "--full-suite and --apply-only together exit 2" 2
+
+mark control-fails
+score control "caught alone|suite > guard one|s/'control-fails'/'caught'/"
+expect "a control that fails stops the run" control "CONTROL FAILED"
+exits "a control that fails exits 3" 3
+score applycontrol "caught alone|suite > guard one|s/'control-fails'/'caught'/" --apply-only
+exits "apply-only runs no control" 0
+ran_none "apply-only leaves no control output" applycontrol
+
+echo "fails: $fails"
+[ "$fails" -eq 0 ]

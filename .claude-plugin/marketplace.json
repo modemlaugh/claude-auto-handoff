@@ -1,0 +1,16 @@
+{
+  "name": "claude-auto-handoff",
+  "owner": {
+    "name": "modemlaugh"
+  },
+  "metadata": {
+    "description": "auto-handoff: Claude hands its own Claude Code session off to a fresh context, by a clear or a compaction, with a continuation prompt it wrote."
+  },
+  "plugins": [
+    {
+      "name": "auto-handoff",
+      "source": "./handoff",
+      "description": "Claude hands its own session off: compact with a retention hint, then continue with a prompt it wrote"
+    }
+  ]
+}
