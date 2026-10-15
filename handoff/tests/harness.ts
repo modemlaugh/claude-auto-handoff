@@ -430,9 +430,10 @@ export function command($: Engine, args: string, origin: PromptOrigin = OPERATOR
 
 // the operator types /handoff: the handoff skill run as a slash command. the
 // engine queues a command until the session is idle, so the turn it starts
-// begins after it.
-export function typed($: Engine, origin: PromptOrigin = OPERATOR, args = '') {
-  return $.command.run({ command: 'handoff', args, origin, presentation: PRESENTATION })
+// begins after it. installed from a marketplace, the skill's command is
+// name-prefixed (auto-handoff:handoff), and typing /handoff runs that name.
+export function typed($: Engine, origin: PromptOrigin = OPERATOR, args = '', name = 'handoff') {
+  return $.command.run({ command: name, args, origin, presentation: PRESENTATION })
 }
 
 // a prompt as the engine raises it: typed while idle, or over a running turn.

@@ -1063,6 +1063,12 @@ async function operatorAsked($: EngineInterface): Promise<boolean> {
 // binds it), even when it was typed over a running turn. set before next(e):
 // that turn may begin inside it. /handoff clear and /handoff compact name the
 // shape; a bare /handoff, or any other word, leaves it to claude.
+// the skill's command has two names: `handoff` where the plugin loads from a
+// folder in ~/.claude/skills/, and `auto-handoff:handoff` where it is
+// installed from a marketplace, which prefixes a plugin's skills with its
+// name; typing /handoff runs the prefixed one there (measured live, Claude
+// Code 2.1.300).
+const HANDOFF_COMMANDS = ['handoff', 'auto-handoff:handoff'] as const
 const grantFromCommand: Hook<'command.run'> = async ($, e, next) => {
   if (OPERATOR.has(e.origin.kind)) {
     const word = e.args.trim().toLowerCase()
@@ -2689,7 +2695,7 @@ export const register: Register = on => {
   on('session.compact', anyCompaction)
   on('prompt.submit', promptEntering)
   on('session.append', { door: CARRIERS, message: { type: 'user' } }, carryOnRow)
-  on('command.run', { command: 'handoff' }, grantFromCommand)
+  on('command.run', { command: HANDOFF_COMMANDS }, grantFromCommand)
   on('turn.start', turnStarted)
   on('command.run', { command: 'auto-handoff' }, switchCommand)
   on('prompt.compose', switchLine)

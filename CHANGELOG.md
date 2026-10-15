@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 - 2026-10-15
+
+- Installed from a marketplace, the operator's `/handoff` now hands off with
+  auto-handoff off. A marketplace install names the skill's command
+  `auto-handoff:handoff`, and typing `/handoff` runs that name; the plugin
+  granted the handoff only to a command named `handoff`, so it refused the
+  operator's handoff there. It now grants it under either name.
+
 ## 0.1.0 - 2026-10-15
 
 The first release.

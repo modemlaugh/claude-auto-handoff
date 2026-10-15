@@ -126,6 +126,16 @@ it:
 > Install the auto-handoff plugin by following INSTALL.md in
 > https://github.com/modemlaugh/claude-auto-handoff
 
+Or install it from the repository's plugin marketplace:
+
+```
+claude plugin marketplace add modemlaugh/claude-auto-handoff
+claude plugin install auto-handoff@claude-auto-handoff
+```
+
+Installed this way, the skill's command is named `auto-handoff:handoff`;
+typing `/handoff` runs it.
+
 ## Troubleshooting
 
 - **`/auto-handoff` is not a known command after install:** the plugin did

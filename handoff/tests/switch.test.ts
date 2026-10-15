@@ -226,6 +226,20 @@ describe("the operator's /handoff", () => {
     }
   })
 
+  test('installed from a marketplace, the skill runs as auto-handoff:handoff: off, it lets the handoff through with its shape, from the operator only', async ($, on) => {
+    const seen = await session($, on, { off: true })
+    await typed($, OPERATOR, 'compact', 'auto-handoff:handoff')
+    const turnId = await begin($)
+    const result = await arm($, { shape: 'clear' })
+    expect(result.deny).toBeUndefined()
+    expect(String(result.result)).toContain('The operator named the shape: compact.')
+    await end($, turnId)
+    expect(seen.compacts).toEqual([OWN])
+    await typed($, { kind: 'plugin', name: 'other' }, '', 'auto-handoff:handoff')
+    await begin($)
+    expect((await arm($)).deny).toContain('Auto-handoff is off')
+  })
+
   test('/handoff typed over a running turn arms in the turn it starts, not in the running one', async ($, on) => {
     const seen = await session($, on, { off: true })
     const running = await begin($)
