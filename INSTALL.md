@@ -138,6 +138,9 @@ Tell the operator, in a few lines:
 - The plugin writes its state under `.claude/state/auto-handoff/` in each
   project; that folder holds its own `.gitignore`, so git ignores it.
 
+**Check:** the state you told the operator is the status line step 5
+printed, not a state you assumed.
+
 ## Update
 
 `<clone>` is the folder the link points at: `readlink ~/.claude/skills/handoff`

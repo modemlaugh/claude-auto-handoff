@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 - 2026-10-15
+
+- README gives the uninstall for a marketplace install, beside its install.
+- INSTALL.md's last step gets its check. The plugin's code is unchanged.
+
 ## 0.1.1 - 2026-10-15
 
 - Installed from a marketplace, the operator's `/handoff` now hands off with

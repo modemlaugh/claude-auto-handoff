@@ -1,6 +1,6 @@
 {
   "name": "auto-handoff",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Claude hands its own session off: compact with a retention hint, then continue with a prompt it wrote",
   "author": {
     "name": "Forrest Harding"

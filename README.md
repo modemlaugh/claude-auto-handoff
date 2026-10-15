@@ -134,7 +134,15 @@ claude plugin install auto-handoff@claude-auto-handoff
 ```
 
 Installed this way, the skill's command is named `auto-handoff:handoff`;
-typing `/handoff` runs it.
+typing `/handoff` runs it. To remove an install made this way:
+
+```
+claude plugin uninstall auto-handoff@claude-auto-handoff
+claude plugin marketplace remove claude-auto-handoff
+```
+
+The uninstall leaves Claude Code's cached copy of the plugin in
+`~/.claude/plugins/cache/claude-auto-handoff/`.
 
 ## Troubleshooting
 
