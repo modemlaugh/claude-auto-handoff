@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 - 2026-10-15
+
+- README's troubleshooting explains a compaction with no retention hint
+  after a long idle: it is Claude Code's own idle compaction, and the
+  setting that turns it off is named there.
+- The largest test files are split by behavior into smaller files, so the
+  mutation gate runs faster; the tests themselves are unchanged. The
+  plugin's code is unchanged.
+
 ## 0.1.2 - 2026-10-15
 
 - README gives the uninstall for a marketplace install, beside its install.

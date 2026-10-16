@@ -2,213 +2,11 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import {
-  CONTEXT, NEXT, HEADER, TELL, ROOT, FOLDER, SESSION_ID, FOLDER_IGNORE, session, begin, end, attempt, OPERATOR,
-  command, prompt, switchLine, EARLIER, use, note
-} from './harness'
-
-describe('context guidance', () => {
-  test('the line states the guidance for the window', async ($, on) => {
-    await session($, on)
-    const line = await switchLine($)
-    // what claude itself does, not a command only the operator can type.
-    expect(line).toContain(
-      'Auto-handoff is ON: you may hand off on your own. To hand off, load the handoff skill with the Skill tool and follow it.',
-    )
-    expect(line).not.toContain('/handoff')
-    expect(line).toContain('Around 400K tokens of context, a clean seam is a good time to hand off.')
-    expect(line).toContain('65% of the window (650K) is the ceiling')
-    expect(line).toContain("The operator's own requests for a handoff apply at any size.")
-    expect(line).not.toContain('fresh context')
-  })
-
-  test('a smaller window halves the guidance', async ($, on) => {
-    const seen = await session($, on)
-    seen.usage = { window: 200_000 }
-    const line = await switchLine($)
-    expect(line).toContain('Around 100K tokens of context')
-    expect(line).toContain('65% of the window (130K)')
-  })
-
-  test('off, the line says only the operator hands off, and to tell the operator past the ceiling', async ($, on) => {
-    await session($, on, { off: true })
-    expect(await switchLine($)).toBe(
-      'Auto-handoff is OFF for this project: do not hand off on your own. The operator hands off by typing /handoff. ' +
-        `Past 65% of the window (650K), ${TELL}.`,
-    )
-  })
-
-  test('the floor is measured after a compaction, and the line shows it from the next one', async ($, on) => {
-    const seen = await session($, on)
-    await attempt($, seen)
-    seen.usage = { window: 1_000_000, tokens: 112_000, percent: 11 }
-    await begin($)
-    const before = await switchLine($)
-    await use($)
-    // the line stays the same within a context, so the prompt cache holds.
-    expect(await switchLine($)).toBe(before)
-    expect((await command($, 'status')).text).toContain('A fresh context here started at 112K.')
-    seen.usage = { window: 1_000_000, tokens: 400_000, percent: 40 }
-    await use($)
-    await attempt($, seen)
-    expect(await switchLine($)).toContain('A fresh context here starts around 112K tokens.')
-  })
-
-  test('a turn that ends with no tool call measures the floor too', async ($, on) => {
-    const seen = await session($, on)
-    await attempt($, seen)
-    seen.usage = { window: 1_000_000, tokens: 118_000, percent: 12 }
-    await end($, await begin($))
-    expect((await command($, 'status')).text).toContain('A fresh context here started at 118K.')
-  })
-
-  test('status shows the context against the guidance', async ($, on) => {
-    const seen = await session($, on)
-    seen.usage = { window: 1_000_000, tokens: 230_000, percent: 23 }
-    expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 230K of 1000K tokens (23%); around 400K, a clean seam is a good time ' +
-        'to hand off, and 65% (650K) is the ceiling.',
-    )
-  })
-
-  test('at 65% a main-thread tool result carries the reminder, once', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 640_000, percent: 64 }
-    expect(await note($)).toBeUndefined()
-    seen.usage = { window: 1_000_000, tokens: 655_000, percent: 65 }
-    expect(await note($)).toBe(
-      "You're at 65% context usage. If it makes sense to, hand off at the next clean seam: load the handoff skill " +
-        'with the Skill tool and follow it.',
-    )
-    expect(await note($)).toBeUndefined()
-  })
-
-  test('with auto-handoff off, the reminder says to tell the operator in plain words', async ($, on) => {
-    const seen = await session($, on, { off: true })
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    expect(await note($)).toBe(`You're at 66% context usage, and auto-handoff is off. In your next message, ${TELL}.`)
-  })
-
-  test('at 70% comes the last call, once', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    await note($)
-    seen.usage = { window: 1_000_000, tokens: 710_000, percent: 71 }
-    expect(await note($)).toBe(
-      "You're at 71% context usage: last call. An automatic compaction may come soon, and it keeps no retention hint. " +
-        'Hand off at the next clean seam: load the handoff skill with the Skill tool and follow it.',
-    )
-    expect(await note($)).toBeUndefined()
-  })
-
-  test('a jump past 70% gives the last call alone', async ($, on) => {
-    const seen = await session($, on, { off: true })
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 720_000, percent: 72 }
-    expect(await note($)).toBe(
-      "You're at 72% context usage: last call, and auto-handoff is off. An automatic compaction may come soon, " +
-        `and it keeps no retention hint. In your next message, ${TELL}.`,
-    )
-    seen.usage = { window: 1_000_000, tokens: 730_000, percent: 73 }
-    expect(await note($)).toBeUndefined()
-  })
-
-  test('the percent is worked out from the tokens when the engine gives none', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 668_000 }
-    expect(await note($)).toContain("You're at 66% context usage.")
-  })
-
-  test("a subagent's tool result carries no reminder", async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    expect(await note($, 'agent-1')).toBeUndefined()
-    expect(await note($)).toContain("You're at 66%")
-  })
-
-  test('a compaction re-arms the reminders', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    expect(await note($)).toContain("You're at 66%")
-    await $.session.compact({ trigger: 'manual', instructions: 'the operator ran /compact', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
-    expect(await note($)).toContain("You're at 66%")
-  })
-
-  test('the session ending re-arms the reminders', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    await note($)
-    await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
-    expect(await note($)).toContain("You're at 66%")
-  })
-
-  test('a summary computed ahead of time re-arms nothing', async ($, on) => {
-    const seen = await session($, on)
-    await begin($)
-    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
-    await note($)
-    await $.session.compact({ trigger: 'precompute', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
-    expect(await note($)).toBeUndefined()
-  })
-})
-
-describe('the guidance figure', () => {
-  // a fresh context here measured at `floor` tokens, then compacted again so
-  // the line shows it; the window stays `window` throughout.
-  async function measured($: Engine, seen: Seen, window: number, floor: number) {
-    seen.usage = { window }
-    await attempt($, seen)
-    seen.usage = { window, tokens: floor, percent: Math.floor((floor / window) * 100) }
-    await end($, await begin($))
-    await attempt($, seen)
-  }
-
-  test('a 200K window with a floor near 110K: the line and status hold the figure at the ceiling', async ($, on) => {
-    const seen = await session($, on)
-    await measured($, seen, 200_000, 110_000)
-    const line = await switchLine($)
-    expect(line).toContain('Around 130K tokens of context, a clean seam is a good time to hand off. 65% of the window (130K) is the ceiling')
-    expect(line).toContain('A fresh context here starts around 110K tokens.')
-    expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 200K tokens (55%); around 130K, a clean seam is a good time ' +
-        'to hand off, and 65% (130K) is the ceiling. A fresh context here started at 110K.',
-    )
-  })
-
-  test('a 1M window with a floor near 110K: the figure stays at 400K', async ($, on) => {
-    const seen = await session($, on)
-    await measured($, seen, 1_000_000, 110_000)
-    const line = await switchLine($)
-    expect(line).toContain('Around 400K tokens of context, a clean seam is a good time to hand off. 65% of the window (650K) is the ceiling')
-    expect(line).toContain('A fresh context here starts around 110K tokens.')
-    expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 1000K tokens (11%); around 400K, a clean seam is a good time ' +
-        'to hand off, and 65% (650K) is the ceiling. A fresh context here started at 110K.',
-    )
-  })
-
-  test('a 400K window with a floor near 110K: the line and status put the figure at the floor plus 100K', async ($, on) => {
-    const seen = await session($, on)
-    await measured($, seen, 400_000, 110_000)
-    const line = await switchLine($)
-    expect(line).toContain('Around 210K tokens of context, a clean seam is a good time to hand off. 65% of the window (260K) is the ceiling')
-    expect(line).toContain('A fresh context here starts around 110K tokens.')
-    expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 400K tokens (27%); around 210K, a clean seam is a good time ' +
-        'to hand off, and 65% (260K) is the ceiling. A fresh context here started at 110K.',
-    )
-  })
-})
+import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, FOLDER_IGNORE, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use } from './harness'
 
 // the session id after a /clear, which NEW_ID_AT_CLEAR gives.
 const CLEARED_ID = 'session-2'
+
 
 // the engine's session id: after a /clear, the conversation goes on under a
 // new one. a test plugin's scope is its own, so the ids are written here.
@@ -226,9 +24,11 @@ const NEW_ID_AT_CLEAR: Plugin = {
   },
 }
 
+
 // the session id after an in-session /resume, which RESUMES_ANOTHER gives:
 // the id of the session it returns to.
 const RESUMED_ID = 'session-0'
+
 
 // the engine's session id: after an in-session /resume, the conversation goes
 // on under the id of the session it returns to, but only once the SessionStart
@@ -248,9 +48,11 @@ const RESUMES_ANOTHER: Plugin = {
   },
 }
 
+
 // the session id after an in-session /branch, which BRANCHES gives: the new
 // branch's own id.
 const BRANCHED_ID = 'session-3'
+
 
 // the engine's session id: after an in-session /branch, the conversation goes
 // on under a new id, but only once the SessionStart "fork" hooks are done;

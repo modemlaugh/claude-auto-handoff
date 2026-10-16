@@ -156,6 +156,15 @@ The uninstall leaves Claude Code's cached copy of the plugin in
   loaded in the middle of a turn. Type `/handoff` again.
 - **A clear came out as a compact:** that is the fallback above. The
   plugin's log line says why.
+- **The session was compacted while you were away, with no retention
+  hint:** that is Claude Code's own idle compaction. A conversation of
+  200K tokens or more, left idle for about 54 minutes, is compacted before
+  its one-hour prompt cache expires, so your next message does not
+  reprocess it all. No handoff is armed then, so the plugin gives it no
+  retention hint. To keep the whole conversation instead, at the cost of
+  that reprocessing when you come back, set `"idleCompaction": false` in
+  settings.json; `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes its 200K
+  minimum. Both need Claude Code 2.1.290 or later.
 
 ## How it works
 

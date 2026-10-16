@@ -1,0 +1,165 @@
+// input queued at the crossing: a held retry settled by another armed turn.
+import { describe, expect, test } from 'claude-code/testing'
+import { OWN, HINT, SETTING, settingText, session, arm, begin, end, attempt, HOLD, flush, prompt, settle, retries, drain, ESC_NEXT, escNext, use, stop, typed } from './harness'
+describe('input queued at the crossing', () => {
+  const RETRY = 'Try the handoff again'
+
+  test("a retry held at a turn end is settled by the operator's Esc at the end of another turn armed in those seconds: it is never sent", async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    const first = await begin($)
+    await arm($)
+    await end($, first)
+    await flush($)
+    expect(retries(seen)).toEqual([])
+    const other = await begin($, 'a message from another session')
+    await arm($)
+    await end($, other, 'aborted')
+    await flush($)
+    await seen.clock.advance(HOLD)
+    await flush($)
+    await drain(seen)
+    expect(retries(seen)).toEqual([])
+  })
+
+  // each exit below ends another turn's handoff without a retry of its own,
+  // so it settles the retry held at the earlier turn end too.
+  test('a retry held at a turn end is settled when another turn armed in those seconds meets a context no compaction can bring under the window: it is never sent', async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    const first = await begin($)
+    await arm($)
+    await end($, first)
+    await flush($)
+    expect(retries(seen)).toEqual([])
+    seen.compact = 'too-long'
+    const other = await begin($, 'a message from another session')
+    await arm($)
+    await end($, other)
+    await settle($, () => seen.logs.some(line => line.startsWith('No prompt can enter this context')))
+    await seen.clock.advance(HOLD)
+    await flush($)
+    await drain(seen)
+    expect(seen.compacts).toEqual([OWN, OWN])
+    expect(seen.submits).toEqual([])
+  })
+
+  test('a retry held at a turn end is settled when another turn armed in those seconds fails after another session turned auto-handoff off: it is never sent', async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    const first = await begin($)
+    await arm($)
+    await end($, first)
+    await flush($)
+    expect(retries(seen)).toEqual([])
+    const other = await begin($, 'a message from another session')
+    await arm($)
+    // another session of the project turns it off while this compaction runs,
+    // after the turn end's own check: the operator's /auto-handoff off here
+    // would clear Claude's retry itself.
+    seen.during = async () => seen.files.set(SETTING, settingText(false))
+    await end($, other)
+    await settle($, () => seen.logs.some(line => line.endsWith("Auto-handoff is off, so Claude's own handoff is not retried.")))
+    await seen.clock.advance(HOLD)
+    await flush($)
+    await drain(seen)
+    expect(seen.compacts).toEqual([OWN, OWN])
+    expect(seen.submits).toEqual([])
+  })
+
+  test('a retry held at a turn end is settled when another turn armed in those seconds makes a second safety refusal in a row: only the message to stop is sent', async ($, on) => {
+    const seen = await session($, on)
+    const first = await begin($)
+    await arm($)
+    await end($, first, 'refusal')
+    await flush($)
+    expect(retries(seen)).toEqual([])
+    const other = await begin($, 'a message from another session')
+    await arm($)
+    await end($, other, 'refusal')
+    await flush($)
+    await seen.clock.advance(HOLD)
+    await settle($, () => seen.submits.length > 0)
+    await drain(seen)
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]).toContain('That makes a second safety refusal in a row, so stop retrying')
+  })
+
+  test('a retry held at a turn end is settled by Esc at the end of another turn armed in those seconds, before its compaction: it is never sent', { plugins: [ESC_NEXT] }, async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    const first = await begin($)
+    await arm($)
+    await end($, first)
+    await flush($)
+    expect(retries(seen)).toEqual([])
+    await escNext($, 'before')
+    const other = await begin($, 'a message from another session')
+    await arm($)
+    await end($, other)
+    await settle($, () => seen.fills.length > 0)
+    await seen.clock.advance(HOLD)
+    await flush($)
+    await drain(seen)
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.fills).toEqual([`/compact ${HINT}`])
+    expect(seen.submits).toEqual([])
+  })
+
+  for (const [answer, ending] of [['reject', 'fails'], ['skip', 'ends as a skip']] as const) {
+    test(`a retry held at a turn end is settled by Esc during the compaction of another turn armed in those seconds, which then ${ending}: it is never sent`, { plugins: [ESC_NEXT] }, async ($, on) => {
+      const seen = await session($, on, { compact: 'reject' })
+      const first = await begin($)
+      await arm($)
+      await end($, first)
+      await flush($)
+      expect(retries(seen)).toEqual([])
+      seen.compact = answer
+      await escNext($, 'during')
+      const other = await begin($, 'a message from another session')
+      await arm($)
+      await end($, other)
+      await settle($, () => seen.fills.length > 0)
+      await seen.clock.advance(HOLD)
+      await flush($)
+      await drain(seen)
+      expect(seen.compacts).toEqual([OWN, OWN])
+      expect(seen.logs.some(line => line.includes('was interrupted during compaction'))).toBe(true)
+      expect(seen.fills).toEqual([`/compact ${HINT}`])
+      expect(seen.submits).toEqual([])
+    })
+  }
+
+  test('a retry held at a turn end and sent from its timer is not given again as a note in the turn it starts', async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    await attempt($, seen)
+    await end($, await begin($, retries(seen)[0]))
+    await flush($)
+    // the second retry comes due while this turn runs, which makes no tool call.
+    const busy = await begin($, 'other work')
+    await seen.clock.advance(30_000)
+    await flush($)
+    await end($, busy)
+    await flush($)
+    await seen.clock.advance(HOLD)
+    await settle($, () => retries(seen).length > 1)
+    expect(retries(seen)).toHaveLength(2)
+    await begin($, retries(seen)[1])
+    expect(await use($)).not.toContain(RETRY)
+  })
+
+  test('a retry held at a turn end rides once on the turn that comes', async ($, on) => {
+    const seen = await session($, on, { compact: 'reject' })
+    await attempt($, seen)
+    await end($, await begin($, retries(seen)[0]))
+    await flush($)
+    const busy = await begin($, 'other work')
+    await seen.clock.advance(30_000)
+    await flush($)
+    await end($, busy)
+    await flush($)
+    await begin($, 'typed after the turn end')
+    const notes = [await use($)]
+    await seen.clock.advance(HOLD)
+    await flush($)
+    notes.push(await use($), await use($))
+    expect(notes.filter(note => note.includes(RETRY))).toHaveLength(1)
+    expect(retries(seen)).toHaveLength(1)
+  })
+})
