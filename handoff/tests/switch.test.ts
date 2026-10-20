@@ -1,7 +1,21 @@
 import { describe, expect, test } from 'claude-code/testing'
+import type { Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, session, arm, begin, end, command, typed, prompt, switchLine } from './harness'
+import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, session, arm, begin, end, command, typed, prompt, switchLine, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF } from './harness'
+
+// each write of the switch goes in the transcript. a test plugin's hooks run
+// apart from this file, so it spells its path out.
+const SWITCH_WRITES: Plugin = {
+  name: 'switch-writes',
+  tier: 'prepend',
+  register(on) {
+    on('fs.write', async ($, e, next) => {
+      if (e.path === '/projects/demo/.claude/state/auto-handoff/switch.json') await $.ui.log(`switch written: ${e.text.trim()}`)
+      return next(e)
+    })
+  },
+}
 describe('auto-handoff on and off', () => {
   test('it is on by default: claude may arm, and the prompt line says ON', async ($, on) => {
     await session($, on)
@@ -27,7 +41,7 @@ describe('auto-handoff on and off', () => {
 
   test('the setting persists in the project', async ($, on) => {
     await session($, on, { off: true })
-    expect((await command($, '')).text).toBe('Auto-handoff is OFF: Claude hands off only when you type /handoff.')
+    expect((await command($, '')).text).toBe('Auto-handoff is OFF: Claude hands off only when you type /handoff. ' + IDLE_UNDER_OFF + ' ' + AUTO_TARGET)
     await begin($)
     expect((await arm($)).deny).toContain('Auto-handoff is off')
   })
@@ -37,7 +51,7 @@ describe('auto-handoff on and off', () => {
     for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
       expect((await command($, 'off', origin)).text).toContain('Refused')
     }
-    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam.')
+    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET)
     expect((await command($, 'off', { kind: 'bridge' })).text).toBe('Auto-handoff is now OFF for this project: Claude hands off only when you type /handoff.')
   })
 
@@ -49,7 +63,7 @@ describe('auto-handoff on and off', () => {
   test('an unknown argument shows usage and changes nothing', async ($, on) => {
     await session($, on)
     expect((await command($, 'maybe')).text).toContain('Usage: /auto-handoff on|off|status')
-    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam.')
+    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET)
   })
 
   test('status shows a pending handoff', async ($, on) => {
@@ -57,7 +71,7 @@ describe('auto-handoff on and off', () => {
     await begin($)
     await arm($)
     expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. A handoff is armed (Claude started it); it runs when this turn ends.',
+      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET + ' A handoff is armed (Claude started it); it runs when this turn ends.',
     )
   })
 
@@ -94,9 +108,9 @@ describe('auto-handoff on and off', () => {
 describe('what the switch says', () => {
   test('each state is spelled out, so off never reads as the plugin being off', async ($, on) => {
     await session($, on)
-    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam.')
+    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET)
     expect((await command($, 'off')).text).toBe('Auto-handoff is now OFF for this project: Claude hands off only when you type /handoff.')
-    expect((await command($, 'status')).text).toBe('Auto-handoff is OFF: Claude hands off only when you type /handoff.')
+    expect((await command($, 'status')).text).toBe('Auto-handoff is OFF: Claude hands off only when you type /handoff. ' + IDLE_UNDER_OFF + ' ' + AUTO_TARGET)
     expect((await command($, 'on')).text).toBe(
       'Auto-handoff is now ON for this project: Claude may hand off on its own at a clean seam.',
     )
@@ -140,6 +154,34 @@ describe('the switch file for the status line', () => {
     const seen = await session($, on, { files: { [SETTING]: 'not a setting' }, store: { [BACKUP]: { enabled: false } } })
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: true })
+  })
+
+  // each read of the setting keeps the file right, and writes it only when
+  // it says something else, or is gone: the prompt path does no write for
+  // a switch that has not changed.
+  test('a read writes it only when it would change: a flip elsewhere, or a deleted file, shows at the next read', { plugins: [SWITCH_WRITES] }, async ($, on) => {
+    const seen = await session($, on)
+    const writes = () => seen.logs.filter(line => line.startsWith('switch written: '))
+    for (let i = 0; i < 3; i++) await switchLine($)
+    await command($, 'status')
+    expect(writes()).toEqual(['switch written: {"enabled":true}'])
+    // another session flips it: that session writes the setting.
+    seen.files.set(SETTING, settingText(false))
+    await switchLine($)
+    await switchLine($)
+    expect(shown(seen)).toEqual({ enabled: false })
+    expect(writes()).toHaveLength(2)
+    // a cleanup command deletes the switch.
+    seen.files.delete(SWITCH)
+    await switchLine($)
+    await switchLine($)
+    expect(shown(seen)).toEqual({ enabled: false })
+    expect(writes()).toHaveLength(3)
+    // a switch that does not read as the setting's is written over.
+    seen.files.set(SWITCH, 'not a switch')
+    await switchLine($)
+    expect(shown(seen)).toEqual({ enabled: false })
+    expect(writes()).toHaveLength(4)
   })
 
   test("the operator's flip writes it at once", async ($, on) => {

@@ -85,6 +85,62 @@ prompt box gets the next step when it is empty and nothing else will act on
 it. A copy of both prompts is saved when the
 handoff is armed, one per session, for the operator only.
 
+## The idle handoff
+
+Claude Code compacts a large session that has sat idle for about 54
+minutes, before its one-hour prompt cache expires. With auto-handoff on and
+the idle handoff on (the operator's `/auto-handoff idle on|off`, on by
+default), the module's `session.compact` hook answers that compaction with a
+skip, and submits a request to Claude: the operator is away; call the
+handoff tool now, shape compact, with no other work. The request's turn
+reads the warm cache once. Its handoff compacts at the turn's end with
+Claude's retention hint, in the idle compaction's place, and its
+continuation is not sent as a turn of its own: it comes with the next
+input, the operator's next message or a background task's notice if that
+comes first, whose row carries it as for any crossing. A failure is not
+retried, because a retry would start turns with the operator away; the
+conversation stays as it is. For the same reason an idle handoff that fails,
+that stops at the failure limit, or that is cancelled because auto-handoff
+was turned off only logs one line: Claude is not told, and the prompts are
+not handed back.
+
+The module tells the idle compaction from the others by its shape and by
+when it comes, read from Claude Code 2.1.303's code. The shape alone does
+not tell them apart. The idle compactor asks for a compaction with empty
+instructions, but the compaction it runs on hands the plugins none (that
+line reads the same in 2.1.301 and 2.1.302), so it reaches the hook as
+trigger `auto` with no instructions, as the compaction at the window's
+threshold does. In the mode that compacts when the operator returns, it is
+`precompute`, the summary computed ahead of time. What tells it apart is
+time. Claude Code's idle timer fires at the last activity plus a fraction
+of the time from then until the prompt cache expires: 0.9 by default, never
+under 0.5, and only for the one-hour cache. That the last activity is the
+last request, and the expiry that request plus one hour, is read from the
+fields' names; it fits a live idle compaction that came about 54 minutes
+after the last response. Read so, the timer fires 54 minutes after the last
+request by default, and never under 30. The threshold's compaction runs
+inside a turn, and a turn starts once its
+prompt is through the prompt hooks. So the module holds a compaction of that
+shape back only on the main conversation, with no turn running and no
+prompt on its way, after the main loop has been still for 20 minutes by the
+module's own clock: since the last prompt through its prompt hook, or the
+last main turn end. Before it has seen either, it lets the compaction run.
+Whenever it is unsure, the compaction runs: a missed idle handoff costs one
+summary without a hint, and a threshold compaction held back could stop a
+turn. It asks once per idle stretch: another turn ends the stretch, and a
+request that started no turn, or whose turn did not hand off, lets the next
+idle compaction run as Claude Code's own. Input that starts a turn ahead of
+the request (the operator back, a task's notice) ends the stretch, and the
+request with it: the module's prompt hook drops the request when Claude Code
+dequeues it, since a handoff then would compact a session that is not idle,
+and the next idle compaction asks again.
+
+Claude Code runs no idle compaction unless the account's usage-limit status
+is `allowed`, and the status leaves `allowed` once the 7-day window passes
+its warning threshold (75% when this was seen, on Claude Code 2.1.302). No hook sees a
+compaction that never starts, so the session then stays as it is, at its
+full size, until the status is `allowed` again.
+
 ## Who asked
 
 A handoff is the operator's when the operator typed `/handoff` and the
@@ -98,7 +154,63 @@ input: the terminal, a remote control client, or the owner's ping from Slack.
 own. Off denies Claude's own handoffs and cancels one already armed; the
 operator's `/handoff` always runs. The setting lives in the project's
 `.claude/state/auto-handoff/setting.json`, with a backup in the plugin's
-store, together with the context target (`/auto-handoff context-target`).
+store, together with a fixed context target (`/auto-handoff context-target
+<size>`). With no file, the backup decides; a backup the store cannot read
+counts as none, so the project is on and no hook fails for it.
+
+## The calibrated context target
+
+With no fixed target (`context-target auto`, the default), the plugin sets
+the figure in the system-prompt line itself, per project:
+
+- A `turn.step` hook counts each model request of the main conversation
+  once its response is whole: its token counts by type and model, and the
+  tools it calls. A subagent's requests are not counted.
+- At each crossing, the plugin keeps a record in its store: the figure the
+  line gave, where the context landed (the compaction's own count, or the
+  last request's size for a clear), the requests and their tokens, the
+  growth per request, the prep (from the first request of the arming turn
+  that loaded the handoff skill or called the handoff tool; the whole turn
+  for the operator's `/handoff`), the compaction's own usage, the shape,
+  and a mark when the idle request started the handoff.
+  The next context's first request adds the floor (its size) and starts the
+  recovery, which runs until the first request that edits a file or
+  commits. The store keeps the last 20 records.
+- At that first request, the figure is worked out again: per request, a
+  context that lands at T costs a + b(F + T)/2 + Hg/(T − F) (a the base
+  cost, b the carrying price of a cache read, F the floor, H a handoff's
+  cost, g the growth per request), cheapest at F + √(2Hg/b). The figure is
+  the smallest T within 2% of the cheapest, less the median gap between the
+  figure in force and where handoffs land, rounded to 1K and held between
+  the latest floor plus 100K and 65% of the window; where the floor plus
+  100K is past 65% of the window (a 200K window and a floor over 30K), 65%
+  of the window wins. F and H mix the shapes by how often the project uses
+  each. It engages at 5 records. The gap's median leaves out the idle
+  handoffs, which land where the context stood when the session went idle,
+  not past the figure; they count toward everything else. With no other
+  handoff among the last 20, no gap is subtracted. A record kept before
+  idle handoffs were marked has no mark, and counts toward the gap.
+- Each context takes the project's figure when it starts: at a compaction,
+  or else at its first read (after a clear, and in a new session), before
+  its first request. So the figure changes only when a new context starts:
+  a figure worked out at a handoff applies from the next context, after the
+  next handoff or any other compaction or clear.
+- Tokens are weighed per model against one input token: list prices,
+  parsed strictly from the pricing page's markdown, with a dated snapshot
+  shipped. A refresh keeps each model the page no longer lists at the price
+  the stored prices had, else the snapshot's, so a retired model that the
+  records or a session still name never holds the calibration; metrics names
+  where each such price came from. A request's model id is read as the
+  page names the model: without its provider's prefix, version suffix or
+  date, and with the family first, so a legacy id such as
+  `claude-3-5-haiku-20241022` finds the price of Claude Haiku 3.5. On a
+  subscription (a rate-limit window other than a gateway's spend limit), a
+  cache read counts at 0.28 of its list price, the share measured on Opus
+  5.5 against a subscription's usage meter. A cache write is priced at the
+  1-hour rate: a request's usage does not split it by lifetime.
+
+Whether `turn.step` reports every main-thread request with its usage, as
+the plugin API's types say, has not been measured in a live session.
 
 ## The context gauge
 
@@ -110,22 +222,23 @@ them. They count the input of the last response, so a compaction or a clear
 leaves no reading until the next response; the gauge then says there is no
 reading, never the old figure.
 
-The guidance in the system prompt (around 400K tokens or the operator's
-target, 65% of the window as the ceiling) moves only with the switch, the
-target, the model and a compaction, so it keeps the prompt cache within a
-context. Once the module has measured where a fresh context starts, the
+The guidance in the system prompt (around the calibrated figure, 400K tokens
+until there is one, or the operator's fixed target; 65% of the window as the
+ceiling) moves only with the switch, the target, the model and a compaction,
+so it keeps the prompt cache within a context. Once the module has measured where a fresh context starts, the
 figure is at least that plus 100K, and never past the ceiling.
 
 ## Claude Code behaviors the plugin relies on
 
 These are not in Claude Code's documentation. Each was seen live on Claude
-Code 2.1.29x on macOS. Two have a canary, a live check to run after a Claude
-Code update; the rest are modeled in the unit tests, so a change in Claude
-Code would show only in live use.
+Code 2.1.29x or 2.1.30x on macOS. Three have a canary, a live check to run
+after a Claude Code update; the rest are modeled in the unit tests, so a
+change in Claude Code would show only in live use.
 
 | Behavior | What the plugin does with it | What watches it |
 |---|---|---|
 | A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to run the canary; a turn that goes on anyway after an arm is noted in the transcript and in `.claude/state/auto-handoff/goal-path.jsonl`. |
+| A subagent's run is a turn of its own: its `turn.start`, with `agentId` set, reaches a plugin inside the main turn, for a background subagent and a foreground one; a background one's `turn.complete` may come after the main turn's. A `/goal`'s check that sends Claude back starts no turn and ends none: the main turn keeps one id. | Takes only a main turn's start as the running turn, so a handoff armed after a subagent started crosses at the main turn's end. If a handoff is dropped at a turn end where the goal's check was set aside for it, tells Claude, so the goal's run goes on. | `bin/canary-goal-path.sh --send-back`, and the unit tests (`goal.test.ts`) |
 | The transcript holds goal records (`"attachment":{"type":"goal_status"...}`) with the goal's condition and state. | Reads the latest one at a clear, to set a live goal again. An unknown shape, or a transcript it cannot read, makes the handoff compact instead. | `bin/canary-goal-record.sh` |
 | Input queued as a turn ends is dequeued at that turn end, ahead of a plugin's compaction, and `$.session.compact` then rejects with "a turn is in flight". | Holds the handoff over to the end of the turn that won. | The unit tests (`queued-input.test.ts`) |
 | The SessionStart "compact" hooks run inside the compaction, and the queue drains after them, while the plugin's own turn-end hook may still be running. | Marks the continuation as owed before the compaction, so the row of the first input after it can carry it. | The unit tests (`first-turn.test.ts`) |
@@ -135,6 +248,7 @@ Code would show only in live use.
 | A background shell command and a Monitor survive a `/clear`; other kinds of running work may not. | Clears only when the running work is of those two kinds. | The unit tests (`clear-compact.test.ts`) |
 | A hook's `additionalContext` over the documented 10,000 characters arrived whole; the terminal draws only the first 2,000 characters of a logged row. | Keeps each context string under 9,000 characters, and logs long lines in rows of 2,000. | Not checked: both choices stay inside the documented or observed limits. |
 | A small summarizer model, given only the retention hint, answered the conversation's last request instead of writing the summary. | Starts each compaction's instructions with a line that tells the summarizer not to answer it. | The unit tests pin the line; the behavior was measured live (without the line it answered the request in 11 of 11 runs; with it, it wrote the summary in 3 of 3). |
+| Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
 
 ## Checks
 

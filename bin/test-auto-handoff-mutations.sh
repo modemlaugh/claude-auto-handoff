@@ -20,9 +20,29 @@
 #        MUTATION_TMP (default a fresh mktemp dir),
 #        AUTO_HANDOFF_MUTATIONS (the mutation list; default the mod's own,
 #        tests/mutations.txt),
-#        MUTATION_JOBS (copies run at once, a whole number from 1; default 4)
+#        MUTATION_JOBS (copies run at once, a whole number from 1; default 4),
+#        MUTATION_TIMEOUT (seconds a suite run may take; default 300),
+#        MUTATION_CAP (MB one process of a suite run may hold; default 2048),
+#        MUTATION_GROUP_CAP (MB all of a suite run's processes may hold
+#        together; default 8192); each a whole number from 1
 # a copy whose output holds "hooks module did not load" is BROKEN, whatever
 # else failed.
+#
+# each suite run, the controls' included, runs under bin/mutation-guard.py: a
+# mutation can make the suite loop without end, or allocate without end, and
+# a run that is not bounded would hold the gate for ever or take the machine
+# down. the guard ends a run that passes MUTATION_TIMEOUT, MUTATION_CAP or
+# MUTATION_GROUP_CAP, kills every process of it that it can still tie to the
+# run (by its group, its parent links, and a marker in the environment the
+# run's processes inherit), and says why in the copy's output. the guard's
+# header names the processes it cannot tie: one that started a program without
+# the marker, wrote over it, or cannot be read, and that leaves the run's
+# group and loses its parent between two of its scans, or before any. such a
+# run is ENDED: not caught, whatever it printed before (it counts as "ended by
+# a limit" too); a control ended so fails. the defaults are five times or more
+# what an unmutated run of the full suite took on a 4-core Linux VM (53 s; 262
+# MB in one process and 1071 MB in all, resident), and what the footprint of
+# one took on a Mac (about 0.2 GB and 1.6 GB).
 #
 # how a copy runs. the control run on the full suite comes first, and
 # its output names the file of every test (a "tests/<name>.test.ts:" line
@@ -30,7 +50,8 @@
 # must pass: a file that fails alone would make its copies' failures mean
 # nothing. then each mutated copy keeps only the file of its named test and
 # runs that, MUTATION_JOBS copies at once (copy m<i>). it is caught when its
-# named test failed, with no load failure and no timeout. every other copy,
+# named test failed, with no load failure and no timeout, and the run ended
+# by itself. every other copy,
 # and every copy whose test is in no file or in two, runs again after the
 # others have finished, one at a time, on the full suite (copy m<i>.full),
 # and that run scores it as the old gate did, except that a catch only by a
@@ -52,10 +73,12 @@
 #        1 = one or more mutations were not (the last line prints the count);
 #        2 = a setup error (no mod, no work dir, no list, no line in the
 #            list, an option the gate does not know, more than one
-#            argument, or a MUTATION_JOBS that is not a whole number from 1);
+#            argument, or a MUTATION_JOBS or limit that is not a whole number
+#            from 1);
 #        3 = the control failed, or a test file failed alone, so no mutation
 #            ran.
-# with --apply-only: 0 = every line changes the file; 1 = one or more do not.
+# with --apply-only: 0 = every line changes the file, and none is refused for
+# its matches; 1 = one or more do not, or are.
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -73,6 +96,15 @@ JOBS="${MUTATION_JOBS:-4}"
 case "$JOBS" in
   *[!0-9]* | 0*) echo "bad MUTATION_JOBS: '$JOBS' (a whole number from 1)" >&2; exit 2 ;;
 esac
+TIME_LIMIT="${MUTATION_TIMEOUT:-300}"
+CAP="${MUTATION_CAP:-2048}"
+GROUP_CAP="${MUTATION_GROUP_CAP:-8192}"
+for v in MUTATION_TIMEOUT:"$TIME_LIMIT" MUTATION_CAP:"$CAP" MUTATION_GROUP_CAP:"$GROUP_CAP"; do
+  case "${v#*:}" in
+    '' | *[!0-9]* | 0*) echo "bad ${v%%:*}: '${v#*:}' (a whole number from 1)" >&2; exit 2 ;;
+  esac
+done
+GUARD="$PWD/bin/mutation-guard.py"
 MOD="${AUTO_HANDOFF_MOD:-handoff}"
 LIST="${AUTO_HANDOFF_MUTATIONS:-$MOD/tests/mutations.txt}"
 WORK="${MUTATION_TMP:-$(mktemp -d)}"
@@ -84,6 +116,17 @@ mkdir -p "$WORK" || exit 2
 # ("<describe> > <test>")|a perl substitution over hooks/register.ts, run with
 # -0 (the whole file). each must change the file. a $ in a replacement is
 # written \$. a blank line is skipped. the notes below are about the list.
+#
+# perl changes only the first match of a pattern, so a pattern that matches
+# more than once may break another site than the one its test names, with no
+# signal: new code that repeats a guarded line's text earlier in the file
+# moves the mutation there. so each line's matches are counted in the
+# unmutated file (a line of several substitutions, joined by "; ", has each
+# counted), and a line with more than one is refused, with --apply-only too.
+# a line whose first match is the site it means opts in: "[first of <n>] "
+# before its name, <n> being how many matches there are. a marker whose
+# count no longer holds is refused as well, so a new copy of the text, or one
+# removed, is read again.
 #
 # no line drops the cancel check from the compaction's catch alone
 # (`|| isCanceled(error)`): the test engine skips a hook that throws, so no
@@ -205,9 +248,15 @@ if ! grep -q . <<<"$MUTATIONS"; then
 fi
 
 n=0
+marker='^\[first of ([0-9]+)\] (.*)$'
 while IFS= read -r m; do
   [ -n "$m" ] || continue
   n=$((n + 1))
+  first[n]=0
+  if [[ $m =~ $marker ]]; then
+    first[n]=${BASH_REMATCH[1]}
+    m=${BASH_REMATCH[2]}
+  fi
   name[n]=${m%%|*}
   rest=${m#*|}
   expected[n]=${rest%%|*}
@@ -221,15 +270,43 @@ SNAP="$WORK/snapshot"
 rm -rf "$SNAP"
 cp -R "$MOD" "$SNAP" || { echo "could not copy $MOD" >&2; exit 2; }
 
-run() { # run <dir> -> exit status of the suite; output in <dir>.out
-  claude plugin test "$1" >"$1.out" 2>&1
+run() { # run <dir> -> exit status of the suite; output in <dir>.out. a run
+  # the guard ended leaves its reason in <dir>.ended (see ended).
+  python3 -I "$GUARD" --timeout "$TIME_LIMIT" --cap "$CAP" --group-cap "$GROUP_CAP" --ended "$1.ended" \
+    -- claude plugin test "$1" >"$1.out" 2>&1
+}
+
+# ended <dir>: the last run of <dir> was ended by a limit (its reason is in
+# <dir>.ended).
+ended() { [ -s "$1.ended" ]; }
+
+# matches <i>: why line <i> is refused for its matches in the snapshot (see
+# the list's notes), or nothing. each substitution runs with /g on a copy of
+# the text in memory, which counts its matches.
+matches() {
+  local counts c many=0 n=${first[$1]}
+  # shellcheck disable=SC2016 # perl code, not the shell's
+  counts=$(E="${expr[$1]}" perl -0ne 'for my $s (split /; +(?=s\W)/, $ENV{E}) {
+      my $t = $_; my $c = eval "\$t =~ ${s}g"; die $@ if $@; print 0 + ($c || 0), "\n" }' "$SNAP/hooks/register.ts" 2>&1) ||
+    { echo "its matches could not be counted: $(tr '\n' ' ' <<<"$counts")"; return; }
+  for c in $counts; do
+    if [ "$c" -gt 1 ] && [ "$c" -ne "$n" ]; then many=$c; fi
+  done
+  if [ "$many" -gt 1 ] && [ "$n" -eq 0 ]; then
+    echo "its pattern matches $many times in the unmutated file, and perl changes only the first: anchor it to its one site, or mark the line [first of $many] if its first match is the one meant"
+  elif [ "$many" -gt 1 ]; then
+    echo "its pattern matches $many times in the unmutated file, not the $n its marker says: read each match again, then anchor the line or mark it [first of $many]"
+  elif [ "$n" -gt 0 ] && ! grep -qx "$n" <<<"$counts"; then
+    echo "it is marked [first of $n], but its pattern matches once: drop the marker"
+  fi
 }
 
 # prepare <i> <dir>: <dir> becomes a copy of the snapshot with mutation <i>
 # applied. 1 = the copy could not be made; 2 = the mutation did not change
-# the file.
+# the file; 3 = its matches refuse it (matches says why).
 prepare() {
   rm -rf "$2"
+  [ -z "$(matches "$1")" ] || return 3
   cp -R "$SNAP" "$2" && perl -0pi -e "${expr[$1]}" "$2/hooks/register.ts" || return 1
   if cmp -s "$SNAP/hooks/register.ts" "$2/hooks/register.ts"; then return 2; fi
   return 0
@@ -250,7 +327,7 @@ timing() {
 
 # score <i> <dir> <strict>: runs the full suite on <dir> and prints the
 # verdict line, by the old gate's rules. returns 0 = caught, 1 = not caught,
-# 2 = caught only by a timeout. strict = 1: a catch only by a timeout is
+# 2 = caught only by a timeout, 3 = ended by a limit (not caught). strict = 1: a catch only by a timeout is
 # TIMEOUT, not caught (the run is alone, so the machine's own load is not to
 # blame).
 score() {
@@ -261,11 +338,15 @@ score() {
   rc=$?
   if [ "$rc" -eq 1 ]; then echo "ERROR     $nm: could not prepare the mutated copy"; return 1; fi
   if [ "$rc" -eq 2 ]; then echo "ERROR     $nm: the mutation did not apply (pattern drifted from the source)"; return 1; fi
+  if [ "$rc" -eq 3 ]; then echo "ERROR     $nm: $(matches "$i")"; return 1; fi
   t1=$(now)
   # the runner prints "(fail) <describe> > <test> [<time>]": the bracket keeps
   # a longer test name that starts with the expected one from counting.
   if run "$dir"; then
     rc=1; echo "SURVIVED  $nm: the suite stayed green"
+  elif ended "$dir"; then
+    # whatever the run printed before, it did not end by itself.
+    rc=3; echo "ENDED     $nm: $(cat "$dir.ended"); see $dir.out"
   elif grep -qF 'hooks module did not load' "$dir.out"; then
     # a copy that does not load fails every test, the named one included, so
     # its failures say nothing about the guard.
@@ -308,10 +389,12 @@ fast() {
     v="ERROR     $nm: could not prepare the mutated copy"
   elif [ "$rc" -eq 2 ]; then
     v="ERROR     $nm: the mutation did not apply (pattern drifted from the source)"
+  elif [ "$rc" -eq 3 ]; then
+    v="ERROR     $nm: $(matches "$i")"
   elif [ -n "${file[i]}" ]; then
     keep_only "$dir" "${file[i]}"
     t1=$(now)
-    if ! run "$dir" && ! grep -qF 'hooks module did not load' "$dir.out" &&
+    if ! run "$dir" && ! ended "$dir" && ! grep -qF 'hooks module did not load' "$dir.out" &&
       grep -qF "(fail) $ex [" "$dir.out" &&
       ! grep -A1 -F "(fail) $ex [" "$dir.out" |grep -q 'timed out after'; then
       v="caught    $nm"
@@ -347,12 +430,14 @@ pool() {
 
 bad=0
 slow=0
+limited=0
 if [ "$mode" = apply ]; then
   for i in $(seq 1 "$n"); do
     prepare "$i" "$WORK/m$i"
     case $? in
       1) echo "ERROR     ${name[i]}: could not prepare the mutated copy"; bad=$((bad + 1)) ;;
       2) echo "ERROR     ${name[i]}: the mutation did not apply (pattern drifted from the source)"; bad=$((bad + 1)) ;;
+      3) echo "ERROR     ${name[i]}: $(matches "$i")"; bad=$((bad + 1)) ;;
     esac
   done
   echo "checked: $n; not applying: $bad (apply only: no suite ran; work dir: $WORK)"
@@ -363,6 +448,7 @@ fi
 rm -rf "$WORK/control"
 cp -R "$SNAP" "$WORK/control" || { echo "could not copy $MOD" >&2; exit 2; }
 if ! run "$WORK/control"; then
+  if ended "$WORK/control"; then echo "CONTROL FAILED: $(cat "$WORK/control.ended")"; fi
   echo "CONTROL FAILED: the unmutated copy does not pass; see $WORK/control.out"
   exit 3
 fi
@@ -376,6 +462,7 @@ if [ "$mode" = full ]; then
     case $? in
       1) bad=$((bad + 1)) ;;
       2) slow=$((slow + 1)) ;;
+      3) bad=$((bad + 1)); limited=$((limited + 1)) ;;
     esac
     fulls=$((fulls + 1))
   done
@@ -401,6 +488,7 @@ else
     pool file_control $(seq 1 "$k")
     for c in $(seq 1 "$k"); do
       if [ "$(cat "$WORK/control.$c.verdict" 2>/dev/null)" != pass ]; then
+        if ended "$WORK/control.$c"; then echo "CONTROL FAILED: $(cat "$WORK/control.$c.ended")"; fi
         echo "CONTROL FAILED: ${tfile[c]} does not pass alone, unmutated; see $WORK/control.$c.out"
         exit 3
       fi
@@ -415,7 +503,12 @@ else
   for i in $(seq 1 "$n"); do
     v=$(cat "$WORK/m$i.verdict" 2>/dev/null)
     if [ "$v" = FULL ]; then
-      score "$i" "$WORK/m$i.full" 1 || bad=$((bad + 1))
+      score "$i" "$WORK/m$i.full" 1
+      case $? in
+        0) ;;
+        3) bad=$((bad + 1)); limited=$((limited + 1)) ;;
+        *) bad=$((bad + 1)) ;;
+      esac
       fulls=$((fulls + 1))
     elif [ -z "$v" ]; then
       echo "ERROR     ${name[i]}: its run left no verdict, so it was not scored; see $WORK/m$i.out"
@@ -429,6 +522,6 @@ fi
 [ "$mode" = full ] && JOBS=1
 awk -v a="$start" -v e="$(now)" -v j="$JOBS" -v f="$fulls" -v t="$WORK/timings.tsv" \
   'BEGIN { printf "wall: %.0f s; copies at once: %s; full-suite runs: %s (timings: %s)\n", e - a, j, f, t }'
-echo "mutations: $n; not caught by their own test: $bad; caught only by a timeout: $slow (work dir: $WORK)"
+echo "mutations: $n; not caught by their own test: $bad; caught only by a timeout: $slow; ended by a limit: $limited (work dir: $WORK)"
 [ "$bad" -eq 0 ] || exit 1
 exit 0

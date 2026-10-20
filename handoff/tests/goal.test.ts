@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Seen } from './harness'
 import {
   OWN, HINT, NEXT, ROOT, SETTING, SESSION_ID, START, VERIFIED_ON, RECORD, GOAL, SET_ASIDE, settingText, session, arm, begin,
-  end, OPERATOR, command, typed, prompt, SUBAGENT, use, stop
+  end, OPERATOR, command, typed, prompt, SUBAGENT, use, stop, HOLD, settle, flush, subagentBegins
 } from './harness'
 
 describe("the /goal's check at an armed turn end", () => {
@@ -25,6 +25,21 @@ describe("the /goal's check at an armed turn end", () => {
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits.some(text => text.endsWith(NEXT))).toBe(true)
+  })
+
+  test("an arm after a subagent's turn started, in a turn the goal sent back, crosses at the turn's end", async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = GOAL
+    const turnId = await begin($)
+    // the goal sends claude back: the turn goes on under the same id.
+    expect((await stop($)).block).toBe(GOAL)
+    // a background subagent's run starts inside the main turn.
+    await subagentBegins($)
+    await arm($)
+    expect((await stop($)).block).toBeUndefined()
+    await end($, turnId)
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.logs.some(line => line.includes('dropped a stale handoff'))).toBe(false)
   })
 
   test('with no handoff armed in the running turn, the check stays', async ($, on) => {
@@ -321,6 +336,59 @@ describe("the /goal's check at an armed turn end", () => {
     const said = seen.logs.find(line => line.startsWith('a turn with an armed handoff went on'))
     expect(said).toContain('. The record could not be written: ')
     expect(said).not.toContain('Record: ')
+  })
+
+  const DROPPED = 'Your handoff did not cross:'
+
+  test("a handoff dropped at a turn end where its goal's check was set aside: claude is told, so the run goes on", async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = GOAL
+    await begin($)
+    await arm($)
+    expect((await stop($)).block).toBeUndefined()
+    // the engine ends the turn under an id the mod never saw start.
+    await end($, 'turn-unseen')
+    expect(seen.compacts).toEqual([])
+    expect(seen.logs.some(line => line.includes('dropped a stale handoff'))).toBe(true)
+    // held a few seconds, as any message from a turn end, then sent.
+    await flush($)
+    expect(seen.submits).toEqual([])
+    await seen.clock.advance(HOLD)
+    await settle($, () => seen.submits.length > 0)
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(DROPPED)).toBe(true)
+    // the message's turn arms again, and that handoff crosses.
+    const again = await begin($, seen.submits[0] ?? '')
+    await arm($)
+    expect((await stop($)).block).toBeUndefined()
+    await end($, again)
+    expect(seen.compacts).toEqual([OWN])
+  })
+
+  test("a handoff dropped where no goal's check was set aside tells claude nothing", async ($, on) => {
+    const seen = await session($, on)
+    await begin($)
+    await arm($)
+    // a turn end with no block: nothing to set aside.
+    expect((await stop($)).block).toBeUndefined()
+    await end($, 'turn-unseen')
+    expect(seen.logs.some(line => line.includes('dropped a stale handoff'))).toBe(true)
+    await seen.clock.advance(HOLD)
+    await flush($)
+    expect(seen.submits).toEqual([])
+  })
+
+  test('a turn that started after the set-aside keeps its id when that handoff is dropped, and takes the message', async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = GOAL
+    await begin($)
+    await arm($)
+    await stop($)
+    // input the engine dequeued as the turn ended starts the next turn first.
+    await begin($, 'a prompt')
+    await end($, 'turn-unseen')
+    expect(await use($)).toContain(DROPPED)
+    expect((await arm($)).deny).toBeUndefined()
   })
 })
 

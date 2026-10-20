@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Seen } from './harness'
-import { TELL, session, begin, end, attempt, command, switchLine, EARLIER, use, note } from './harness'
+import { TELL, session, begin, end, attempt, command, switchLine, EARLIER, use, note, AUTO_TARGET, IDLE_ON } from './harness'
 describe('context guidance', () => {
   test('the line states the guidance for the window', async ($, on) => {
     await session($, on)
@@ -62,7 +62,7 @@ describe('context guidance', () => {
     const seen = await session($, on)
     seen.usage = { window: 1_000_000, tokens: 230_000, percent: 23 }
     expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 230K of 1000K tokens (23%); around 400K, a clean seam is a good time ' +
+      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET + ' The context is at 230K of 1000K tokens (23%); around 400K, a clean seam is a good time ' +
         'to hand off, and 65% (650K) is the ceiling.',
     )
   })
@@ -136,6 +136,15 @@ describe('context guidance', () => {
     expect(await note($)).toContain("You're at 66%")
   })
 
+  test("another plugin's compaction re-arms the reminders", async ($, on) => {
+    const seen = await session($, on)
+    await begin($)
+    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
+    expect(await note($)).toContain("You're at 66%")
+    await $.session.compact({ trigger: 'plugin', instructions: 'another plugin', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    expect(await note($)).toContain("You're at 66%")
+  })
+
   test('the session ending re-arms the reminders', async ($, on) => {
     const seen = await session($, on)
     await begin($)
@@ -173,7 +182,7 @@ describe('the guidance figure', () => {
     expect(line).toContain('Around 130K tokens of context, a clean seam is a good time to hand off. 65% of the window (130K) is the ceiling')
     expect(line).toContain('A fresh context here starts around 110K tokens.')
     expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 200K tokens (55%); around 130K, a clean seam is a good time ' +
+      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET + ' The context is at 110K of 200K tokens (55%); around 130K, a clean seam is a good time ' +
         'to hand off, and 65% (130K) is the ceiling. A fresh context here started at 110K.',
     )
   })
@@ -185,7 +194,7 @@ describe('the guidance figure', () => {
     expect(line).toContain('Around 400K tokens of context, a clean seam is a good time to hand off. 65% of the window (650K) is the ceiling')
     expect(line).toContain('A fresh context here starts around 110K tokens.')
     expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 1000K tokens (11%); around 400K, a clean seam is a good time ' +
+      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET + ' The context is at 110K of 1000K tokens (11%); around 400K, a clean seam is a good time ' +
         'to hand off, and 65% (650K) is the ceiling. A fresh context here started at 110K.',
     )
   })
@@ -197,7 +206,7 @@ describe('the guidance figure', () => {
     expect(line).toContain('Around 210K tokens of context, a clean seam is a good time to hand off. 65% of the window (260K) is the ceiling')
     expect(line).toContain('A fresh context here starts around 110K tokens.')
     expect((await command($, 'status')).text).toBe(
-      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. The context is at 110K of 400K tokens (27%); around 210K, a clean seam is a good time ' +
+      'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET + ' The context is at 110K of 400K tokens (27%); around 210K, a clean seam is a good time ' +
         'to hand off, and 65% (260K) is the ceiling. A fresh context here started at 110K.',
     )
   })

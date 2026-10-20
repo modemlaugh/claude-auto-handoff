@@ -1,7 +1,7 @@
 // the operator's /handoff.
 import { describe, expect, test } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
-import { OWN, HEADER, SETTING, settingText, session, arm, begin, end, attempt, HOLD, OPERATOR, command, typed, prompt, settle, retries, drain } from './harness'
+import { OWN, HEADER, SETTING, settingText, session, arm, begin, end, attempt, HOLD, OPERATOR, command, typed, prompt, settle, retries, drain, subagentBegins } from './harness'
 describe("the operator's /handoff", () => {
   test("off, the operator's typed /handoff lets the handoff through, and it crosses", async ($, on) => {
     const seen = await session($, on, { off: true })
@@ -12,6 +12,16 @@ describe("the operator's /handoff", () => {
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits[0]?.startsWith(HEADER)).toBe(true)
+  })
+
+  test("a subagent's turn that starts first does not take the typed /handoff's permission", async ($, on) => {
+    const seen = await session($, on, { off: true })
+    await typed($)
+    await subagentBegins($)
+    const turnId = await begin($)
+    expect((await arm($)).deny).toBeUndefined()
+    await end($, turnId)
+    expect(seen.compacts).toEqual([OWN])
   })
 
   test('off, words that ask for a handoff, or name /handoff in a sentence, do not count', async ($, on) => {

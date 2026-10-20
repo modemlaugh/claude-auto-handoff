@@ -132,9 +132,12 @@ Tell the operator, in a few lines:
   back on. With it on, Claude may hand off on its own at a clean seam.
 - `/handoff` hands off at once; `/handoff clear` or `/handoff compact`
   names the shape.
-- `/auto-handoff context-target <size>` sets the context size Claude hands
-  off around in a project; `default` goes back to 400K tokens (or half the
-  window, if that is smaller).
+- By default the plugin calibrates the context size Claude hands off
+  around from each project's own handoffs, from the fifth on; until then
+  it is 400K tokens (or half the window, if that is smaller).
+  `/auto-handoff context-target <size>` fixes it in a project, `auto`
+  goes back to calibrating, and `/auto-handoff metrics` shows how the
+  calibrated figure comes about.
 - The plugin writes its state under `.claude/state/auto-handoff/` in each
   project; that folder holds its own `.gitignore`, so git ignores it.
 

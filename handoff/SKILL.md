@@ -18,7 +18,7 @@ yourself.
 Auto-handoff is on or off for each project. A line in the system prompt says
 which. Only the operator turns it on or off, with `/auto-handoff on|off`.
 Only the operator sets the context target, with `/auto-handoff
-context-target <size>`.
+context-target <size>` or `/auto-handoff context-target auto`.
 
 - The operator types `/handoff`: hand off, with auto-handoff on or off, at
   any context size.
@@ -45,13 +45,16 @@ of the work decides the moment.
   commands and monitors keep working, and their results arrive after the
   handoff. Step 4 says how to carry them.
 - Past the figure that the system-prompt line gives, a clean seam is a good
-  time to hand off. The figure is 400K tokens of context, or half the
-  window if that is smaller. If the operator set a context target, the
-  figure is that target, but never past the ceiling. A fresh context is
-  not empty: it starts with the system prompt, the rules, the memory and
-  the summary. When the mod has measured that size, the line shows it. The
-  figure is then at least that size plus 100K, but never past the ceiling.
-  Do not hand off so often that these reloads cost more than they save.
+  time to hand off. By default the mod calibrates the figure from the
+  project's own handoffs, at the size where a handoff's cost and the cost
+  of carrying a large context balance; until it has five handoffs, the
+  figure is 400K tokens of context, or half the window if that is smaller.
+  If the operator set a fixed context target, the figure is that target,
+  but never past the ceiling. A fresh context is not empty: it starts with
+  the system prompt, the rules, the memory and the summary. When the mod
+  has measured that size, the line shows it. The figure is then at least
+  that size plus 100K, but never past the ceiling. Do not hand off so
+  often that these reloads cost more than they save.
 - 65% of the window is the ceiling. If you reach it in the middle of a unit,
   finish the unit, then hand off at that seam. After 65%, start no new big
   unit. The handoff steps need room before an automatic compaction, and

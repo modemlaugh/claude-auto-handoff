@@ -38,12 +38,16 @@ user() { printf '{"type":"user","message":{"role":"user","content":"%s"}}\n' "$1
 
 # expect <case> <want exit> <file> [<check>] — runs the checker on the file.
 # a case that must fail names the check it fails on: the FAIL line must hold
-# that text, so a case cannot pass by failing for another reason.
+# that text, so a case cannot pass by failing for another reason. a crash
+# also exits 1, so no case passes with a traceback.
 expect() {
   local name=$1 want=$2 file=$3 why=${4:-} code
   python3 "$CHECK" "$MOD/hooks/register.ts" "$file" "$A" "$B" >"$WORK/out" 2>&1
   code=$?
-  if [ "$code" -ne "$want" ]; then
+  if grep -q '^Traceback' "$WORK/out"; then
+    echo "FAIL: $name (a traceback): $(tr '\n' '|' <"$WORK/out")"
+    fails=$((fails + 1))
+  elif [ "$code" -ne "$want" ]; then
     echo "FAIL: $name (exit $code, want $want): $(tr '\n' '|' <"$WORK/out")"
     fails=$((fails + 1))
   elif [ -n "$why" ] && ! grep -q "^FAIL  .*$why" "$WORK/out"; then
@@ -96,6 +100,22 @@ peer='<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\" from-name=\"other
 expect "a run another session's message reached fails" 1 "$WORK/peer.jsonl" "no other session's message reached the run"
 { cat "$good"; printf '{"type":"attachment","attachment":{"type":"deferred_tools_record","tools":[{"name":"SendMessage","description":"arrives wrapped as %s"}]}}\n' "$peer"; } >"$WORK/tools.jsonl"
 expect "a row that only quotes the tag passes" 0 "$WORK/tools.jsonl"
+
+# the canary reads the transcript while the session may still be writing
+# its last row: a last row cut off part-way is skipped, a goal record among
+# them, and so is one cut inside a character. a row before the last that is
+# cut off is no write in progress: it fails the run.
+r=$(row check "$B")
+{ cat "$good"; printf '%s' "${r:0:120}"; } >"$WORK/half.jsonl"
+expect "a half-written goal record as the last row is skipped" 0 "$WORK/half.jsonl"
+{ cat "$good"; printf '{"type":"user","message":{"role":"user","content":"caf\303'; } >"$WORK/half-char.jsonl"
+expect "a last row cut inside a character is skipped" 0 "$WORK/half-char.jsonl"
+r=$(row check "$A")
+{ user hi; row set "$A"; printf '%s\n' "${r:0:120}"; row achieved "$A"; row set "$B"; row cleared "$B"; } >"$WORK/cut.jsonl"
+expect "a cut-off row before the last fails the run" 1 "$WORK/cut.jsonl" "every row before the last is whole JSON (rows 3)"
+# a blank line holds no row.
+{ head -n 3 "$good"; echo; tail -n +4 "$good"; } >"$WORK/blank.jsonl"
+expect "a blank line between rows passes" 0 "$WORK/blank.jsonl"
 
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

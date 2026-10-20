@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { OWN, HINT, NEXT, HEADER, SCOUT, WRITER, FINISHED, session, arm, begin, end, attempt, prompt, settle, drain, EARLIER, ESC_BEFORE_COMPACTION, ESC_DURING_COMPACTION } from './harness'
+import { OWN, HINT, NEXT, HEADER, SCOUT, WRITER, FINISHED, session, arm, begin, end, attempt, prompt, settle, drain, EARLIER, ESC_BEFORE_COMPACTION, ESC_DURING_COMPACTION, HOLD, flush, LIVE_COMPACT } from './harness'
 describe('crossing', () => {
   test('a normal main turn end compacts with the hint, then submits the continuation once', async ($, on) => {
     const seen = await session($, on)
@@ -16,6 +16,19 @@ describe('crossing', () => {
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits).toHaveLength(1)
+  })
+
+  // live, the engine raises the mod's own compaction with the transcript, so
+  // the mod's compaction hook runs in it too: the crossing is the same.
+  test("a crossing whose compaction is raised as live runs the mod's compaction hook too, and crosses the same", { plugins: [LIVE_COMPACT] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(HEADER)).toBe(true)
+    expect(seen.logs).toEqual(['compacted 700000 → 90000 tokens; sending the continuation.'])
   })
 
   test('a summary computed ahead of time is noted, and the continuation still goes', async ($, on) => {
@@ -91,6 +104,10 @@ describe('crossing', () => {
     await end($, await begin($))
     expect(seen.compacts).toEqual([])
     expect(seen.logs.some(line => line.includes('dropped a stale handoff'))).toBe(true)
+    // no /goal's check was set aside for it, so claude is not told.
+    await seen.clock.advance(HOLD)
+    await flush($)
+    expect(seen.submits).toEqual([])
   })
 
   test('two ends of the same turn at once cross only once', async ($, on) => {

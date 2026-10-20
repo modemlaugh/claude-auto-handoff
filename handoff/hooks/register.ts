@@ -1,6 +1,10 @@
-import type { AgentInfo, ApiContentBlock, ClassicResultOf, EngineInterface, Hook, MatchedHook, Register, SessionContextUsage, Timer } from 'claude-code'
 import type {
-  ContextFloor, ContextReading, GoalPath, GoalWatch, HandoffShape, PendingHandoff, PendingMessage, PendingRetry, ProjectSetting,
+  AgentInfo, ApiContentBlock, ClassicResultOf, EngineInterface, Hook, MatchedHook, ModelUsage, Register, SessionCompactInput,
+  SessionContextUsage, SessionRateLimit, Timer, TurnStepResult,
+} from 'claude-code'
+import type {
+  Calibration, ContextFloor, ContextMeter, ContextReading, GoalPath, GoalWatch, HandoffRecord, HandoffShape, ModelPrice, PendingHandoff,
+  PendingMessage, PendingRetry, PriceBook, PriceSource, ProjectSetting, Spend,
 } from '../types'
 
 // auto-handoff: claude hands itself off across a compaction. the model arms
@@ -61,8 +65,19 @@ import type {
 // no setting is on. a setting kept under the plugin's old name,
 // self-handoff, carries over once. off denies claude's own handoffs, and
 // cancels one already armed; the operator's /handoff always runs. the same
-// setting keeps the operator's context target, set with
-// /auto-handoff context-target <size> and cleared with "default".
+// setting keeps the operator's fixed context target, set with
+// /auto-handoff context-target <size>. with none (context-target auto, the
+// mode a fresh install starts in), the mod calibrates the figure itself
+// from the project's own handoffs (auto calibration, below), and
+// /auto-handoff metrics shows how.
+//
+// the idle handoff: when Claude Code is about to compact the session because
+// it has been idle (before its prompt cache expires), the mod holds that
+// compaction back and asks claude to hand off in its place, so the summary
+// keeps what claude chooses. that handoff compacts, and its continuation
+// waits for the operator's next input. once per idle stretch; with
+// auto-handoff on, and the operator's /auto-handoff idle on (the default).
+// with either off, the idle compaction runs as Claude Code's own.
 //
 // a /goal: while one is not met, its check at each turn end sends claude
 // back to work, so an armed handoff could not cross. at the end of a turn
@@ -74,8 +89,9 @@ import type {
 //
 // context size: the mod enforces no threshold, because claude's judgment of
 // the work decides the moment. the system-prompt line
-// states the guidance (around 400K tokens, or the operator's context target;
-// 65% of the window as the ceiling) and what a fresh context here starts at,
+// states the guidance (around the calibrated figure, 400K tokens until there
+// is one, or the operator's fixed target; 65% of the window as the
+// ceiling) and what a fresh context here starts at,
 // measured after a compaction. at 65% and at 70% a note rides on a
 // main-thread tool result, once each per context.
 //
@@ -113,6 +129,9 @@ const readingLogged = { plugin: 'auto-handoff', key: 'readingLogged' } as const
 const switchLogged = { plugin: 'auto-handoff', key: 'switchLogged' } as const
 const owed = { plugin: 'auto-handoff', key: 'owed' } as const
 const message = { plugin: 'auto-handoff', key: 'message' } as const
+const idle = { plugin: 'auto-handoff', key: 'idle' } as const
+const meter = { plugin: 'auto-handoff', key: 'meter' } as const
+const pinned = { plugin: 'auto-handoff', key: 'pinned' } as const
 // the mod's own folder beneath the project root; it ignores itself in git.
 const FOLDER = '.claude/state/auto-handoff'
 const SETTING = `${FOLDER}/setting.json`
@@ -190,16 +209,42 @@ const SKILL = '/handoff'
 // in tests.
 const HAND_OFF = 'load the handoff skill with the Skill tool and follow it'
 // soft guidance, never enforced: claude's judgment of the work decides.
-// around 400K tokens (half the window, if that is smaller), or the
-// operator's context target, a clean seam is a good time; 65% of the window
-// is the ceiling.
+// around the calibrated figure, or 400K tokens (half the window, if that is
+// smaller) until there is one, or around the operator's fixed target, a
+// clean seam is a good time; 65% of the window is the ceiling.
 const GUIDE_TOKENS = 400_000
 const CEILING_PERCENT = 65
 // the least context target the operator can set: a smaller one leaves
 // little or no room for work after a fresh context's own start-up content.
 const TARGET_MIN = 100_000
-// the command's word for the target, after /auto-handoff.
+// the command's word for the target, after /auto-handoff, and the target's
+// word for auto calibration.
 const TARGET_WORD = 'context-target'
+const AUTO_WORD = 'auto'
+// the command's word for the idle handoff, after /auto-handoff.
+const IDLE_WORD = 'idle'
+// the command's words for the calibration's figures, and for a fetch of
+// the prices now.
+const METRICS_WORD = 'metrics'
+const REFRESH_WORD = 'refresh'
+// how long the main loop must have been still, by the mod's clock, before a
+// compaction counts as Claude Code's idle one. its idle timer fires at the
+// last activity plus a fraction of the time from then until the prompt
+// cache expires: 0.9 by default, never under 0.5, and only for the one-hour
+// cache (read from Claude Code 2.1.303's code). read as the last request and
+// that request plus one hour (from the fields' names, which fits a live idle
+// compaction that came about 54 minutes after the last response), it fires
+// 54 minutes after the last request by default, and never under 30. a
+// compaction at the window's threshold runs inside a turn, and a turn starts
+// once its prompt is through the prompt hooks, the mod's among them. 20
+// minutes leaves room on both sides. the mod's own resends of a refused
+// continuation skip its prompt hook and chain, so one can start a turn up to
+// about 48 minutes after the first send. a crossing from the hold timer sends
+// that first one from a timer too, so there the last can come later after the
+// last move, by the hold's 5 seconds and the crossing's compaction. that
+// turn starts on the context the crossing just compacted or cleared, so no
+// threshold compaction and no summary computed ahead of time comes first in it.
+const IDLE_QUIET = 20 * 60_000
 // a note on a main-thread tool result, once each per context; the last
 // call comes before an automatic compaction, which keeps no retention hint.
 const REMIND_PERCENT = 65
@@ -226,6 +271,11 @@ let clearTimer: Timer | null = null
 // every state read of one dispatch reads one moment, and a turn end must see
 // a prompt hook that began in another dispatch since.
 let entering = 0
+// when the main loop last moved, by the mod's clock: a prompt that starts a
+// turn got through the mod's prompt hook, or a main turn ended; null until
+// the first since the module loaded. a module variable, as entering is: a
+// compaction's hook must see what a prompt hook of another dispatch wrote.
+let lastMoved: number | null = null
 // the continuation a crossing left to the input on its way; null when none.
 let waiting: { held: PendingHandoff; text: string } | null = null
 // no person at the prompt (claude -p, the sdk): the mod stays out of the way.
@@ -233,8 +283,9 @@ let waiting: { held: PendingHandoff; text: string } | null = null
 // engine raises the classic SessionStart hooks first (measured live).
 let isInert = true
 // what the last classic.Stop of the running main turn said, for a clear's
-// checks at the turn's end; null from turn.start until a turn end. the Stop
-// input names no turn, so turn.start resets it, and the last one counts.
+// checks at the turn's end; null from a main turn's turn.start until a turn
+// end. the Stop input names no turn, so turn.start resets it, and the last
+// one counts.
 let stopSeen: TurnEndSeen | null = null
 // the main turn a prompt was typed over or delivered into last (its
 // prompt.submit carried that turn's id): at that turn's end, a clear would
@@ -260,13 +311,15 @@ type TurnEndSeen = {
 }
 
 // a clear crossing in flight: the continuation as the cleared conversation
-// gets it, the goal to set again (null when none), and the gauge's floor, which
-// the clear's reset of the session's state would lose.
+// gets it, the goal to set again (null when none), the gauge's floor, which
+// the clear's reset of the session's state would lose, and the handoff's
+// record, kept once the clear happens.
 type ClearCrossing = {
   held: PendingHandoff
   text: string
   goal: string | null
   floor: ContextFloor | null
+  record: HandoffRecord | null
 }
 
 // -- what claude and the operator read, and the patterns the mod knows --
@@ -399,6 +452,13 @@ const DENIED = `Auto-handoff is off, and the operator did not type ${SKILL} for 
 
 const CANCELLED = `Your handoff was cancelled: auto-handoff is off for this project. ${KEEP_WORKING}`
 
+// a handoff dropped at the turn end where the mod had set a /goal's check
+// aside for it: this message starts the turn the goal would have.
+const DROPPED =
+  "Your handoff did not cross: the mod could not match it to the turn that ended, so it dropped it. The /goal's check " +
+  'was set aside at that turn end, and the goal is still set. If the work is still at a clean seam, arm the handoff ' +
+  'again; if this message comes again, tell the operator in one line and go on with the goal without handing off.'
+
 // the mod's own retry messages end so; a stale one never enters.
 const RETRY_MARK = /\(Failure \d+ of at most \d+ in a row\.\)$/
 
@@ -457,11 +517,36 @@ const QUOTE_MAX = 160
 // the switch's states, spelled out, so "off" never reads as "the plugin is off".
 const ON_MEANS = 'Claude may hand off on its own at a clean seam'
 const OFF_MEANS = `Claude hands off only when you type ${SKILL}`
-const USAGE = `Usage: /auto-handoff on|off|status, or /auto-handoff ${TARGET_WORD} <size>|default, the size in tokens such as 300K.`
+const USAGE =
+  `Usage: /auto-handoff on|off|status, /auto-handoff ${IDLE_WORD} on|off, /auto-handoff ${TARGET_WORD} <size>|${AUTO_WORD}, ` +
+  `or /auto-handoff ${METRICS_WORD} [${REFRESH_WORD}], the size in tokens such as 300K.`
+
+// the idle handoff's states, spelled out.
+const IDLE_ON_MEANS =
+  'when Claude Code is about to compact this session while you are away, Claude hands off instead, ' +
+  'so the summary keeps what Claude chooses'
+const IDLE_OFF_MEANS = "Claude Code's idle compaction runs on its own, with its own summary"
+
+// the request that takes the idle compaction's place. its turn is known by
+// this text (turn.start). it leaves out the handoff skill, whose first step
+// brings the records up to date: the operator is away, and the turn should
+// cost little more than one read of the warm cache.
+const IDLE_ASK =
+  'auto-handoff: this session has been idle long enough that Claude Code was about to compact it, before its ' +
+  'prompt cache expires. The plugin held that compaction back so that you hand off instead, and the summary keeps ' +
+  'what you choose. The operator is away. Call the handoff tool now (mcp__auto-handoff__handoff; load its schema ' +
+  'first if it is not loaded), without loading the handoff skill and with no other work: shape compact, a retention ' +
+  'hint that says what the summary must keep, and a continuation prompt for when the operator comes back. The ' +
+  "continuation waits for the operator's next input. Then end your turn."
+// the skip's reason, which the operator sees as a notice.
+const IDLE_SKIP = 'auto-handoff: Claude hands off in place of this idle compaction, with a retention hint of its own.'
+// what the arm in the asked turn says.
+const IDLE_ARMED = "This idle handoff compacts, and your continuation prompt waits for the operator's next input. "
 
 // the context target's answers.
 const TARGET_IS = "Auto-handoff's context target for this project is"
-const DEFAULT_TARGET = `the default: ${kilo(GUIDE_TOKENS)} tokens, or half the window if that is smaller.`
+const FIXED = `fixed: auto calibration is off until /auto-handoff ${TARGET_WORD} ${AUTO_WORD}.`
+const BOOTSTRAP = `${kilo(GUIDE_TOKENS)} tokens, or half the window if that is smaller`
 const TOO_SMALL =
   `Refused: a context target under ${kilo(TARGET_MIN)} tokens leaves little or no room for work ` +
   "after a fresh context's own start-up content."
@@ -529,15 +614,22 @@ function stamp(ms: number): string {
 
 // -- the project setting, and the switch for the status line --
 
-// a setting as written, or as a hand edit leaves it: the switch, and the
-// operator's target when it is one. a target that is not is left out, and
-// the switch still reads. other fields, such as the flip time older versions
-// wrote, are ignored.
+// a setting as written, or as a hand edit leaves it: the switch, the
+// operator's target when it is one, and the idle handoff when it is off. a
+// target that is not one is left out, an idle value other than false reads
+// as on, and the switch still reads. other fields, such as the flip time
+// older versions wrote, are ignored.
 function asSetting(value: unknown): ProjectSetting | null {
   if (typeof value !== 'object' || value === null) return null
   const held = value as Record<string, unknown>
   if (typeof held.enabled !== 'boolean') return null
-  return isTarget(held.target) ? { enabled: held.enabled, target: held.target } : { enabled: held.enabled }
+  return composeSetting(held.enabled, isTarget(held.target) ? held.target : undefined, held.idle !== false)
+}
+
+// a setting's fields in the order the file keeps them; the target and the
+// idle handoff only when they are not the default.
+function composeSetting(enabled: boolean, target: number | undefined, isIdleOn: boolean): ProjectSetting {
+  return { enabled, ...(target === undefined ? {} : { target }), ...(isIdleOn ? {} : { idle: false as const }) }
 }
 
 // a whole number of tokens, not under the least target.
@@ -582,7 +674,7 @@ type LoadedSetting = ProjectSetting & { isDamaged?: boolean; isBackup?: boolean 
 // neither, a setting under the plugin's old name carries over, and with none
 // it is on. a file that does not read as a setting is on too, so a bad hand
 // edit never stops a handoff the operator expects, and the transcript says
-// so once a session. each read also writes the switch for the status line.
+// so once a session. each read also keeps the switch for the status line.
 async function readSetting($: EngineInterface): Promise<LoadedSetting> {
   const root = await projectRoot($)
   const setting = await loadSetting($, root)
@@ -593,7 +685,12 @@ async function readSetting($: EngineInterface): Promise<LoadedSetting> {
 async function loadSetting($: EngineInterface, root: string): Promise<LoadedSetting> {
   const path = `${root}/${SETTING}`
   if (!(await $.fs.exists(path))) {
-    const backup = asSetting(await $.store.get(storeKey(root)))
+    let backup: ProjectSetting | null = null
+    try {
+      backup = asSetting(await $.store.get(storeKey(root)))
+    } catch {
+      // a store that cannot be read holds no backup: below.
+    }
     if (backup) return { ...backup, isBackup: true }
     return (await carryOver($, root)) ?? { enabled: true }
   }
@@ -630,42 +727,57 @@ async function saveSetting($: EngineInterface, root: string, setting: ProjectSet
 }
 
 // saves the operator's change to the setting, and keeps the rest of it: a
-// flip keeps the stored target, and a target (undefined for the default)
-// keeps the switch as it reads now. shows the switch on the status line at
-// once.
-async function writeSetting($: EngineInterface, change: { enabled: boolean } | { target: number | undefined }) {
+// flip keeps the stored target and idle handoff; a target (undefined for the
+// default) or an idle handoff keeps the switch as it reads now, and the
+// other of the two as stored. shows the switch on the status line at once.
+async function writeSetting(
+  $: EngineInterface,
+  change: { enabled: boolean } | { target: number | undefined } | { idle: boolean },
+) {
   const root = await projectRoot($)
-  const setting: ProjectSetting =
-    'enabled' in change
-      ? { enabled: change.enabled, ...(await storedTarget($, root)) }
-      : { enabled: (await loadSetting($, root)).enabled, ...(change.target === undefined ? {} : { target: change.target }) }
+  const kept = await storedExtras($, root)
+  const setting = composeSetting(
+    'enabled' in change ? change.enabled : (await loadSetting($, root)).enabled,
+    'target' in change ? change.target : kept.target,
+    'idle' in change ? change.idle : kept.idle !== false,
+  )
   await saveSetting($, root, setting)
   await writeSwitch($, root, setting.enabled)
 }
 
-// the target the stored setting holds, for a flip to keep: the file's, or
-// with no file its backup's. a flip decides the switch, so it never carries
-// the old name's setting over, and that setting never held a target.
-async function storedTarget($: EngineInterface, root: string): Promise<{ target?: number }> {
+// the target and the idle handoff the stored setting holds, for a change to
+// keep: the file's, or with no file its backup's. a flip decides the switch,
+// so it never carries the old name's setting over, and that setting never
+// held either.
+async function storedExtras($: EngineInterface, root: string): Promise<{ target?: number; idle?: false }> {
   const path = `${root}/${SETTING}`
   let stored: ProjectSetting | null = null
   try {
     stored = (await $.fs.exists(path)) ? asSetting(JSON.parse(await $.fs.read(path))) : asSetting(await $.store.get(storeKey(root)))
   } catch {
-    // a file that does not read keeps no target.
+    // a file that does not read keeps neither.
   }
-  return stored?.target === undefined ? {} : { target: stored.target }
+  return { ...(stored?.target === undefined ? {} : { target: stored.target }), ...(stored?.idle === false ? { idle: false as const } : {}) }
 }
 
 // the switch for the status line's dot: one small file for the project,
-// written at each read of the setting and at each flip, so a flip in any
-// session shows in all of them. the status line shows the dot only for a
-// session whose context file the mod wrote (writeReading). a failed write is
-// logged once a session, and never stops the read.
+// checked at each read of the setting and written at each flip, so a flip in
+// any session shows in all of them. a read writes it only when it is gone or
+// says something else, so the prompt path writes nothing while the switch
+// holds. the status line shows the dot only for a session whose context file
+// the mod wrote (writeReading). a failed write is logged once a session, and
+// never stops the read.
 async function writeSwitch($: EngineInterface, root: string, enabled: boolean) {
+  const path = `${root}/${SWITCH}`
+  const text = `${JSON.stringify({ enabled })}\n`
+  try {
+    if ((await $.fs.read(path)) === text) return
+  } catch {
+    // gone, or does not read: written below.
+  }
   try {
     await ensureFolder($, root)
-    await $.fs.write(`${root}/${SWITCH}`, `${JSON.stringify({ enabled })}\n`)
+    await $.fs.write(path, text)
   } catch (error) {
     const { value: logged, version } = await $.state.get(switchLogged)
     if (!logged && (await $.state.set(switchLogged, true, { ifVersion: version })).isSet) {
@@ -711,15 +823,15 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   const arg = e.args.trim().toLowerCase()
   const [word, ...rest] = arg.split(/\s+/)
   if (word === TARGET_WORD) return targetCommand($, rest.join(' '), OPERATOR.has(e.origin.kind))
+  if (word === IDLE_WORD) return idleCommand($, rest.join(' '), OPERATOR.has(e.origin.kind))
+  if (word === METRICS_WORD) return metricsCommand($, rest.join(' '))
   const { value: held, version } = await $.state.get(pending)
   if (arg === '' || arg === 'status') {
     const setting = await readSetting($)
-    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${OFF_MEANS}.`]
+    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${OFF_MEANS}.`, idleState(setting)]
     if (setting.isDamaged) lines.push(`The setting in ${SETTING} could not be read; it counts as on.`)
     if (setting.isBackup) lines.push(`The setting file ${SETTING} is missing; the backup of the last flip decides.`)
-    if (setting.target !== undefined) {
-      lines.push(`The context target is ${kilo(setting.target)} tokens, set with /auto-handoff ${TARGET_WORD}.`)
-    }
+    lines.push(`The context target is ${await targetState($, setting)}`)
     if (held) {
       lines.push(
         `A handoff is armed (${held.by === 'operator' ? 'the operator asked for it' : 'Claude started it'}); ` +
@@ -735,7 +847,7 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
       lines.push(
         `The context is at ${kilo(context.tokens)} of ${kilo(context.window)} tokens` +
           `${context.percent === undefined ? '' : ` (${context.percent}%)`}; ` +
-          `around ${kilo(guideTokens(context.window, measured, setting.target ?? null))}, ` +
+          `around ${kilo(guideTokens(context.window, measured, await targetInForce($, setting)))}, ` +
           `a clean seam is a good time to hand off, and ${CEILING_PERCENT}% (${kilo(ceilingTokens(context.window))}) is the ceiling.` +
           (measured !== null ? ` A fresh context here started at ${kilo(measured)}.` : ''),
       )
@@ -775,18 +887,16 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
 }
 
 // /auto-handoff context-target: with no size it shows the project's
-// target, to anyone; with a size or "default" the operator sets it or clears
-// it, and claude gets the line that follows.
+// target, to anyone; with a size the operator sets a fixed figure, which
+// turns auto calibration off, and with "auto" turns it on again; claude
+// gets the line that follows.
 async function targetCommand($: EngineInterface, value: string, isOperator: boolean): Promise<{ text: string; context?: string[] }> {
-  if (value === '') {
-    const { target } = await readSetting($)
-    return { text: `${TARGET_IS} ${target === undefined ? DEFAULT_TARGET : `${kilo(target)} tokens.`}` }
-  }
+  if (value === '') return { text: `${TARGET_IS} ${await targetState($, await readSetting($))}` }
   if (!isOperator) return { text: 'Refused: only the operator can set the context target.' }
   let target: number | undefined
-  if (value !== 'default') {
+  if (value !== AUTO_WORD) {
     const size = asSize(value)
-    if (size === null) return { text: `Not a size: "${value}". Give the target in tokens, such as 300K or 300000, or "default".` }
+    if (size === null) return { text: `Not a size: "${value}". Give the target in tokens, such as 300K or 300000, or "${AUTO_WORD}".` }
     if (size < TARGET_MIN) return { text: TOO_SMALL }
     target = size
   }
@@ -797,14 +907,84 @@ async function targetCommand($: EngineInterface, value: string, isOperator: bool
       text: `Could not save the setting in ${SETTING}: ${reason(error)}. It may not have changed; /auto-handoff status shows the state.`,
     }
   }
+  await markChanged($)
   const setting = await readSetting($)
   const figures = await readFigures($, setting)
   return {
-    text: target === undefined ? `${TARGET_IS} back to ${DEFAULT_TARGET}` : `${TARGET_IS} now ${kilo(target)} tokens.${differs(figures, target)}`,
+    text:
+      target === undefined
+        ? `${TARGET_IS} now ${await targetState($, setting, { isChangeShown: false })}`
+        : `${TARGET_IS} now ${kilo(target)} tokens, ${FIXED}${differs(figures, target)}`,
     context: [
-      `The operator set the context target for this project ${target === undefined ? 'back to the default' : `to ${kilo(target)} tokens`}. ` +
+      `The operator set the context target for this project ${target === undefined ? 'to auto, calibrated from its handoffs' : `to ${kilo(target)} tokens`}. ` +
         (setting.enabled ? onLine(figures) : offLine(figures)),
     ],
+  }
+}
+
+// the target as the operator reads it, after "is": fixed, or auto with the
+// figure in force in this context, and when the figure last changed.
+async function targetState($: EngineInterface, setting: ProjectSetting, { isChangeShown = true } = {}): Promise<string> {
+  const now = await readCalibration($, await projectRoot($))
+  const changed = isChangeShown && now.changedAt !== null ? ` It last changed on ${stamp(now.changedAt)}.` : ''
+  if (setting.target !== undefined) return `${kilo(setting.target)} tokens, ${FIXED}${changed}`
+  // the figure moves only at a context's start: one the project's last
+  // calculation set since this context began applies from the next.
+  const shown = await calibratedFigure($)
+  const later = now.figure !== null && now.figure !== shown ? now.figure : null
+  if (shown !== null) {
+    return (
+      `${AUTO_WORD}: ${kilo(shown)} tokens, calibrated from this project's handoffs` +
+      `${later === null ? '' : `; from the next handoff on, ${kilo(later)}`}.${changed}`
+    )
+  }
+  if (later !== null) {
+    return `${AUTO_WORD}: ${BOOTSTRAP}, in this context; from the next handoff on, ${kilo(later)}, calibrated from this project's handoffs.${changed}`
+  }
+  const count = Math.min(now.records.length, CALIBRATE_LAST)
+  if (count < CALIBRATE_AFTER) {
+    return `${AUTO_WORD}: ${BOOTSTRAP}, until ${CALIBRATE_AFTER} handoffs are recorded here (${count} so far).${changed}`
+  }
+  return `${AUTO_WORD}: ${BOOTSTRAP}; the calibration holds it (/auto-handoff ${METRICS_WORD} says why).${changed}`
+}
+
+// the figure in force changed by the operator's hand: the calibration's
+// record says when. a store that cannot be written loses only that time.
+async function markChanged($: EngineInterface) {
+  try {
+    const root = await projectRoot($)
+    const now = await readCalibration($, root)
+    await $.store.set(calibrationKey(root), { ...now, changedAt: await $.clock.now() })
+  } catch (error) {
+    log($, `could not keep when the context target changed in the plugin's store: ${reason(error)}`)
+  }
+}
+
+// the idle handoff as it stands: off by the operator's option, or by the
+// switch (off denies all of claude's own handoffs), or on.
+function idleState(setting: ProjectSetting): string {
+  if (setting.idle === false) return `Idle handoff is OFF: ${IDLE_OFF_MEANS}.`
+  return setting.enabled ? `Idle handoff is ON: ${IDLE_ON_MEANS}.` : `Idle handoff is ON, but auto-handoff is OFF, so ${IDLE_OFF_MEANS}.`
+}
+
+// /auto-handoff idle: with no word it shows the idle handoff, to anyone;
+// with on or off the operator sets it for the project.
+async function idleCommand($: EngineInterface, value: string, isOperator: boolean): Promise<{ text: string }> {
+  if (value === '') return { text: idleState(await readSetting($)) }
+  if (value !== 'on' && value !== 'off') return { text: USAGE }
+  if (!isOperator) return { text: 'Refused: only the operator can turn idle handoff on or off.' }
+  try {
+    await writeSetting($, { idle: value === 'on' })
+  } catch (error) {
+    return {
+      text: `Could not save the setting in ${SETTING}: ${reason(error)}. It may not have changed; /auto-handoff status shows the state.`,
+    }
+  }
+  if (value === 'off') return { text: `Idle handoff is now OFF for this project: ${IDLE_OFF_MEANS}.` }
+  return {
+    text:
+      `Idle handoff is now ON for this project: ${IDLE_ON_MEANS}.` +
+      ((await isOn($)) ? '' : ' Auto-handoff is OFF, so this takes effect when you turn it on.'),
   }
 }
 
@@ -922,12 +1102,19 @@ async function writeReading($: EngineInterface, forId?: string) {
 }
 
 // the figures for the system-prompt line: the window, the floor the line
-// shows, and the project's target, from `setting` when the caller has it.
+// shows, and the project's target in force, from `setting` when the caller
+// has it.
 async function readFigures($: EngineInterface, setting?: ProjectSetting): Promise<Figures> {
   const { context } = await $.session.usage()
   const { value: held } = await $.state.get(floor)
-  const { target } = setting ?? (await loadSetting($, await projectRoot($)))
-  return { window: context.window, floor: held?.shown ?? null, target: target ?? null }
+  const target = await targetInForce($, setting ?? (await loadSetting($, await projectRoot($))))
+  return { window: context.window, floor: held?.shown ?? null, target }
+}
+
+// the target in force: the operator's fixed one, or in auto the calibrated
+// figure of this context; null for the bootstrap figure.
+async function targetInForce($: EngineInterface, setting: ProjectSetting): Promise<number | null> {
+  return setting.target ?? (await calibratedFigure($))
 }
 
 // a compaction of the main conversation starts: the gauge has no reading
@@ -946,9 +1133,11 @@ async function compacting($: EngineInterface): Promise<() => Promise<void>> {
 }
 
 // the main conversation compacted, by anyone: the line takes up the floor
-// last measured, the next reading measures this one, the reminders re-arm,
-// and the file gets no figures (the mark compacting() set holds until a
-// reading). the same compaction may report twice; the second changes nothing.
+// last measured and the project's calibrated figure, the next reading
+// measures this floor, the reminders re-arm, the next model request starts
+// this context's count, and the file gets no figures (the mark compacting()
+// set holds until a reading). the same compaction may report twice; the
+// second changes nothing.
 async function compacted($: EngineInterface) {
   const { value: held } = await $.state.get(floor)
   await $.state.set(floor, {
@@ -957,6 +1146,7 @@ async function compacted($: EngineInterface) {
     isAwaiting: true,
   })
   await $.state.set(reminded, null)
+  await newContext($)
   await writeReading($)
 }
 
@@ -1001,7 +1191,10 @@ const readContext: MatchedHook<'tool.call', { tool: typeof CONTEXT_TOOL }> = asy
 // the crossing still compacts with the hint: the automatic one keeps the
 // turn's last tool results whole, and they may not fit.
 const anyCompaction: Hook<'session.compact'> = async ($, e, next) => {
-  if (isInert || e.agentId !== undefined || e.trigger === 'precompute') return next(e)
+  if (isInert || e.agentId !== undefined) return next(e)
+  const heldBack = await holdIdleCompaction($, e)
+  if (heldBack !== null) return heldBack
+  if (e.trigger === 'precompute') return next(e)
   const { value: armed } = await $.state.get(pending)
   const { value: current } = await $.state.get(turn)
   const isArmed = e.trigger === 'auto' && armed != null && armed.turnId !== null && armed.turnId === current
@@ -1023,6 +1216,57 @@ const anyCompaction: Hook<'session.compact'> = async ($, e, next) => {
   return result
 }
 
+// Claude Code's idle compaction of the main conversation. read from Claude
+// Code 2.1.303's code: its idle compactor asks for a compaction with empty
+// instructions, and the compaction it runs on hands the plugins none (an
+// empty string becomes no instructions; that line reads the same in 2.1.301
+// and 2.1.302), so it comes as trigger auto with no instructions: the shape
+// of the compaction at the window's threshold. in the mode that compacts on
+// return, it is a summary computed ahead of time. what tells it apart is
+// when it comes: between turns, with no prompt on its way, after the main
+// loop has been still for IDLE_QUIET. the threshold's compaction runs inside
+// a turn, and the other summaries computed ahead of time start inside one
+// (read from 2.1.301's code): a turn the mod saw start, one whose prompt it
+// has just seen, or one that has just ended. when unsure, the
+// compaction runs: a missed idle handoff costs one summary without a hint,
+// and a threshold compaction held back could stop a turn. with auto-handoff
+// and the idle handoff on, the mod holds the idle compaction back and asks
+// claude to hand off in its place; null lets it through. once per idle
+// stretch: a request that started no turn, or whose turn did not hand off,
+// lets the next idle compaction through.
+async function holdIdleCompaction($: EngineInterface, e: SessionCompactInput): Promise<{ skip: string } | null> {
+  const isIdleShaped = (e.trigger === 'auto' && e.instructions === undefined) || e.trigger === 'precompute'
+  if (!isIdleShaped) return null
+  const { value: running, version: turnVersion } = await $.state.get(turn)
+  if (running != null) return null
+  if (!(await isStill($))) return null
+  const { value: asked, version } = await $.state.get(idle)
+  if (asked != null) return null
+  const setting = await readSetting($)
+  if (!setting.enabled || setting.idle === false) return null
+  if (!(await $.state.set(idle, { turnId: null }, { ifVersion: version })).isSet) return null
+  // checked after the claim, so what came during the reads above counts: a
+  // prompt on its way starts a turn, and a turn that started found no request
+  // to end (turn.start writes the turn, then reads the request). either way the
+  // session is not idle, so the claim is withdrawn and the compaction goes on.
+  if (entering > 0 || (await $.state.get(turn)).version !== turnVersion) {
+    await $.state.set(idle, null)
+    return null
+  }
+  log($, `held back Claude Code's idle compaction (${e.trigger}); Claude is asked to hand off in its place.`)
+  send($, IDLE_ASK, 'the request to hand off in place of the idle compaction')
+  // holds the hook until the engine takes the submit, as at a crossing.
+  await $.clock.now()
+  return { skip: IDLE_SKIP }
+}
+
+// has the main loop been still for IDLE_QUIET? not when the mod has seen no
+// prompt and no turn end since it loaded: it knows of no stillness then.
+async function isStill($: EngineInterface): Promise<boolean> {
+  const now = await $.clock.now()
+  return lastMoved !== null && now - lastMoved >= IDLE_QUIET
+}
+
 // one line in the system prompt so the model knows the switch's state;
 // never in a teammate's prompt: a teammate never hands off the session.
 const switchLine: Hook<'prompt.compose'> = async ($, e, next) => {
@@ -1032,6 +1276,870 @@ const switchLine: Hook<'prompt.compose'> = async ($, e, next) => {
   const known = await readFigures($, setting)
   const text = setting.enabled ? onLine(known) : offLine(known)
   return { ...composed, sections: [...composed.sections, { id: 'auto-handoff:switch', text, scope: 'session' as const }] }
+}
+
+// -- auto calibration: the records, the prices and the figure --
+
+// auto calibration: with no fixed target, the mod sets the guidance's figure
+// itself, per project, from the project's own handoffs. it counts the main
+// conversation's model requests (turn.step), keeps one record per handoff in
+// the plugin's store, and at each handoff, once the next context's first
+// request has run, works the figure out again from a cost model: a
+// handoff's own cost (its prep, the compaction's request, and the next
+// context's requests up to its first edit) is paid once per handoff, and
+// every request re-reads the whole context, so the cost per request is
+// a + b·(floor + landing)/2 + cost·growth/(landing − floor), cheapest at
+// floor + √(2·cost·growth/b). the figure is the left edge of the curve's flat
+// bottom (the smallest landing within 2% of the cheapest: a smaller context
+// there costs nothing the model can measure) less the median gap between the
+// figure in force and where handoffs land, so that handoffs land there (an
+// idle handoff is left out of the gap: the figure did not lead it). it
+// engages at 5 records, uses the last 20 with medians so that one odd handoff
+// cannot swing it, and moves only at a context's start, so the line keeps
+// the prompt cache. tokens are weighed per model against one input token of
+// that model: list prices, and on a subscription a cache read at the plan's
+// own weight. quality is not in the model: nothing measures it.
+const CALIBRATE_AFTER = 5
+const CALIBRATE_LAST = 20
+// within 2% of the cheapest: about the cost model's own noise on the
+// histories it was measured on, where resampling the handoffs moved the cost
+// at that edge between 0.6% and 4.5% over each resample's cheapest.
+const TOLERANCE = 0.02
+// the metrics table: a row each 50K of landing size, and the handoffs that
+// 10,000 requests of work make.
+const TABLE_STEP = 50_000
+const PER_REQUESTS = 10_000
+// why the landing gap leaves an idle handoff out, as metrics says it.
+const IDLE_WHY = 'an idle handoff lands where the context stood when the session went idle'
+// the prices, in the plugin's store for every project, and the page they
+// come from, as markdown.
+const PRICES = 'prices'
+const PRICING_URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
+const DAY = 86_400_000
+// the page is fetched again after 30 days with no new model; a fetch that
+// failed, or one for a model the page lacked, waits a day before the next.
+const REFRESH_AFTER = 30 * DAY
+// what a cache read counts against a subscription's usage limits: 0.014 of
+// an input token on Opus 5.5, where its list price is 0.05 (measured on
+// 2026-10-17 by fitting a subscription's five-hour usage meter to the token
+// counts of its sessions; 90% interval 0.009 to 0.019). no page gives it.
+// other models' cache reads scale by the same share of their list price.
+const PLAN_READ = 0.014
+const PLAN_READ_LIST = 0.05
+const PLAN_READ_DATE = '2026-10-17'
+// the list prices the mod ships, read from the pricing page on 2026-10-17;
+// the first refresh replaces them. US dollars per million tokens.
+const SNAPSHOT_DATE = '2026-10-17'
+const SNAPSHOT_AT = Date.UTC(2026, 9, 17)
+export const SNAPSHOT: Readonly<Record<string, ModelPrice>> = {
+  'claude-fable-5-1': { input: 10, write5m: 12.5, write1h: 20, read: 0.25, output: 50 },
+  'claude-mythos-5-1': { input: 10, write5m: 12.5, write1h: 20, read: 0.25, output: 50 },
+  'claude-fable-5': { input: 10, write5m: 12.5, write1h: 20, read: 1, output: 50 },
+  'claude-mythos-5': { input: 10, write5m: 12.5, write1h: 20, read: 1, output: 50 },
+  'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 },
+  'claude-opus-5': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
+  'claude-opus-4-8': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
+  'claude-opus-4-7': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
+  'claude-opus-4-6': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
+  'claude-opus-4-5': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
+  'claude-opus-4-1': { input: 15, write5m: 18.75, write1h: 30, read: 1.5, output: 75 },
+  'claude-opus-4': { input: 15, write5m: 18.75, write1h: 30, read: 1.5, output: 75 },
+  'claude-sonnet-5-5': { input: 2, write5m: 2.5, write1h: 4, read: 0.1, output: 10 },
+  'claude-sonnet-5': { input: 2, write5m: 2.5, write1h: 4, read: 0.2, output: 10 },
+  'claude-sonnet-4-6': { input: 3, write5m: 3.75, write1h: 6, read: 0.3, output: 15 },
+  'claude-sonnet-4-5': { input: 3, write5m: 3.75, write1h: 6, read: 0.3, output: 15 },
+  'claude-sonnet-4': { input: 3, write5m: 3.75, write1h: 6, read: 0.3, output: 15 },
+  'claude-haiku-5-5': { input: 0.1, write5m: 0.125, write1h: 0.2, read: 0.01, output: 0.5 },
+  'claude-haiku-4-5': { input: 1, write5m: 1.25, write1h: 2, read: 0.1, output: 5 },
+  'claude-haiku-3-5': { input: 0.8, write5m: 1, write1h: 1.6, read: 0.08, output: 4 },
+}
+// the pricing table's price columns, as its header names them.
+const PRICE_COLUMNS: readonly (readonly [keyof ModelPrice, string])[] = [
+  ['input', 'base input tokens'],
+  ['write5m', '5m cache writes'],
+  ['write1h', '1h cache writes'],
+  ['read', 'cache hits and refreshes'],
+  ['output', 'output tokens'],
+]
+// each price against the model's base input price stays in these bounds, or
+// the page is not read as prices: a misread cell fails loudly.
+const RATIOS: readonly (readonly [keyof ModelPrice, string, number, number])[] = [
+  ['write5m', 'a 5-minute cache write', 1, 2],
+  ['write1h', 'a 1-hour cache write', 1, 4],
+  ['read', 'a cache read', 0.001, 0.5],
+  ['output', 'output', 1, 10],
+]
+// a request that edits ends the recovery after a handoff: the tools that
+// write files, and a commit through the shell.
+const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'NotebookEdit'])
+const COMMIT = /\bgit\s+commit\b/
+
+// the models the prices have, as this load of the module last read them;
+// null until read. a request on a model outside them fetches the page, once
+// fetchForModel has read them again: a refresh never drops a model, so these
+// can only lack one that a refresh added.
+let knownModels: Set<string> | null = null
+// a count that failed was logged in this load of the module.
+let isMeterLogged = false
+
+function calibrationKey(root: string): string {
+  return `calibration:${root}`
+}
+
+function isAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+// token counts by model as stored; null when the value is not one.
+function asSpend(value: unknown): Spend | null {
+  if (typeof value !== 'object' || value === null) return null
+  const spend: Spend = {}
+  for (const [model, held] of Object.entries(value as Record<string, unknown>)) {
+    const counts = (typeof held === 'object' && held !== null ? held : {}) as Record<string, unknown>
+    if (!isAmount(counts.input) || !isAmount(counts.output) || !isAmount(counts.read) || !isAmount(counts.write)) return null
+    spend[model] = { input: counts.input, output: counts.output, read: counts.read, write: counts.write }
+  }
+  return spend
+}
+
+// a handoff's record as stored; null when it does not read as one. an idle
+// mark that is no flag is none, so the handoff counts as any other.
+function asRecord(value: unknown): HandoffRecord | null {
+  if (typeof value !== 'object' || value === null) return null
+  const held = value as Record<string, unknown>
+  if (!isAmount(held.at) || !isAmount(held.figure) || !isAmount(held.landing) || !isAmount(held.requests)) return null
+  if (typeof held.shape !== 'string' || !SHAPES.has(held.shape)) return null
+  const spend = asSpend(held.spend)
+  const prep = asSpend(held.prep)
+  const summary = asSpend(held.summary)
+  const recovery = held.recovery === null ? null : asSpend(held.recovery)
+  if (spend === null || prep === null || summary === null || (recovery === null && held.recovery !== null)) return null
+  return {
+    at: held.at,
+    shape: held.shape as HandoffShape,
+    figure: held.figure,
+    landing: held.landing,
+    requests: held.requests,
+    spend,
+    growth: isAmount(held.growth) ? held.growth : null,
+    prep,
+    summary,
+    floor: isAmount(held.floor) ? held.floor : null,
+    recovery,
+    ...(held.isIdle === true ? { isIdle: true } : {}),
+  }
+}
+
+// the project's calibration; empty when the store holds none, or none
+// that reads. a record that does not read is left out.
+async function readCalibration($: EngineInterface, root: string): Promise<Calibration> {
+  let value: unknown
+  try {
+    value = await $.store.get(calibrationKey(root))
+  } catch {
+    value = undefined
+  }
+  const held = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  return {
+    records: Array.isArray(held.records) ? held.records.flatMap(one => asRecord(one) ?? []) : [],
+    figure: isTarget(held.figure) ? held.figure : null,
+    changedAt: isAmount(held.changedAt) ? held.changedAt : null,
+    ...(typeof held.isPlan === 'boolean' ? { isPlan: held.isPlan } : {}),
+  }
+}
+
+// the calibrated figure in force in this context: the project's, as the
+// store held it at the context's start or first read; null for the
+// bootstrap figure.
+async function calibratedFigure($: EngineInterface): Promise<number | null> {
+  const { value } = await $.state.get(pinned)
+  if (value != null) return value.figure
+  return pin($)
+}
+
+// takes the project's calibrated figure as this context's.
+async function pin($: EngineInterface): Promise<number | null> {
+  const { figure } = await readCalibration($, await projectRoot($))
+  await $.state.set(pinned, { figure })
+  return figure
+}
+
+// a context starts after a compaction: the next model request starts its
+// count, and the line takes up the project's calibrated figure.
+async function newContext($: EngineInterface) {
+  const { value: counted } = await $.state.get(meter)
+  if (counted) await $.state.set(meter, { ...counted, isStale: true, after: null })
+  await pin($)
+}
+
+// -- the count of each request, and the records it makes --
+
+function freshMeter(after: number | null): ContextMeter {
+  return { requests: 0, spend: {}, first: null, last: null, model: null, prep: null, prepTurn: null, isStale: false, after, recovery: {} }
+}
+
+function countsOf(usage: ModelUsage) {
+  return { input: usage.input_tokens, output: usage.output_tokens, read: usage.cache_read_input_tokens, write: usage.cache_creation_input_tokens }
+}
+
+function add(spend: Spend, more: Spend): Spend {
+  const sum: Spend = { ...spend }
+  for (const [model, counts] of Object.entries(more)) {
+    const was = sum[model]
+    sum[model] =
+      was === undefined
+        ? { ...counts }
+        : { input: was.input + counts.input, output: was.output + counts.output, read: was.read + counts.read, write: was.write + counts.write }
+  }
+  return sum
+}
+
+// a model id as the prices name it: no [1m] mark, no provider prefix, no
+// version suffix, no date, and the family before the version, as the page's
+// rows name it: a legacy id puts the version first (claude-3-5-haiku).
+export function modelKey(model: string): string {
+  return model
+    .toLowerCase()
+    .replace(/\[[^\]]*\]$/, '')
+    .replace(/^.*?(?=claude-)/, '')
+    .replace(/@.*$/, '')
+    .replace(/-v\d+(?::\d+)?$/, '')
+    .replace(/-\d{8}$/, '')
+    .replace(/^claude-(\d+(?:-\d+)?)-([a-z]+)$/, 'claude-$2-$1')
+}
+
+function fieldOf(input: unknown, name: string): unknown {
+  return typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined
+}
+
+// the response loads the handoff skill, or calls the handoff tool.
+function takesHandoffStep(response: TurnStepResult): boolean {
+  return response.toolUses.some(use => {
+    if (use.name === TOOL) return true
+    const skill = fieldOf(use.input, 'skill')
+    return use.name === 'Skill' && typeof skill === 'string' && (HANDOFF_COMMANDS as readonly string[]).includes(skill.replace(/^\//, ''))
+  })
+}
+
+// the response edits a file, or commits.
+function takesEdit(response: TurnStepResult): boolean {
+  return response.toolUses.some(use => EDIT_TOOLS.has(use.name) || (use.name === 'Bash' && COMMIT.test(String(fieldOf(use.input, 'command') ?? ''))))
+}
+
+// the turn the operator's /handoff started is the handoff's from its first
+// request: the skill came in with the prompt, not by a tool call. the retry
+// message and the idle request ask for the handoff tool's call at once, and
+// that call marks the prep.
+async function isOperatorsTurn($: EngineInterface, turnId: string): Promise<boolean> {
+  const { value: granted } = await $.state.get(grant)
+  return granted?.turnId === turnId
+}
+
+// each model request of the main conversation, counted once the response
+// is whole: the counts never change what the session got. a subagent's
+// requests are its own, not the main context's.
+const meterRequest: Hook<'turn.step'> = async function* ($, e, next) {
+  const response = yield* next(e)
+  if (isInert || e.agentId !== undefined) return response
+  try {
+    await metered($, e.turnId, e.index, response)
+  } catch (error) {
+    if (!isMeterLogged) {
+      isMeterLogged = true
+      log($, `could not count a model request for auto calibration: ${reason(error)}`)
+    }
+  }
+  return response
+}
+
+// one request: this context's count, the handoff's prep (from the first
+// request of a turn that takes a handoff step), and after a handoff the
+// recovery: the next context's first request measures its floor, and the
+// requests before its first edit are what it cost to get going.
+async function metered($: EngineInterface, turnId: string, index: number, response: TurnStepResult | undefined) {
+  // no response came, or it reported no usage: nothing to count.
+  const usage = response?.usage
+  if (usage == null || response === undefined) return
+  const model = modelKey(usage.model)
+  const one: Spend = { [model]: countsOf(usage) }
+  const size = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+  const { value: held } = await $.state.get(meter)
+  const now = held == null || held.isStale ? freshMeter(held?.after ?? null) : held
+  const isPrepStart = now.prepTurn !== turnId && (takesHandoffStep(response) || (index === 0 && (await isOperatorsTurn($, turnId))))
+  const prep = isPrepStart ? one : now.prepTurn === turnId ? add(now.prep ?? {}, one) : now.prep
+  const isFirst = now.requests === 0
+  const isEdit = takesEdit(response)
+  const isRecovering = now.after !== null
+  // a first request that edits is the whole recovery: measuredFloor takes it.
+  const recovery = isRecovering && !isEdit ? add(now.recovery, one) : now.recovery
+  await $.state.set(meter, {
+    requests: now.requests + 1,
+    spend: add(now.spend, one),
+    first: now.first ?? size,
+    last: size,
+    model,
+    prep,
+    prepTurn: isPrepStart ? turnId : now.prepTurn,
+    isStale: false,
+    after: isRecovering && isEdit ? null : now.after,
+    recovery,
+  })
+  if (now.after !== null && isFirst) await measuredFloor($, now.after, size, one)
+  // the first edit after it: the recovery is whole.
+  else if (now.after !== null && isEdit) await recovered($, now.after, recovery)
+  if (!(await hasPrice($, model))) void fetchForModel($, model).catch(error => log($, `the fetch of model prices failed: ${reason(error)}`))
+}
+
+// the context a crossing ends, as its record needs it: its count, and the
+// figure the line gave in it. read before the crossing changes either.
+type Ending = { counted: ContextMeter | null; figure: number }
+
+async function ending($: EngineInterface): Promise<Ending> {
+  const { value } = await $.state.get(meter)
+  const figures = await readFigures($)
+  return { counted: value ?? null, figure: guideTokens(figures.window, figures.floor, figures.target) }
+}
+
+// the record of a crossing; null when no request of the context was
+// counted (the mod loaded after it began, or it compacted since). `isIdle`:
+// the idle request started the handoff.
+function recordOf(
+  ended: Ending,
+  at: number,
+  shape: HandoffShape,
+  landing: number | undefined,
+  summary: ModelUsage | undefined,
+  isIdle: boolean,
+): HandoffRecord | null {
+  const { counted } = ended
+  if (counted === null || counted.isStale || counted.first === null || counted.last === null) return null
+  return {
+    at,
+    shape,
+    figure: ended.figure,
+    landing: landing ?? counted.last,
+    requests: counted.requests,
+    spend: counted.spend,
+    growth: counted.requests >= 2 ? (counted.last - counted.first) / (counted.requests - 1) : null,
+    prep: counted.prep ?? {},
+    summary: summary === undefined ? {} : { [counted.model ?? 'unknown']: countsOf(summary) },
+    floor: null,
+    recovery: null,
+    ...(isIdle ? { isIdle: true } : {}),
+  }
+}
+
+// keeps a crossing's record, the last 20 in all, and counts the context
+// that follows as its recovery. another session of the project may write
+// its record at the same moment, and one of the two is then lost: the
+// store has no versions, and a lost record costs one sample.
+async function keepRecord($: EngineInterface, record: HandoffRecord | null) {
+  if (record === null) return
+  try {
+    const root = await projectRoot($)
+    const now = await readCalibration($, root)
+    await $.store.set(calibrationKey(root), { ...now, records: [...now.records, record].slice(-CALIBRATE_LAST) })
+    const { value: counted } = await $.state.get(meter)
+    await $.state.set(meter, { ...(counted ?? freshMeter(null)), after: record.at, recovery: {} })
+  } catch (error) {
+    log($, `could not keep the handoff's record for auto calibration: ${reason(error)}`)
+  }
+}
+
+// the first request after a handoff: the floor and the recovery so far go
+// in its record (gone from the store if 20 newer records came since), and
+// the figure is worked out again. it moves in the store, for the contexts
+// that start from now; this one keeps its line. the time it changed is
+// kept only in auto, where it is the figure in force.
+async function measuredFloor($: EngineInterface, after: number, size: number, first: Spend) {
+  const root = await projectRoot($)
+  const now = await readCalibration($, root)
+  const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first } : one))
+  const { context, rateLimits } = await $.session.usage()
+  const isPlan = isSubscription(rateLimits)
+  const result = calibrate(records, await readBook($), isPlan, context.window)
+  const figure = 'figure' in result ? result.figure : now.figure
+  const isAuto = (await loadSetting($, root)).target === undefined
+  const changedAt = figure !== now.figure && isAuto ? await $.clock.now() : now.changedAt
+  await $.store.set(calibrationKey(root), { records, figure, changedAt, isPlan })
+}
+
+// the first edit after a handoff: the recovery is whole.
+async function recovered($: EngineInterface, after: number, recovery: Spend) {
+  const root = await projectRoot($)
+  const now = await readCalibration($, root)
+  await $.store.set(calibrationKey(root), { ...now, records: now.records.map(one => (one.at === after ? { ...one, recovery } : one)) })
+}
+
+// -- the prices --
+
+function asPrice(value: unknown): ModelPrice | null {
+  const held = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const { input, write5m, write1h, read, output } = held
+  for (const one of [input, write5m, write1h, read, output]) if (!isAmount(one) || one <= 0) return null
+  return { input: input as number, write5m: write5m as number, write1h: write1h as number, read: read as number, output: output as number }
+}
+
+// the prices in the store; the snapshot when it holds none that read.
+async function readBook($: EngineInterface): Promise<PriceBook> {
+  let value: unknown
+  try {
+    value = await $.store.get(PRICES)
+  } catch {
+    value = undefined
+  }
+  const held = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const models: Record<string, ModelPrice> = {}
+  for (const [model, price] of Object.entries((typeof held.models === 'object' && held.models !== null ? held.models : {}) as object)) {
+    const read = asPrice(price)
+    if (read !== null) models[model] = read
+  }
+  if (!isAmount(held.at) || Object.keys(models).length === 0) {
+    return { models: { ...SNAPSHOT }, at: SNAPSHOT_AT, source: 'snapshot', tried: null, failure: null, missing: {}, carried: {} }
+  }
+  const failure = (typeof held.failure === 'object' && held.failure !== null ? held.failure : {}) as Record<string, unknown>
+  const missing = (typeof held.missing === 'object' && held.missing !== null ? held.missing : {}) as Record<string, unknown>
+  const carried: Record<string, PriceSource> = {}
+  for (const [model, from] of Object.entries((typeof held.carried === 'object' && held.carried !== null ? held.carried : {}) as object)) {
+    const read = asSource(from)
+    if (read !== null && model in models) carried[model] = read
+  }
+  return {
+    models,
+    at: held.at,
+    source: held.source === 'page' ? 'page' : 'snapshot',
+    tried: isAmount(held.tried) ? held.tried : null,
+    failure: isAmount(failure.at) && typeof failure.why === 'string' ? { at: failure.at, why: failure.why } : null,
+    missing: Object.fromEntries(Object.entries(missing).filter((entry): entry is [string, number] => isAmount(entry[1]))),
+    carried,
+  }
+}
+
+function asSource(value: unknown): PriceSource | null {
+  const held = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  if (!isAmount(held.at) || (held.source !== 'page' && held.source !== 'snapshot')) return null
+  return { source: held.source, at: held.at }
+}
+
+// the page's prices, and for each model it no longer lists the price the
+// last stored book had, else the snapshot's: a retired model that records or
+// a session still name keeps its price. each kept price names where it came
+// from, for metrics.
+function withDropped(page: Record<string, ModelPrice>, before: PriceBook): Pick<PriceBook, 'models' | 'carried'> {
+  const models: Record<string, ModelPrice> = { ...page }
+  const carried: Record<string, PriceSource> = {}
+  for (const [model, price] of [...Object.entries(before.models), ...Object.entries(SNAPSHOT)]) {
+    if (model in models) continue
+    models[model] = price
+    carried[model] = model in before.models ? (before.carried[model] ?? { source: before.source, at: before.at }) : { source: 'snapshot', at: SNAPSHOT_AT }
+  }
+  return { models, carried }
+}
+
+function tableCells(line: string): string[] | null {
+  const row = line.trim()
+  if (!row.startsWith('|')) return null
+  return row
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map(cell => cell.trim())
+}
+
+// the pricing page's model table, read strictly: the header names the
+// model and the five price columns, each row names a Claude model and parses
+// to five positive prices per million tokens, and each price sits in a sane
+// range against the base input price. a model with two rows (a price that
+// changes with the prompt's size) takes the first: the ratios are the same.
+// anything else fails the whole read, with why: a model reading the numbers
+// could misread one digit unseen.
+export function parsePrices(text: string): { models: Record<string, ModelPrice> } | { why: string } {
+  const lines = text.split('\n')
+  let at = -1
+  let header: string[] = []
+  for (const [i, line] of lines.entries()) {
+    const cells = tableCells(line)
+    const names = cells?.map(cell => cell.toLowerCase()) ?? []
+    if (cells !== null && names[0] === 'model' && PRICE_COLUMNS.every(([, column]) => names.includes(column))) {
+      at = i
+      header = cells
+      break
+    }
+  }
+  if (at < 0) return { why: 'no table with the model and its five price columns' }
+  const rule = tableCells(lines[at + 1] ?? '')
+  if (rule === null || !rule.every(cell => /^:?-+:?$/.test(cell))) return { why: 'the price table has no rule under its header' }
+  const index = new Map(header.map((cell, i) => [cell.toLowerCase(), i]))
+  const models: Record<string, ModelPrice> = {}
+  for (const line of lines.slice(at + 2)) {
+    const cells = tableCells(line)
+    if (cells === null) break
+    const name = (cells[0] ?? '').replace(/\s*\(.*$/, '')
+    if (cells.length !== header.length) return { why: `"${name}" has ${cells.length} cells, not ${header.length}` }
+    const found = /^claude ([a-z]+) (\d+(?:\.\d+)?)$/i.exec(name)
+    if (found === null) return { why: `"${name}" names no model the mod can read` }
+    const price: ModelPrice = { input: 0, write5m: 0, write1h: 0, read: 0, output: 0 }
+    for (const [key, column] of PRICE_COLUMNS) {
+      const where = index.get(column) ?? 0
+      const cell = cells[where] ?? ''
+      const amount = /^\$(\d+(?:\.\d+)?) \/ MTok$/.exec(cell.replace(/<sup>.*?<\/sup>/g, '').trim())
+      price[key] = amount === null ? 0 : Number(amount[1])
+      if (!(price[key] > 0)) return { why: `"${name}" has no price under "${header[where] ?? column}": "${cell}"` }
+    }
+    for (const [key, what, low, high] of RATIOS) {
+      const ratio = price[key] / price.input
+      if (ratio < low || ratio > high) return { why: `"${name}" prices ${what} at ${Number(ratio.toFixed(3))} of an input token, out of range` }
+    }
+    const model = `claude-${(found[1] ?? '').toLowerCase()}-${(found[2] ?? '').replace('.', '-')}`
+    if (!(model in models)) models[model] = price
+  }
+  if (Object.keys(models).length === 0) return { why: 'no model rows under its price columns' }
+  return { models }
+}
+
+// fetches the pricing page and reads it. on any failure the last good
+// prices stay, the store keeps why for metrics, and the transcript says so
+// once, until a refresh works again.
+async function refreshPrices($: EngineInterface): Promise<{ book: PriceBook } | { book: PriceBook; why: string }> {
+  const now = await $.clock.now()
+  let why: string
+  try {
+    const page = await $.http.fetch(PRICING_URL)
+    const parsed = page.ok ? parsePrices(page.text) : null
+    if (parsed !== null && 'models' in parsed) {
+      // the models' try times stay: a model the page still lacks waits its day.
+      const before = await readBook($)
+      const book: PriceBook = { ...withDropped(parsed.models, before), at: now, source: 'page', tried: now, failure: null, missing: before.missing }
+      await $.store.set(PRICES, book)
+      return { book }
+    }
+    why = parsed === null ? `the pricing page answered HTTP ${page.status}` : `the pricing page did not parse: ${parsed.why}`
+  } catch (error) {
+    why = `the pricing page could not be fetched: ${reason(error)}`
+  }
+  const before = await readBook($)
+  const book: PriceBook = { ...before, tried: now, failure: { at: now, why } }
+  await $.store.set(PRICES, book)
+  if (before.failure === null) log($, `could not refresh the model prices: ${why}. /auto-handoff ${METRICS_WORD} says which prices the mod keeps.`)
+  return { book, why }
+}
+
+// at a session's start: the prices are fetched again after 30 days with no
+// new model, and a failed try waits a day.
+async function refreshIfDue($: EngineInterface) {
+  const book = await readBook($)
+  const now = await $.clock.now()
+  if (now - book.at < REFRESH_AFTER) return
+  if (book.tried !== null && now - book.tried < DAY) return
+  await refreshPrices($)
+}
+
+async function hasPrice($: EngineInterface, model: string): Promise<boolean> {
+  if (knownModels === null) knownModels = new Set(Object.keys((await readBook($)).models))
+  return knownModels.has(model)
+}
+
+// a request on a model the prices lack fetches the page, once a day at most
+// for that model; the page may not list it yet.
+async function fetchForModel($: EngineInterface, model: string) {
+  const book = await readBook($)
+  knownModels = new Set(Object.keys(book.models))
+  if (knownModels.has(model)) return
+  const now = await $.clock.now()
+  const last = book.missing[model]
+  if (last !== undefined && now - last < DAY) return
+  await $.store.set(PRICES, { ...book, missing: { ...book.missing, [model]: now } })
+  const fetched = await refreshPrices($)
+  // the prices still lack the model, whether the page read or the fetch
+  // failed: the next try waits a day too. the time is written again because
+  // another session's refresh, one that read the prices before this try
+  // was written, may have dropped it while this fetch was out.
+  if (!(model in fetched.book.models)) {
+    await $.store.set(PRICES, { ...fetched.book, missing: { ...fetched.book.missing, [model]: now } })
+  }
+}
+
+// a subscription reports its rate-limit windows; an API key reports none,
+// and a gateway's spend limit is no subscription.
+function isSubscription(limits: readonly SessionRateLimit[]): boolean {
+  return limits.some(limit => limit.kind !== 'spend_limit')
+}
+
+type Weights = { output: number; write: number; read: number }
+
+// a model's weights against one of its input tokens: a cache write at the
+// 1-hour rate (a request's usage does not split it by lifetime), and on a
+// subscription a cache read at the plan's weight.
+function weightsOf(price: ModelPrice, isPlan: boolean): Weights {
+  return {
+    output: price.output / price.input,
+    write: price.write1h / price.input,
+    read: (price.read / price.input) * (isPlan ? PLAN_READ / PLAN_READ_LIST : 1),
+  }
+}
+
+// -- the cost model --
+
+type CostModel = { a: number; b: number; floor: number; cost: number; growth: number }
+
+// what a request costs, on average over a context that lands at `landing`.
+function costAt(model: CostModel, landing: number): number {
+  return model.a + (model.b * (model.floor + landing)) / 2 + (model.cost * model.growth) / (landing - model.floor)
+}
+
+function cheapest(model: CostModel): number {
+  return model.floor + Math.sqrt((2 * model.cost * model.growth) / model.b)
+}
+
+// the smallest landing whose cost is within `x` of the cheapest: the smaller
+// root of b/2·u² − k·u + cost·growth = 0, u being the landing less the floor
+// and k the cheapest cost times (1 + x), less a and b·floor.
+function leftEdge(model: CostModel, x: number): number {
+  const best = model.a + model.b * model.floor + Math.sqrt(2 * model.b * model.cost * model.growth)
+  const k = (1 + x) * best - model.a - model.b * model.floor
+  return model.floor + (k - Math.sqrt(k * k - 2 * model.b * model.cost * model.growth)) / model.b
+}
+
+function median(values: number[]): number | null {
+  const sorted = [...values].sort((x, y) => x - y)
+  if (sorted.length === 0) return null
+  const middle = Math.floor(sorted.length / 2)
+  const high = sorted[middle] as number
+  return sorted.length % 2 === 1 ? high : ((sorted[middle - 1] as number) + high) / 2
+}
+
+type Calibrated = {
+  model: CostModel
+  gap: number
+  // how many of the last 20 the gap is taken over: those not idle.
+  led: number
+  best: number
+  edge: number
+  raw: number
+  figure: number
+  lower: number
+  upper: number
+  window: number
+  shapes: { shape: HandoffShape; count: number; floor: number; best: number }[]
+}
+
+// the figure from the last 20 records, or why there is none: too few
+// records, or inputs that give no cheapest point. per shape, the floor of
+// its latest handoff and the median of what its handoffs cost, the two
+// mixed by how often the project uses each; growth, the landing gap and the
+// base cost per request as medians; the carrying price from the tokens of
+// context the records read. the figure is the 2% edge less the gap,
+// rounded to 1K, then held to the limits: never under the latest floor plus
+// 100K (so never under 100K either), never past the ceiling. on a small
+// window the floor limit can be past the ceiling: the ceiling wins.
+export function calibrate(
+  records: HandoffRecord[],
+  book: PriceBook,
+  isPlan: boolean,
+  window: number,
+): { short: number } | { held: string } | Calibrated {
+  const last = records.slice(-CALIBRATE_LAST)
+  if (last.length < CALIBRATE_AFTER) return { short: last.length }
+  const spends = last.flatMap(one => [one.spend, one.prep, one.summary, one.recovery ?? {}])
+  const lacking = spends.flatMap(spend => Object.keys(spend)).find(model => book.models[model] === undefined)
+  if (lacking !== undefined) return { held: `the prices have no model ${lacking}` }
+  const weights = (model: string) => weightsOf(book.models[model] as ModelPrice, isPlan)
+  const priced = (spend: Spend) =>
+    Object.entries(spend).reduce((sum, [model, c]) => {
+      const w = weights(model)
+      return sum + c.input + w.output * c.output + w.write * c.write + w.read * c.read
+    }, 0)
+  const read = (spend: Spend) => Object.entries(spend).reduce((sum, [model, c]) => sum + weights(model).read * (c.input + c.read + c.write), 0)
+  const size = (spend: Spend) => Object.values(spend).reduce((sum, c) => sum + c.input + c.read + c.write, 0)
+  const shapes: { shape: HandoffShape; count: number; floor: number; cost: number }[] = []
+  for (const shape of ['compact', 'clear'] as const) {
+    const ofShape = last.filter(one => one.shape === shape)
+    const latest = ofShape.filter(one => one.floor !== null).at(-1)
+    const cost = median(ofShape.flatMap(one => (one.recovery === null ? [] : [priced(one.prep) + priced(one.summary) + priced(one.recovery)])))
+    if (latest?.floor != null && cost !== null) shapes.push({ shape, count: ofShape.length, floor: latest.floor, cost })
+  }
+  if (shapes.length === 0) return { held: "no handoff's next context has run its first request yet" }
+  const count = shapes.reduce((sum, one) => sum + one.count, 0)
+  const growth = median(last.flatMap(one => (one.growth === null ? [] : [one.growth])))
+  if (growth === null) return { held: 'no recorded context had two requests to measure its growth from' }
+  const counted = last.filter(one => one.requests > 0 && size(one.spend) > 0)
+  const a = median(counted.map(one => (priced(one.spend) - read(one.spend)) / one.requests))
+  const model: CostModel = {
+    a: a ?? 0,
+    b: counted.reduce((sum, one) => sum + read(one.spend), 0) / counted.reduce((sum, one) => sum + size(one.spend), 0),
+    floor: shapes.reduce((sum, one) => sum + one.count * one.floor, 0) / count,
+    cost: shapes.reduce((sum, one) => sum + one.count * one.cost, 0) / count,
+    growth,
+  }
+  // with no context that read a token, a and b have nothing to count from:
+  // b is no number, so the edge is none. otherwise b is above 0, as every
+  // price is. a handoff that cost nothing, or no growth, puts the edge at the
+  // floor itself; a damaged store's growth can make the edge no number.
+  const edge = leftEdge(model, TOLERANCE)
+  if (!(model.cost > 0) || !(growth > 0) || !Number.isFinite(edge)) return { held: 'the records give no cheapest point' }
+  // the gap is taken over the handoffs the figure led to: an idle handoff
+  // lands where the context stood when the session went idle. with none
+  // among the last 20, no gap is subtracted.
+  const led = last.filter(one => !one.isIdle)
+  const gap = median(led.map(one => one.landing - one.figure)) ?? 0
+  const raw = edge - gap
+  const lower = (last.filter(one => one.floor !== null).at(-1)?.floor ?? 0) + FLOOR_MARGIN
+  const upper = ceilingTokens(window)
+  return {
+    model,
+    gap,
+    led: led.length,
+    best: cheapest(model),
+    edge,
+    raw,
+    figure: Math.min(upper, Math.max(lower, Math.round(raw / 1000) * 1000)),
+    lower,
+    upper,
+    window,
+    shapes: shapes.map(one => ({ shape: one.shape, count: one.count, floor: one.floor, best: cheapest({ ...model, floor: one.floor, cost: one.cost }) })),
+  }
+}
+
+// -- /auto-handoff metrics --
+
+// /auto-handoff metrics: the calibration's figures, to anyone, in any mode;
+// metrics refresh fetches the prices now, for anyone: it reads only
+// Anthropic's page.
+async function metricsCommand($: EngineInterface, value: string): Promise<{ text: string }> {
+  if (value === REFRESH_WORD) return { text: await refreshAnswer($) }
+  if (value !== '') return { text: USAGE }
+  return { text: await metricsText($) }
+}
+
+async function refreshAnswer($: EngineInterface): Promise<string> {
+  let fetched: Awaited<ReturnType<typeof refreshPrices>>
+  try {
+    fetched = await refreshPrices($)
+  } catch (error) {
+    // the plugin's store would not keep what the refresh found, or why it
+    // failed: the store still holds the prices the mod had.
+    return `Could not refresh the model prices: the plugin's store could not keep them: ${reason(error)}. The mod keeps its prices: ${pricesSource(await readBook($))}.`
+  }
+  if ('why' in fetched) return `Could not refresh the model prices: ${fetched.why}. The mod keeps its prices: ${pricesSource(fetched.book)}.`
+  const read = Object.keys(fetched.book.models).filter(model => fetched.book.carried[model] === undefined)
+  return `Refreshed the model prices from Anthropic's pricing page: ${read.length} models, read ${day(fetched.book.at)}.`
+}
+
+// a date as "2026-10-17", in UTC.
+function day(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+function pricesSource(from: PriceSource): string {
+  return from.source === 'snapshot'
+    ? `list prices from the snapshot the mod ships, dated ${SNAPSHOT_DATE}`
+    : `list prices from Anthropic's pricing page, read ${day(from.at)}`
+}
+
+// tokens for the metrics: millions, thousands, or thousands with two decimals.
+export function amount(tokens: number): string {
+  if (Math.abs(tokens) >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`
+  if (Math.abs(tokens) >= 10_000) return kilo(tokens)
+  return `${(tokens / 1000).toFixed(2)}K`
+}
+
+export function weight(value: number): string {
+  return String(Number(value.toFixed(4)))
+}
+
+async function metricsText($: EngineInterface): Promise<string> {
+  const root = await projectRoot($)
+  const setting = await readSetting($)
+  const now = await readCalibration($, root)
+  const book = await readBook($)
+  const { context, rateLimits } = await $.session.usage()
+  // with no reading yet, the account the last calculation saw.
+  const isPlan = rateLimits.length > 0 ? isSubscription(rateLimits) : now.isPlan === true
+  const last = now.records.slice(-CALIBRATE_LAST)
+  const lines = ['Auto-handoff metrics for this project.', `The context target is ${await targetState($, setting)}`]
+  const result = calibrate(now.records, book, isPlan, context.window)
+  if ('short' in result) {
+    lines.push(`Auto engages after ${CALIBRATE_AFTER} handoffs: ${result.short} of ${CALIBRATE_AFTER} so far. Until then the figure stays at ${BOOTSTRAP}.`)
+  } else if ('held' in result) lines.push(`Auto holds the figure it has: ${result.held}.`)
+  else lines.push(...costTable(result, last))
+  const models = [...new Set(last.flatMap(one => [one.spend, one.prep, one.summary, one.recovery ?? {}].flatMap(spend => Object.keys(spend))))].sort()
+  if (models.length > 0) {
+    lines.push('Weights, per input token of each model:')
+    for (const model of models) {
+      const price = book.models[model]
+      if (price === undefined) {
+        lines.push(`${model}: no prices`)
+        continue
+      }
+      const w = weightsOf(price, isPlan)
+      lines.push(`${model}: output ${weight(w.output)}, cache write ${weight(w.write)} (the 1-hour rate), cache read ${weight(w.read)}`)
+    }
+  }
+  // a price a refresh kept for a model the page no longer lists names its own source.
+  const kept = models.flatMap(model => {
+    const from = book.carried[model]
+    return from === undefined ? [] : [`; for ${model}, ${pricesSource(from)}`]
+  })
+  lines.push(`Prices: ${pricesSource(book)}${kept.join('')}.`)
+  lines.push(
+    isPlan
+      ? `This account is on a subscription (it reports rate-limit windows), so a cache read counts ${weight(PLAN_READ / PLAN_READ_LIST)} ` +
+          `of its list price: the plan weight, ${PLAN_READ} of an input token on Opus 5.5, measured ${PLAN_READ_DATE}.`
+      : 'This account uses an API key (it reports no subscription rate-limit windows), so list prices apply.',
+  )
+  if (book.failure !== null) lines.push(`The last refresh failed on ${day(book.failure.at)}: ${book.failure.why}.`)
+  return lines.join('\n')
+}
+
+// the inputs, the table from the floor to the window with the 2% edge and
+// the cheapest marked, and the figure auto sets.
+function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
+  const { model, gap } = result
+  const leftOut = last.length - result.led
+  const tally = (['compact', 'clear'] as const)
+    .map(shape => [shape, last.filter(one => one.shape === shape).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([shape, n]) => `${n} ${shape}`)
+    .join(', ')
+  const best = costAt(model, result.best)
+  const row = (landing: number, mark: string) =>
+    `${kilo(landing).padStart(8)}${kilo(landing - gap).padStart(8)}` +
+    `${`+${(Math.max(0, costAt(model, landing) / best - 1) * 100).toFixed(2)}%`.padStart(9)}` +
+    `${String(Math.round((PER_REQUESTS * model.growth) / (landing - model.floor))).padStart(9)}${mark}`
+  const rows: [number, string][] = [
+    [result.edge, `  <- the ${TOLERANCE * 100}% edge`],
+    [result.best, '  <- the cheapest'],
+  ]
+  for (let landing = (Math.floor(model.floor / TABLE_STEP) + 1) * TABLE_STEP; landing <= result.window; landing += TABLE_STEP) rows.push([landing, ''])
+  const rounded = Math.round(result.raw / 1000) * 1000
+  return [
+    `Handoffs recorded: ${last.length} (${tally}); the figure uses the last ${CALIBRATE_LAST}.`,
+    'Inputs, in weighted tokens (input tokens of each model, at the weights below):',
+    `floor ${kilo(model.floor)}: the latest floor of each shape, mixed by count (${result.shapes.map(one => `${one.shape} ${kilo(one.floor)}`).join(', ')})`,
+    result.led === 0
+      ? `landing gap none: none of the ${last.length} handoffs was led by the figure (${IDLE_WHY}), so no gap is subtracted`
+      : `landing gap ${gap >= 0 ? '+' : ''}${kilo(gap)}: the median of how far past the figure in force a handoff landed, ` +
+        `over ${result.led} of the ${last.length} handoffs` +
+        `${leftOut > 0 ? `, leaving out ${leftOut} idle: ${IDLE_WHY}, not past the figure` : ''}`,
+    `handoff cost ${amount(model.cost)}: the median of prep, summary and recovery, mixed by count`,
+    `growth ${amount(model.growth)} tokens per request: the median`,
+    `carrying price ${model.b.toFixed(3)}: what reading one token of context costs, per request`,
+    `base cost ${amount(model.a)} per request: the median of what a request costs besides reading its context`,
+    'Cost per request by where a handoff lands, against the cheapest:',
+    `${'lands'.padStart(8)}${'figure'.padStart(8)}${'cost'.padStart(9)} handoffs per 10,000 requests`,
+    ...rows.sort((x, y) => x[0] - y[0]).map(([landing, mark]) => row(landing, mark)),
+    result.figure > rounded
+      ? `The ${TOLERANCE * 100}% edge less the gap comes to ${kilo(result.raw)}, under the latest floor plus ${kilo(FLOOR_MARGIN)} ` +
+        `(${kilo(result.lower)})` +
+        // a floor limit past the ceiling: the ceiling sets the figure.
+        `${result.figure < result.lower ? `, which is past the ceiling, ${CEILING_PERCENT}% of the window (${kilo(result.upper)})` : ''}` +
+        `, so the figure is ${kilo(result.figure)}.`
+      : result.figure < rounded
+        ? `The ${TOLERANCE * 100}% edge less the gap comes to ${kilo(result.raw)}, past the ceiling, ${CEILING_PERCENT}% of the window ` +
+          `(${kilo(result.upper)}), so the figure is ${kilo(result.figure)}.`
+        : `Auto sets the figure at the ${TOLERANCE * 100}% edge less the gap: ${kilo(result.figure)}.`,
+    `Each shape's cheapest landing: ${result.shapes.map(one => `${one.shape} ${kilo(one.best)}`).join(', ')}.`,
+  ]
 }
 
 // -- arming, and who asked --
@@ -1139,14 +2247,22 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
   if (e.shape !== undefined && (typeof e.shape !== 'string' || !SHAPES.has(e.shape))) {
     return { deny: 'shape must be clear or compact, or left out for compact. Fix it and call again.' }
   }
-  // the operator's named shape wins over claude's.
+  // the operator's named shape wins over claude's. a handoff in the turn the
+  // idle request started compacts: a clear would start the cleared
+  // conversation's first turn at once, with the operator away.
   const named = await namedShape($)
-  const shape: HandoffShape = named ?? (e.shape as HandoffShape | undefined) ?? 'compact'
+  const isIdle = await isIdleTurn($)
+  const shape: HandoffShape = named ?? (isIdle ? 'compact' : ((e.shape as HandoffShape | undefined) ?? 'compact'))
   // a compact needs the hint; a clear uses one if it compacts instead.
   const hint = shape === 'compact' || e.retention_hint !== undefined ? clean(e.retention_hint, 'retention_hint', HINT_MAX) : null
   if (hint !== null && 'refusal' in hint) {
     // claude asked for a clear, or left the shape out, and the operator's compact needs the hint.
-    const overruled = named === 'compact' && e.shape !== 'compact' ? ' The operator named the shape: compact, which needs one.' : ''
+    const overruled =
+      named === 'compact' && e.shape !== 'compact'
+        ? ' The operator named the shape: compact, which needs one.'
+        : isIdle && e.shape === 'clear'
+          ? ' An idle handoff compacts, which needs one.'
+          : ''
     return { deny: hint.refusal + overruled }
   }
   const continuation = clean(e.continuation_prompt, 'continuation_prompt')
@@ -1174,6 +2290,7 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
     by,
     turnId: current,
     isSaved,
+    ...(isIdle ? { isIdle: true } : {}),
   }
   const { isSet } = await $.state.set(pending, armed, { ifVersion: version })
   if (!isSet) return { deny: 'Another handoff call landed at the same moment. Call it again.' }
@@ -1183,14 +2300,24 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
       (value && value.turnId === armed.turnId ? 'Re-armed: these payloads replace the earlier ones. ' : 'Armed. ') +
       (names.length > 0 ? stillRunning(names) : '') +
       (named === null ? '' : `The operator named the shape: ${named}. `) +
+      (isIdle ? IDLE_ARMED : '') +
       'End your turn now: no more tool calls and no more work. ' +
       (shape === 'clear'
         ? 'When the turn ends, the session clears, and your continuation prompt starts the cleared conversation, ' +
           'which holds nothing else from this one. If the mod cannot clear cleanly then, it compacts instead, ' +
           `${armed.retentionHint === null ? 'without a retention hint' : 'with your retention hint'}, and says why.`
-        : 'When the turn ends, the session compacts with your retention hint, and your continuation prompt reaches the next turn: ' +
-          'it starts that turn, or it comes with other input that starts it first.'),
+        : isIdle
+          ? 'When the turn ends, the session compacts with your retention hint.'
+          : 'When the turn ends, the session compacts with your retention hint, and your continuation prompt reaches the next turn: ' +
+            'it starts that turn, or it comes with other input that starts it first.'),
   }
+}
+
+// is the running main turn the one the idle request started?
+async function isIdleTurn($: EngineInterface): Promise<boolean> {
+  const { value: asked } = await $.state.get(idle)
+  const { value: current } = await $.state.get(turn)
+  return asked != null && asked.turnId !== null && asked.turnId === current
 }
 
 // -- the /goal's check, its watch and the version trip-wire --
@@ -1638,6 +2765,13 @@ async function failed($: EngineInterface, why: string, held: PendingHandoff, { i
     log($, `handoff failed: ${why}. Auto-handoff is off, so Claude's own handoff is not retried.`)
     return
   }
+  // a retry would start turns with the operator away; the conversation
+  // stays as it is.
+  if (held.isIdle) {
+    await clearRetry($)
+    log($, `the idle handoff failed: ${why}. Nothing was compacted; with the operator away, it is not retried.`)
+    return
+  }
   const count = await countFailure($)
   const { value: before } = await $.state.get(retry)
   const stop =
@@ -1679,9 +2813,15 @@ async function failed($: EngineInterface, why: string, held: PendingHandoff, { i
 
 // at the limit, claude is told to stop retrying and keep working, and the
 // prompts go back to the operator, in the box only if that message does not
-// enter. `isTurnComing`: a turn may be about to start (see tell).
+// enter. an idle handoff stops as its failure does (failed): that message
+// would start a turn with the operator away. `isTurnComing`: a turn may be
+// about to start (see tell).
 async function stopRetrying($: EngineInterface, why: string, held: PendingHandoff, stop: string, { isTurnComing = false } = {}) {
   await clearRetry($)
+  if (held.isIdle) {
+    log($, `the idle handoff failed: ${why} (${stop}). Nothing was compacted; an idle handoff is not retried, and Claude is not told.`)
+    return
+  }
   void handBack($, `${why} (${stop})`, held, { hasCompacted: false, isFilling: false })
   await tell(
     $,
@@ -2007,8 +3147,23 @@ const dropStaleRetry: Hook<'prompt.submit'> = async ($, e, next) => {
   return next(e)
 }
 
+// the mod's own idle request enters only while it waits for its turn. other
+// input queued ahead of it that started a turn first (the operator back, a
+// task's notification) ended the idle stretch (turn.start), and with it the
+// request: a handoff then would compact a session that is not idle, and its
+// continuation would start a turn of its own. this hook sees the request when
+// the engine dequeues it, not when it is queued.
+const dropStaleAsk: Hook<'prompt.submit'> = async ($, e, next) => {
+  if (e.origin.kind === 'plugin' && e.origin.name === 'auto-handoff' && e.text.includes(IDLE_ASK)) {
+    const { value: asked } = await $.state.get(idle)
+    if (asked == null || asked.turnId !== null) return { drop: 'auto-handoff removed its idle request: other input came first' }
+  }
+  return dropStaleRetry($, e, next)
+}
+
 // a prompt of the main conversation as the mod passes it on: the gauge line
-// rides on it, and a stale retry message is dropped (dropStaleRetry). once
+// rides on it, and a stale idle request or retry message is dropped
+// (dropStaleAsk, dropStaleRetry). once
 // other input's row carried the continuation, its queued copy is dropped:
 // this hook sees the mod's own continuation when it is dequeued, not
 // when it is queued. input delivered into a running turn (a prompt typed over
@@ -2028,7 +3183,7 @@ const admit: Hook<'prompt.submit'> = async ($, e, next) => {
     if (isOwn) await $.state.set(owed, null, { ifVersion: version })
     return { drop: SPARE }
   }
-  const result = await dropStaleRetry($, { ...e, context: [...(e.context ?? []), gaugeLine(found)] }, next)
+  const result = await dropStaleAsk($, { ...e, context: [...(e.context ?? []), gaugeLine(found)] }, next)
   if (result.drop !== undefined) return result
   // the continuation entered, so nothing is owed.
   if (isOwn) await $.state.set(owed, null, { ifVersion: version })
@@ -2080,6 +3235,8 @@ const promptEntering: Hook<'prompt.submit'> = async ($, e, next) => {
   } finally {
     entering -= 1
   }
+  // before the hook returns, so before the turn this prompt starts begins.
+  lastMoved = await $.clock.now()
   await settleWaiting($, result.drop === undefined)
   return result
 }
@@ -2105,6 +3262,8 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
     void handBack($, INTERRUPTED, held, { hasCompacted: false, isFilling: true })
     return
   }
+  // the context this crossing ends, for its record.
+  const ended = await ending($)
   // the continuation is owed from here: the row of other input that comes
   // first after the compaction carries it.
   const text = `${header(names, held.compactingInstead)}\n\n${held.continuationPrompt}`
@@ -2142,6 +3301,7 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   // usage is absent when core reused a summary computed ahead of time,
   // which the retention hint could not have shaped.
   const { tokensBefore, tokensAfter, usage } = outcome
+  await keepRecord($, recordOf(ended, await $.clock.now(), 'compact', tokensBefore, usage, held.isIdle === true))
   const size = tokensBefore !== undefined && tokensAfter !== undefined ? ` ${tokensBefore} → ${tokensAfter} tokens` : ''
   const reused = usage === undefined ? ' No summary request was recorded: the summary may predate the retention hint.' : ''
   await clearRetry($)
@@ -2160,6 +3320,12 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   const { value: due } = await $.state.get(owed)
   if (due?.text === text && due.isGiven) {
     log($, `compacted${size}; the continuation already went with other input, so it is not sent.${reused}`)
+    return
+  }
+  // an idle handoff's continuation is not sent: a turn of its own would
+  // start with the operator away. the row of the next input carries it.
+  if (held.isIdle) {
+    log($, `compacted${size}; the continuation waits for the next input.${reused}`)
     return
   }
   // input the engine dequeued as the compaction ended is still passing the
@@ -2231,11 +3397,24 @@ async function crossIfIdle($: EngineInterface) {
   if (!held?.isHeldOver || held.turnId !== null) return
   if (!(await $.state.set(pending, null, { ifVersion: version })).isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
-    log($, "cancelled Claude's own handoff: auto-handoff is off.")
-    await tell($, CANCELLED, 'the message that the handoff was cancelled', null)
+    await cancelOwn($, held)
     return
   }
   await cross($, held, '')
+}
+
+// claude's own handoff, found off as it would cross: auto-handoff was
+// turned off since the arm, in another session of the project too. claude
+// ended its turn for the handoff, so it is told the handoff is off; after an
+// idle handoff it is not: that message would start a turn with the operator
+// away. `isTurnComing`: called from a turn end (see tell).
+async function cancelOwn($: EngineInterface, held: PendingHandoff, { isTurnComing = false } = {}) {
+  if (held.isIdle) {
+    log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
+    return
+  }
+  log($, "cancelled Claude's own handoff: auto-handoff is off.")
+  await tell($, CANCELLED, 'the message that the handoff was cancelled', null, { isTurnComing })
 }
 
 // the note for the turn that won a turn end, on its first main-thread tool
@@ -2361,7 +3540,8 @@ function clearedHeader(goal: string | null): string {
 // ended the session after CLEAR_WAIT.
 async function clearCross($: EngineInterface, held: PendingHandoff, goal: string | null) {
   const { value: known } = await $.state.get(floor)
-  const crossing: ClearCrossing = { held, text: `${clearedHeader(goal)}\n\n${held.continuationPrompt}`, goal, floor: known ?? null }
+  const record = recordOf(await ending($), await $.clock.now(), 'clear', undefined, undefined, held.isIdle === true)
+  const crossing: ClearCrossing = { held, text: `${clearedHeader(goal)}\n\n${held.continuationPrompt}`, goal, floor: known ?? null, record }
   await clearRetry($)
   holdTimer?.cancel()
   holdTimer = null
@@ -2442,6 +3622,10 @@ async function afterClear(
       measured: due.floor?.measured ?? null,
       isAwaiting: true,
     })
+    // the cleared conversation's requests are the recovery. its line takes up
+    // the project's calibrated figure at its first read, before its first
+    // request: the clear reset the session's state.
+    await keepRecord($, due.record)
     logPrompt($, due.goal === null ? 'cleared; the continuation prompt' : 'cleared; the /goal is set again; the continuation prompt', due.held.continuationPrompt)
     if (due.goal === null) {
       await $.state.set(owed, { text: due.text, isCompacted: true, isGiven: false })
@@ -2462,6 +3646,11 @@ async function afterClear(
 // -- the turn: its start, the notes on its tool results, its end --
 
 const turnStarted: Hook<'turn.start'> = async ($, e, next) => {
+  // a subagent's run is a turn of its own, and its start reaches this hook
+  // inside the main turn (measured live, Claude Code 2.1.302, for a
+  // background subagent and a foreground one): it is never the main turn,
+  // and it takes nothing that waits for the next.
+  if (e.agentId !== undefined) return next(e)
   stopSeen = null
   await $.state.set(turn, e.turnId)
   // a handoff held over for the turn that won a turn end (holdOver), whose
@@ -2487,6 +3676,13 @@ const turnStarted: Hook<'turn.start'> = async ($, e, next) => {
   // the queued copy.
   const { value: due, version: dueVersion } = await $.state.get(owed)
   if (due && !due.isGiven && e.text.includes(due.text)) await $.state.set(owed, null, { ifVersion: dueVersion })
+  // the turn the idle request starts, known by its text and bound once. any
+  // other turn ends the idle stretch, so the next idle compaction asks again,
+  // and a request still queued never enters (dropStaleAsk).
+  const { value: idleAsked, version: idleVersion } = await $.state.get(idle)
+  if (idleAsked && idleAsked.turnId === null && e.text.includes(IDLE_ASK)) {
+    await $.state.set(idle, { turnId: e.turnId }, { ifVersion: idleVersion })
+  } else if (idleAsked && idleAsked.turnId !== e.turnId) await $.state.set(idle, null, { ifVersion: idleVersion })
   return next(e)
 }
 
@@ -2515,8 +3711,10 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   // a subagent's turn never moves the main session.
   if (isInert || e.agentId !== undefined) return result
   // a turn that started first (input the engine dequeued as this one ended)
-  // keeps its id.
-  const { value: running, version: runningVersion } = await $.state.get(turn)
+  // keeps its id. the main loop moved: the clock is read with the turn, and
+  // set before the turn is cleared.
+  const [{ value: running, version: runningVersion }, now] = await Promise.all([$.state.get(turn), $.clock.now()])
+  lastMoved = now
   if (running === e.turnId) await $.state.set(turn, null, { ifVersion: runningVersion })
   // only a turn that ended on a response takes a reading here. an
   // interrupt or an api error may come after a compaction in the turn,
@@ -2543,12 +3741,21 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
 
   if (held.turnId !== e.turnId) {
     log($, `dropped a stale handoff: it was armed in turn ${held.turnId ?? '(unknown)'}, not in the turn that ended.`)
+    // when the mod set the /goal's check aside for this handoff at this turn
+    // end, the goal let the turn end, and no turn would start. the Stop input
+    // names no turn, so only here is it known that the handoff will not
+    // cross. the turn the mod held for it is over (the engine ended it under
+    // another id), and claude's message starts the next: the goal checks
+    // again at its end.
+    const { value: watched } = await $.state.get(watch)
+    if (watched?.turnId === held.turnId && watched.last === 'dropped') {
+      if (running === held.turnId) await $.state.set(turn, null, { ifVersion: runningVersion })
+      await tell($, DROPPED, 'the message that the handoff was dropped', null, { isTurnComing: true })
+    }
     return result
   }
   if (held.by === 'claude' && !(await isOn($))) {
-    log($, "cancelled Claude's own handoff: auto-handoff is off.")
-    // claude ended its turn for the handoff; it is told the handoff is off.
-    await tell($, CANCELLED, 'the message that the handoff was cancelled', null, { isTurnComing: true })
+    await cancelOwn($, held, { isTurnComing: true })
     return result
   }
   // Esc: the operator stopped it, so it is never retried.
@@ -2632,14 +3839,19 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
   await $.command.register({
     name: 'auto-handoff',
     description:
-      'Turn auto-handoff (handoffs Claude starts on its own) on or off for this project, set the context size it hands off ' +
-      'around, or show the state',
-    argumentHint: '[on|off|status|context-target [size|default]]',
+      'Turn auto-handoff (handoffs Claude starts on its own) on or off for this project, turn the handoff in place of ' +
+      'an idle compaction on or off, set the context size it hands off around or let it calibrate, show the ' +
+      'calibration\'s metrics, or show the state',
+    argumentHint: '[on|off|status|idle [on|off]|context-target [size|auto]|metrics [refresh]]',
     immediate: true,
   })
   const { value: asked } = await $.state.get(retry)
   if (asked && asked.due !== null) armRetry($, asked, await $.clock.now())
   await checkVersion($)
+  // the calibrated figure is taken at the context's first read, not here: a
+  // reload of the mod starts the session again in the middle of a context.
+  // not awaited: the session never waits on the network.
+  void refreshIfDue($).catch(error => log($, `the fetch of model prices failed: ${reason(error)}`))
   // the status line's dot shows only for a session whose context file
   // exists, so the file is there from the start.
   await writeReading($)
@@ -2679,6 +3891,9 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   await $.state.set(switchLogged, null)
   await $.state.set(owed, null)
   await $.state.set(message, null)
+  await $.state.set(idle, null)
+  await $.state.set(meter, null)
+  await $.state.set(pinned, null)
   return next(e)
 }
 
@@ -2697,6 +3912,7 @@ export const register: Register = on => {
   on('session.append', { door: CARRIERS, message: { type: 'user' } }, carryOnRow)
   on('command.run', { command: HANDOFF_COMMANDS }, grantFromCommand)
   on('turn.start', turnStarted)
+  on('turn.step', meterRequest)
   on('command.run', { command: 'auto-handoff' }, switchCommand)
   on('prompt.compose', switchLine)
   on('turn.complete', turnEnded)

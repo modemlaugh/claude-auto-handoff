@@ -17,13 +17,15 @@ MUTS="${MUTS:-bin/test-auto-handoff-mutations.sh}"
 # the gate's own settings are what these cases test: each case sets the
 # ones it needs, so a caller's are cleared, or the "no list named" case
 # would run the caller's list.
-unset AUTO_HANDOFF_MUTATIONS AUTO_HANDOFF_MOD MUTATION_TMP MUTATION_JOBS
+unset AUTO_HANDOFF_MUTATIONS AUTO_HANDOFF_MOD MUTATION_TMP MUTATION_JOBS MUTATION_TIMEOUT MUTATION_CAP MUTATION_GROUP_CAP
 WORK=$(mktemp -d) || exit 1
 trap 'rm -r "$WORK"' EXIT
 fails=0
 
 mkdir -p "$WORK/mod/hooks" "$WORK/mod/tests" "$WORK/stub"
-mark() { printf "const MARK = '%s'\n" "$1" >"$WORK/mod/hooks/register.ts"; }
+# the fixture module: the mark, and a second line that also starts "const ",
+# for a pattern that matches twice.
+mark() { printf "const MARK = '%s'\nconst SEEN = 1\n" "$1" >"$WORK/mod/hooks/register.ts"; }
 mark none
 : >"$WORK/mod/tests/a.test.ts"
 : >"$WORK/mod/tests/b.test.ts"
@@ -33,11 +35,31 @@ mark none
 # to "guard six" and "dup > same"; b.test.ts holds "other > elsewhere" and
 # "dup > same". a mark that stands for a load failure prints the load line
 # after each test it fails, the named one included where it fails. the
-# timeout line is the real runner's text. "worker-dies" kills the stub's
-# parent: in the gate's design that is the background process running one
-# copy, so its verdict is never written; if the parent were the gate itself,
-# the case fails loudly (exit 137), never falsely green. "edit-source"
+# timeout line is the real runner's text. "worker-dies" kills the parent of
+# the stub's parent (the gate's guard of the run): in the gate's design that
+# is the background process running one copy, so its verdict is never
+# written; if it were the gate itself, the case fails loudly (exit 137), never
+# falsely green. "edit-source"
 # changes the mark in the fixture mod itself (STUB_MOD) mid-run.
+# the runaways: "loop" starts a worker that loops without end and leaves the
+# run's process group, as a runner's worker could; "alloc" starts one that
+# allocates 8 MB every 50 ms up to 384 MB (a loop that allocates without
+# end, held small so that this VM-sized suite cannot harm the machine when a
+# gate does not stop it); "fail-then-loop" prints its failures, the named test
+# among them, and then loops. each waits for its worker, and writes its own id
+# and the worker's to $STUB_STATE/pids. "leave-normal" passes, and leaves
+# behind a worker that loops, which calls setsid 0.3 s after it starts (time
+# for the guard to see it in the run's group first) and outlives the stub: the
+# stub exits by itself 0.8 s in, without waiting for it. the workers of
+# "loop", "fail-then-loop" and "leave-normal" start with an empty environment,
+# so the guard can find them only by the run's group and parent links.
+# "dfork-loop" and "dfork-normal" double-fork: the middle subshell exits at
+# once, and its child calls setsid and loops, so no scan can see it in the
+# run; the first then waits 6 s (past the 3 s limit its case sets, and short
+# when no guard ends it), the second passes and exits by itself 0.3 s later.
+# "seen-orphan" starts a worker the guard sees in the run's group for 1.2 s,
+# which then calls setsid and kills its parent at once, and loops; the stub
+# waits 6 s too.
 cat >"$WORK/stub/claude" <<'EOF'
 #!/usr/bin/env bash
 dir=$3
@@ -49,14 +71,37 @@ mkdir "$STUB_STATE/running/$$"
 trap 'rmdir "$STUB_STATE/running/$$"' EXIT
 at_once=$(find "$STUB_STATE/running" -mindepth 1 -maxdepth 1 |wc -l |tr -d ' ')
 printf '%s\t%s\t%s\t%s\n' "${dir##*/}" "$mark" "$(printf '%s' "$files" |tr '\n' ' ')" "$at_once" >>"$STUB_STATE/log"
+perl=$(command -v perl)
+dfork() { # the middle subshell exits at once; its child leaves the group and loops
+  ( perl -MPOSIX -e 'POSIX::setsid(); 1 while 1' & printf '%s\n' "$!" >>"$STUB_STATE/pids" )
+  printf '%s\n' "$$" >>"$STUB_STATE/pids"
+}
 case "$mark" in
   slow) sleep 0.4 ;;
+  dfork-loop) dfork; sleep 6 ;;
+  seen-orphan)
+    ( perl -MPOSIX -e 'select(undef, undef, undef, 1.2); POSIX::setsid(); kill 9, getppid(); 1 while 1' &
+      printf '%s\n' "$!" >>"$STUB_STATE/pids"; wait ) &
+    printf '%s\n' "$$" >>"$STUB_STATE/pids"
+    sleep 6 ;;
   slow-other) sleep 0.3 ;;
-  worker-dies) kill -9 "$PPID"; exit 1 ;;
+  worker-dies) kill -9 "$(ps -o ppid= -p "$PPID" |tr -d ' ')"; exit 1 ;;
   nofail) echo 'error: the runner stopped'; exit 1 ;;
   edit-source)
     sed "s/'none'/'pass'/" "$STUB_MOD/hooks/register.ts" >"$STUB_STATE/edited.ts"
     mv "$STUB_STATE/edited.ts" "$STUB_MOD/hooks/register.ts" ;;
+esac
+worker() { # worker loop|alloc: starts the runaway, records it, and waits
+  if [ "$1" = loop ]; then
+    env -i "$perl" -MPOSIX -e 'POSIX::setsid(); 1 while 1' &
+  else
+    perl -e 'my @a; while (1) { push @a, "x" x (8 << 20) if @a < 48; select(undef, undef, undef, 0.05) }' &
+  fi
+  printf '%s\n%s\n' "$$" "$!" >>"$STUB_STATE/pids"
+  wait
+}
+case "$mark" in
+  loop|alloc) worker "$mark" ;;
 esac
 load="  HooksError: fixture: hooks module did not load: $dir/hooks/register.ts, compiled line 1"
 titles() { # the tests in a file
@@ -68,7 +113,7 @@ titles() { # the tests in a file
 }
 failing() { # the tests the mark fails in a file
   case "$mark:$1" in
-    control-fails:tests/a.test.ts|caught:tests/a.test.ts|slow:tests/a.test.ts|edit-source:tests/a.test.ts) echo 'suite > guard one' ;;
+    control-fails:tests/a.test.ts|caught:tests/a.test.ts|fail-then-loop:tests/a.test.ts|slow:tests/a.test.ts|edit-source:tests/a.test.ts) echo 'suite > guard one' ;;
     loadfail-other:tests/a.test.ts|loadfail-otherfile:tests/a.test.ts|timeout-*:tests/a.test.ts) echo 'suite > guard one' ;;
     loadfail-named:tests/a.test.ts) echo 'suite > guard two' ;;
     loadfail-*:tests/b.test.ts|other:tests/b.test.ts|slow-other:tests/b.test.ts) echo 'other > elsewhere' ;;
@@ -107,6 +152,13 @@ for f in $files; do
     fi
   done <<<"$all"
 done
+if [ "$mark" = fail-then-loop ]; then worker loop; fi
+if [ "$mark" = leave-normal ]; then
+  env -i "$perl" -MPOSIX -e 'select(undef, undef, undef, 0.3); POSIX::setsid(); 1 while 1' &
+  printf '%s\n%s\n' "$$" "$!" >>"$STUB_STATE/pids"
+  sleep 0.8
+fi
+if [ "$mark" = dfork-normal ]; then dfork; sleep 0.3; fi
 exit "$any"
 EOF
 chmod +x "$WORK/stub/claude"
@@ -453,6 +505,183 @@ exits "a control that fails exits 3" 3
 score applycontrol "caught alone|suite > guard one|s/'control-fails'/'caught'/" --apply-only
 exits "apply-only runs no control" 0
 ran_none "apply-only leaves no control output" applycontrol
+
+# a pattern that matches more than once: perl changes only its first match,
+# so the line may not break the site it names. the gate counts each
+# substitution's matches in the unmutated file, and refuses a line with more
+# than one, unless the line opts in with "[first of <n>] " before its name,
+# which says the first match is meant and how many there are.
+mark none
+score twice "twice|suite > guard one|s/const /let /" --apply-only
+expect "apply-only refuses a line whose pattern matches twice, and names it" twice "ERROR     twice: its pattern matches 2 times in the unmutated file"
+expect "apply-only counts a line that matches twice as not applying" twice "checked: 1; not applying: 1"
+exits "apply-only with a line that matches twice exits 1" 1
+score twicerun "caught alone|suite > guard one|s/'none'/'caught'/
+twice|suite > guard two|s/const /let /"
+expect "a line that matches twice is an error in a full run" twicerun "ERROR     twice: its pattern matches 2 times"
+expect "it counts against the gate" twicerun "mutations: 2; not caught by their own test: 1;"
+expect "the other lines still run" twicerun "caught    caught alone"
+never_ran "a line that matches twice runs no suite" twicerun m2
+score firstok "[first of 2] twice|suite > guard one|s/const /let /" --apply-only
+exits "a line marked [first of 2] whose pattern matches twice applies" 0
+score firstname "[first of 2] twice|suite > guard one|s/const /let /"
+expect "the marker is not part of the line's name" firstname "SURVIVED  twice:"
+score firstcount "[first of 3] twice|suite > guard one|s/const /let /" --apply-only
+expect "a marker whose count is not the pattern's is refused" firstcount "ERROR     twice: its pattern matches 2 times in the unmutated file, not the 3 its marker says"
+exits "a marker with the wrong count exits 1" 1
+score firststale "[first of 2] once|suite > guard one|s/'none'/'caught'/" --apply-only
+expect "a marker on a line whose pattern matches once is refused" firststale "ERROR     once: it is marked [first of 2], but its pattern matches once"
+exits "a stale marker exits 1" 1
+# the count is in the unmutated file: a replacement that holds its own
+# pattern again is not a second match.
+score grows "grows|suite > guard one|s/'none'/'none none'/" --apply-only
+exits "a replacement that holds its own pattern is one match" 0
+# a line of several substitutions, joined by "; ", has each counted.
+score parts "two parts|suite > guard one|s/const /let /; s/'none'/'caught'/" --apply-only
+expect "a line whose first substitution of two matches twice is refused" parts "ERROR     two parts: its pattern matches 2 times"
+exits "it exits 1" 1
+score partsok "two parts|suite > guard one|s/'none'/'caught'/; s/SEEN/SEEN2/" --apply-only
+exits "a line of two substitutions that each match once applies" 0
+
+# the cases below, but the limits' checks (with a note of their own), each
+# plant a suite run that passes its time limit or a memory cap, or one that
+# ends by itself and leaves a process behind. the gate must end the first kind
+# and score it as not caught, whatever it printed first (a control ended so
+# fails the run instead), score the second as it ran, and leave none of the
+# plant's processes alive (each plant is one the guard can tie to the run; its
+# header names the ones it cannot). unbounded, a run of the first kind would
+# hold the gate for ever, or take the machine down. the gate runs under an outer
+# limit of this suite's own (SIGALRM, exit 142), so a gate that never ends
+# fails the case; the processes it leaves are killed after each case.
+OUTER=30
+mark none
+runaway() { # runaway <name> <mutation lines> <gate argument or ''> [VAR=value...]
+  local name=$1 lines=$2 arg=$3
+  shift 3
+  printf '%s\n' "$lines" >"$WORK/$name.list"
+  mkdir -p "$WORK/$name.stub"
+  perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$OUTER" env "$@" PATH="$WORK/stub:$PATH" \
+    STUB_STATE="$WORK/$name.stub" STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/$name.work" \
+    AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" bash "$MUTS" ${arg:+"$arg"} >"$WORK/$name.out" 2>&1
+  code=$?
+}
+# ended_alone <case> — the last gate ended by itself, inside the outer limit
+ended_alone() {
+  if [ "$code" != 142 ]; then pass "$1"; else fail "$1" "the outer limit of $OUTER s ended the gate"; fi
+}
+# none_left <case> <name> — no runner or worker of the case is alive (a
+# zombie no one has reaped is gone); any that is, is killed.
+none_left() {
+  local pid left=
+  [ -s "$WORK/$2.stub/pids" ] || { fail "$1" "no runaway ran"; return; }
+  while IFS= read -r pid; do
+    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in
+      '' | Z*) ;;
+      *) left="$left $pid"; kill -9 "$pid" 2>/dev/null ;;
+    esac
+  done <"$WORK/$2.stub/pids"
+  if [ -z "$left" ]; then pass "$1"; else fail "$1" "processes left:$left"; fi
+}
+# holds <case> <file> <text> — the file holds the text
+holds() {
+  if grep -qF -- "$3" "$2" 2>/dev/null; then pass "$1"; else fail "$1" "no '$3' in $2: $(tr '\n' '|' <"$2" 2>/dev/null)"; fi
+}
+BIG="MUTATION_CAP=100000 MUTATION_GROUP_CAP=100000"
+
+# shellcheck disable=SC2086 # one assignment per word
+runaway loop "loops|suite > guard one|s/'none'/'loop'/" '' MUTATION_TIMEOUT=3 $BIG
+ended_alone "a suite run that loops is ended by the gate's time limit"
+expect "a run ended by its time limit is not caught, and says why" loop "ENDED     loops: mutation guard: ended the run after"
+expect "the time limit is named" loop "ENDED     loops: mutation guard: ended the run after 3"
+expect "a run ended by a limit counts against the gate" loop "mutations: 1; not caught by their own test: 1; caught only by a timeout: 0; ended by a limit: 1"
+exits "a run ended by a limit fails the gate" 1
+ran "a run the one-file way ended runs again on the full suite" loop m1.full "tests/a.test.ts tests/b.test.ts"
+holds "the ended line says what the guard checked after the kill, no more" "$WORK/loop.out" 'after the kill, no process in its group, under it by its current parent, seen in it and still in the group it was last seen in, or carrying its marker where the guard may read it was alive'
+none_left "a run ended by its time limit leaves no process, a worker that left its group included" loop
+
+# shellcheck disable=SC2086
+runaway alloc "allocates|suite > guard one|s/'none'/'alloc'/" '' MUTATION_TIMEOUT=600 MUTATION_CAP=64 MUTATION_GROUP_CAP=100000
+ended_alone "a suite run that allocates without end is ended by the gate's cap on one process"
+expect "a run ended by its cap on one process is not caught, and says why" alloc "ENDED     allocates: mutation guard: ended the run after"
+holds "the cap on one process is named" "$WORK/alloc.out" 'memory cap of 64 MB (MUTATION_CAP)'
+exits "a run ended by its cap fails the gate" 1
+none_left "a run ended by its cap on one process leaves no process" alloc
+
+# shellcheck disable=SC2086
+runaway group "allocates|suite > guard one|s/'none'/'alloc'/" '' MUTATION_TIMEOUT=600 MUTATION_CAP=100000 MUTATION_GROUP_CAP=96
+ended_alone "a suite run that allocates without end is ended by the gate's cap on the whole run"
+holds "the cap on the whole run is named" "$WORK/group.out" 'memory cap of 96 MB for all its processes (MUTATION_GROUP_CAP)'
+expect "a run ended by its cap on the whole run is not caught" group "mutations: 1; not caught by their own test: 1;"
+none_left "a run ended by its cap on the whole run leaves no process" group
+
+# a run that ends by itself is killed too: a worker its runner left behind,
+# one that left the run's group after the guard first saw it included.
+# shellcheck disable=SC2086
+runaway leave "leaves a worker|suite > guard one|s/'none'/'leave-normal'/" '' $BIG
+ended_alone "a run that leaves a worker behind still ends"
+expect "a run that ends by itself is scored as it ran, not as ended" leave "SURVIVED  leaves a worker:"
+expect "and no limit ended it" leave "mutations: 1; not caught by their own test: 1; caught only by a timeout: 0; ended by a limit: 0"
+none_left "a run that ends by itself leaves no process, a worker that left its group after the guard saw it included" leave
+
+# a process that leaves the run's group and has no parent in the run, before
+# any scan sees it or between two scans, still has the run's marker found
+# unless it started a program without it, wrote over it, or cannot be read: it
+# is killed on every end.
+# shellcheck disable=SC2086
+runaway dfloop "double forks|suite > guard one|s/'none'/'dfork-loop'/" '' MUTATION_TIMEOUT=3 $BIG
+ended_alone "a run that double-forks and waits past its limit is ended"
+expect "a run that double-forks and waits past its limit is not caught" dfloop "ENDED     double forks:"
+none_left "a run ended by its time limit leaves no process, the child of a double fork that left its group included" dfloop
+
+# shellcheck disable=SC2086
+runaway dfnormal "double forks|suite > guard one|s/'none'/'dfork-normal'/" '' $BIG
+ended_alone "a run that double-forks and passes still ends"
+expect "a run that double-forks and ends by itself is scored as it ran" dfnormal "SURVIVED  double forks:"
+none_left "a run that ends by itself leaves no process, the child of a double fork that left its group included" dfnormal
+
+# shellcheck disable=SC2086
+runaway orphan "orphans a worker|suite > guard one|s/'none'/'seen-orphan'/" '' MUTATION_TIMEOUT=3 $BIG
+ended_alone "a run whose worker leaves its group and kills its parent is ended"
+expect "a run whose worker leaves its group and kills its parent is not caught" orphan "ENDED     orphans a worker:"
+none_left "a run ended by its time limit leaves no process, a worker seen in it that left its group and lost its parent at once included" orphan
+
+# a run whose named test failed before it looped is still not caught: the
+# limit ended it, so the gate cannot know what else it would have done.
+# shellcheck disable=SC2086
+runaway failloop "fails then loops|suite > guard one|s/'none'/'fail-then-loop'/" '' MUTATION_TIMEOUT=3 $BIG
+ended_alone "a run that fails its named test and then loops is ended"
+expect "a run that failed its named test before its limit ended it is not caught" failloop "ENDED     fails then loops:"
+expect "and it counts against the gate" failloop "mutations: 1; not caught by their own test: 1;"
+none_left "it leaves no process" failloop
+
+# shellcheck disable=SC2086
+runaway loopfull "loops|suite > guard one|s/'none'/'loop'/" --full-suite MUTATION_TIMEOUT=3 $BIG
+ended_alone "--full-suite: a run that loops is ended"
+expect "--full-suite: a run ended by its limit is not caught" loopfull "ENDED     loops:"
+none_left "--full-suite: it leaves no process" loopfull
+
+mark loop
+# shellcheck disable=SC2086
+runaway loopctl "caught alone|suite > guard one|s/'loop'/'caught'/" '' MUTATION_TIMEOUT=3 $BIG
+ended_alone "a control that loops is ended"
+expect "a control ended by its limit stops the run" loopctl "CONTROL FAILED"
+holds "the control's output says why it ended" "$WORK/loopctl.work/control.out" 'mutation guard: ended the run'
+exits "a control ended by its limit exits 3" 3
+none_left "a control ended by its limit leaves no process" loopctl
+mark none
+
+# each limit is the caller's when set, and a whole number from 1.
+for v in MUTATION_TIMEOUT MUTATION_CAP MUTATION_GROUP_CAP; do
+  for x in 0 abc 2x; do
+    runaway "$v$x" "caught alone|suite > guard one|s/'none'/'caught'/" '' "$v=$x"
+    expect "$v=$x is named as the setup error" "$v$x" "bad $v"
+    exits "$v=$x exits 2" 2
+    ran_none "$v=$x runs no suite" "$v$x"
+  done
+done
+runaway limits "caught alone|suite > guard one|s/'none'/'caught'/" ''
+expect "with no limit set, the defaults pass a healthy run" limits "caught    caught alone"
+exits "with no limit set, a healthy list passes" 0
 
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

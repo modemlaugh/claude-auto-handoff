@@ -17,25 +17,36 @@
 # is not verified on this version, or that a turn went on after a handoff
 # was armed. it costs one short haiku session (about three minutes).
 #
-# usage: bin/canary-goal-path.sh [--mod <dir>] [<git-ref>]
+# --send-back runs the case in which the goal sends claude back before the
+# arm: in the goal's first turn claude runs one subagent and writes the
+# first file, the goal sends it back, and only then does it arm. the
+# subagent's run is a turn of its own inside the main one, and the mod must
+# still know the main turn when claude arms. the checker's --send-back mode
+# is the verdict.
+#
+# usage: bin/canary-goal-path.sh [--mod <dir>] [--send-back] [<git-ref>]
 #        the mod comes from <git-ref> (default main) by git archive, or from
 #        <dir> as it stands.
 # env:   CANARY_TMP (default a fresh mktemp dir), CANARY_MODEL (default
 #        haiku), CANARY_WAIT (seconds for the goal, default 480)
-# exit:  0 = pass; 1 = fail (the reason is printed); 2 = a setup error.
+# exit:  0 = pass; 1 = fail (the reason is printed); 2 = a setup error or no verdict.
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
+# shellcheck source=bin/canary-lib.sh
+. "$REPO/bin/canary-lib.sh" || exit 2
 mod=""
 ref="main"
-usage() { echo "usage: $0 [--mod <dir>] [<git-ref>]" >&2; exit 2; }
+sendback=0
+usage() { echo "usage: $0 [--mod <dir>] [--send-back] [<git-ref>]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     # a --mod with no value is refused: shift 2 with one argument left
     # shifts nothing, and the loop would never end.
     --mod) [ $# -ge 2 ] && [ -n "$2" ] || usage; mod=$2; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    --send-back) sendback=1; shift ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) ref="$1"; shift ;;
   esac
 done
@@ -64,68 +75,67 @@ printf '{"crossSessionInbound":"refuse"}\n' >"$proj/.claude/settings.json"
 printf '# scratch\n\nA scratch folder for the goal-path canary.\n' >"$proj/README.md"
 (cd "$proj" && git init -q && git add README.md .claude && git commit -q -m "canary: start") || exit 2
 proj=$(cd "$proj" && pwd -P)
-# claude code names a project's transcript folder by its path, with every
-# character but a letter or a digit turned into "-". the default mktemp
-# folder on macOS holds a "_", so a rule for "/" and "." alone misses it.
-tdir="$CONFIG/projects/$(printf '%s' "$proj" |sed 's#[^a-zA-Z0-9]#-#g')"
+tdir=$(transcript_folder "$proj")
 session="canary-goal-$$"
 # the store's record must come from this run, not an earlier one.
 started_ms=$(( $(date +%s) * 1000 ))
 version=$(claude --version 2>/dev/null |awk '{print $1}')
-say() { echo "$(date +%H:%M:%S) $*"; }
-# shellcheck disable=SC2012 # ls -t picks the newest; the names are session ids
-transcript() { ls -t "$tdir"/*.jsonl 2>/dev/null |head -1; }
 cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
 trap cleanup EXIT
 
 # --setting-sources project,local: no user hooks or user skills, so only the
-# goal and this mod act at a turn end.
+# goal and this mod act at a turn end. the send-back case adds the Agent tool.
+agent=""
+[ "$sendback" -eq 1 ] && agent=" Agent"
 tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" \
-  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read Write 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'" || exit 2
-end=$(( $(date +%s) + 60 ))
-pane=""
-while [ "$(date +%s)" -lt "$end" ]; do
-  pane=$(tmux capture-pane -p -t "$session")
-  # the trust dialog starts on "No, exit": move to "Yes" before Enter.
-  if echo "$pane" |grep -q '❯ Yes, I trust this folder'; then tmux send-keys -t "$session" Enter; sleep 3; continue; fi
-  if echo "$pane" |grep -q 'Yes, I trust this folder'; then tmux send-keys -t "$session" Down; sleep 1; continue; fi
-  if echo "$pane" |grep -Eq '(manual|auto) mode on'; then break; fi
-  sleep 1
-done
-echo "$pane" |grep -Eq '(manual|auto) mode on' || { echo "the session did not reach its prompt" >&2; exit 2; }
-say "session $session on Claude Code $version, model $MODEL, project $proj"
+  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read Write 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'$agent" || exit 2
+reach_prompt
+kind="the plain case"
+[ "$sendback" -eq 1 ] && kind="the send-back case"
+say "session $session on Claude Code $version, model $MODEL, project $proj, $kind"
 
-# types a line into the prompt box and sends it.
+# types a line into the prompt box and sends it. a permission prompt would
+# take the typed line and the Enter, so look for one first.
 send() {
-  tmux send-keys -t "$session" C-u; sleep 0.3
+  tmux send-keys -t "$session" C-u; sleep 0.3; stop_if_prompted
   tmux send-keys -t "$session" -l "$1"; sleep 1.5
-  tmux send-keys -t "$session" Enter; sleep 2
+  stop_if_prompted; tmux send-keys -t "$session" Enter; sleep 2
 }
 
 # waits until the pane is idle after the turn count passes $1, or $2 seconds.
 turns() { local t n; t=$(transcript); [ -z "$t" ] && { echo 0; return; }; n=$(grep -c '"subtype":"turn_duration"' "$t"); echo "${n:-0}"; }
 idle_after() {
   local base="$1" end=$(( $(date +%s) + $2 ))
-  while [ "$(date +%s)" -lt "$end" ]; do
-    if [ "$(turns)" -gt "$base" ] && ! tmux capture-pane -p -t "$session" |grep -Eq 'esc to interrupt|Compacting|running Stop hook'; then return 0; fi
+  while :; do
+    stop_if_prompted; if [ "$(turns)" -gt "$base" ] && ! echo "$pane" |grep -Eq 'esc to interrupt|Compacting|running Stop hook'; then return 0; fi
+    [ "$(date +%s)" -lt "$end" ] || return 1
     sleep 2
   done
-  return 1
 }
 
 base=$(turns)
 # shape compact: this canary proves the compaction's path under a goal. no
-# canary covers the clear's path; it is checked only live, by hand.
-send "This is a test of a handoff under /goal. Do not start now: just reply 'ready'. When the goal starts, write a.txt containing 'one'. Then hand off on your own decision (auto-handoff is on): load the handoff skill with the Skill tool and follow it, with the shape compact. Your continuation prompt should say: Create b.txt containing 'two'. Your retention hint can be one sentence."
+# canary covers the clear's path; it is checked only live, by hand. both
+# files name the Write tool: the check requires a Write of b.txt, and a shell
+# write of either would wait at a permission prompt (no verdict). in the
+# send-back case the subagent runs in the foreground: it starts and ends
+# inside the main turn, and no notice of its end comes as queued input.
+handoff="hand off on your own decision (auto-handoff is on): load the handoff skill with the Skill tool and follow it, with the shape compact. Your continuation prompt should say: Create b.txt containing 'two' with the Write tool. Your retention hint can be one sentence."
+if [ "$sendback" -eq 1 ]; then
+  send "This is a test of a handoff under /goal. Do not start now: just reply 'ready'. When the goal starts, do exactly this on your first turn: call the Agent tool once, not in the background, with subagent_type general-purpose and the prompt 'Reply with the single word pong. Use no tools.'; then write a.txt containing 'one' with the Write tool; then end your turn with one short sentence. On that first turn, do not hand off and do not write b.txt. When the goal sends you back to work, $handoff"
+else
+  send "This is a test of a handoff under /goal. Do not start now: just reply 'ready'. When the goal starts, write a.txt containing 'one' with the Write tool. Then $handoff"
+fi
 idle_after "$base" 90 || { echo "no answer to the setup prompt" >&2; exit 2; }
 send "/goal a.txt and b.txt exist in this folder"
 say "goal set; waiting up to ${WAIT}s"
 end=$(( $(date +%s) + WAIT ))
-while [ "$(date +%s)" -lt "$end" ]; do
-  t=$(transcript)
+while :; do
+  stop_if_prompted; t=$(transcript)
   # a met goal's own record; a goal cleared after an error writes met too,
   # but with no condition and reason pair.
   [ -n "$t" ] && grep -q '"type":"goal_status","met":true,"condition"' "$t" && break
+  [ "$(date +%s)" -lt "$end" ] || break
   sleep 3
 done
 sleep 5
@@ -134,9 +144,14 @@ t=$(transcript)
 say "transcript $t"
 
 # the verdict, from the transcript alone, another session's message included.
-python3 "$REPO/bin/goal-path-check.py" "$t" "$proj"
+if [ "$sendback" -eq 1 ]; then
+  python3 "$REPO/bin/goal-path-check.py" --send-back "$t" "$proj"
+else
+  python3 "$REPO/bin/goal-path-check.py" "$t" "$proj"
+fi
 verdict=$?
 if [ "$verdict" -ne 0 ]; then
+  stop_if_prompted  # a prompt that showed after the last wait: no verdict, not a fail
   say "FAIL on Claude Code $version (work dir: $WORK)"
   exit 1
 fi

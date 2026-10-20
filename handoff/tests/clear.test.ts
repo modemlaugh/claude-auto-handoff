@@ -3,7 +3,7 @@
 // conversation gets the continuation, or compacts instead when it cannot
 // clear cleanly, and says why.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION } from './harness'
+import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
 import { CLEARED_ID, CLEARED, NEW_ID_AT_CLEAR, start, engineClears, armedClear, fallbacks } from './clear-shared'
 const MARK = `${FOLDER}/cleared-for-handoff.json`
 
@@ -29,6 +29,17 @@ describe('a clear crossing', () => {
     // would be rejected as the test ends, and taken for a refused one.
     seen.finishClear()
     await flush($)
+    expect(fallbacks(seen)).toEqual([])
+  })
+
+  test("a subagent's turn that starts after the turn end's Stop leaves what the Stop said, so the clear runs", async ($, on) => {
+    const seen = await start($, on)
+    const turnId = await begin($)
+    await arm($, { shape: 'clear' })
+    await turnEnd($)
+    await subagentBegins($)
+    await end($, turnId)
+    expect(seen.ran).toEqual(['clear'])
     expect(fallbacks(seen)).toEqual([])
   })
 
@@ -58,7 +69,7 @@ describe('a clear crossing', () => {
       expect((await $.tool.call({ tool: TOOL, shape: 'clear', continuation_prompt: NEXT, ...each.args })).deny).toBeUndefined()
       await turnEnd($, { mode: 'plan' })
       await end($, turnId)
-      await settle($, () => seen.fills.length > 0)
+      await settle($, () => seen.logs.some(line => line.startsWith('The prompt box ')))
       expect(fallbacks(seen)).toEqual(['compacting instead of clearing: the session is in plan mode, which a clear does not keep.'])
       expect(seen.ran).toEqual([])
       expect(seen.compacts).toEqual([])

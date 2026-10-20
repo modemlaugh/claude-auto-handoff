@@ -1,7 +1,7 @@
 // the crossing's failures and retries, and handing the prompts back.
 import { describe, expect, test } from 'claude-code/testing'
 import { isCanceled } from '../hooks/register'
-import { OWN, HINT, NEXT, HEADER, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note } from './harness'
+import { OWN, HINT, NEXT, HEADER, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note, AUTO_TARGET, IDLE_ON } from './harness'
 describe('failures and retries', () => {
   test('a turn the operator interrupted is not retried, and the prompts go back', async ($, on) => {
     const seen = await session($, on)
@@ -368,7 +368,7 @@ describe('failures and retries', () => {
     await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
     await end($, turnId)
     expect(seen.compacts).toEqual([])
-    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam.')
+    expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET)
   })
 })
 

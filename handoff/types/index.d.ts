@@ -9,10 +9,13 @@
 // none, or a file that does not read, is on.
 export type ProjectSetting = {
   enabled: boolean
-  // the operator's context target in tokens, set with /auto-handoff
-  // context-target: the guidance's figure in place of the default. absent
-  // for the default, and when the file's value is not a target.
+  // the operator's fixed context target in tokens, set with /auto-handoff
+  // context-target <size>: the guidance's figure in place of the calibrated
+  // one. absent for auto, and when the file's value is not a target.
   target?: number
+  // false when the operator turned the idle handoff off with /auto-handoff
+  // idle off; absent for on, the default, and for any other value.
+  idle?: false
 }
 
 // a handoff's shape: compact, where the summary carries the
@@ -54,6 +57,18 @@ export type PendingHandoff = {
   // line's clause: a hand-back offers /compact, not the clear the mod refused,
   // and the continuation's header says why. absent for a fresh arm.
   compactingInstead?: string
+  // armed in the turn the idle request started (IdleRequest): it compacts,
+  // its continuation waits for the next input, and a failure is not
+  // retried, because the operator is away.
+  isIdle?: boolean
+}
+
+// the request the mod sent claude in place of Claude Code's idle
+// compaction, once per idle stretch: the stretch ends when another turn
+// starts. `turnId`: the turn the request started, bound once at turn.start;
+// null until then.
+export type IdleRequest = {
+  turnId: string | null
 }
 
 // the operator typed /handoff. it is valid for the turn the command starts:
@@ -173,6 +188,110 @@ export type VersionNote = {
   verifiedOn: string
 }
 
+// model requests' token counts as the API reports them, summed: uncached
+// input, output, cache reads and cache writes.
+export type TokenCounts = { input: number; output: number; read: number; write: number }
+
+// token counts by model id (the API's id, read without a date or a [1m]
+// mark), so each model is priced at its own weights.
+export type Spend = { [model: string]: TokenCounts }
+
+// one handoff of the project, as the plugin's store keeps it for auto
+// calibration: the context it ended, its own cost, and the start of the
+// context after it.
+export type HandoffRecord = {
+  // the crossing's time, epoch ms.
+  at: number
+  // how it crossed: a clear that compacted instead is a compact.
+  shape: HandoffShape
+  // the figure the system-prompt line gave in the context that ended.
+  figure: number
+  // the context's size at the crossing.
+  landing: number
+  // the main conversation's model requests in that context, and their tokens.
+  requests: number
+  spend: Spend
+  // the context's growth per request; null under two requests.
+  growth: number | null
+  // the requests from the first handoff step of the turn that crossed.
+  prep: Spend
+  // the compaction's own request; none for a clear.
+  summary: Spend
+  // the next context's size at its first request; null until it runs.
+  floor: number | null
+  // the next context's requests before its first edit, the first always
+  // included; null until its first request runs.
+  recovery: Spend | null
+  // the handoff the idle request started (IdleRequest): it landed where the
+  // context stood when the session went idle, not past the figure, so the
+  // landing gap leaves it out. absent for any other, and in a record kept
+  // before idle handoffs were marked.
+  isIdle?: boolean
+}
+
+// the project's auto calibration, in the plugin's store.
+export type Calibration = {
+  // the last 20 handoffs, oldest first.
+  records: HandoffRecord[]
+  // the calibrated figure; null until a calculation set one.
+  figure: number | null
+  // when the figure in force last changed: a calculation that moved it,
+  // or the operator's /auto-handoff context-target; epoch ms.
+  changedAt: number | null
+  // the last calculation saw a subscription's rate-limit windows.
+  isPlan?: boolean
+}
+
+// a model's list prices, US dollars per million tokens, as the pricing
+// page gives them.
+export type ModelPrice = { input: number; write5m: number; write1h: number; read: number; output: number }
+
+// the prices auto weighs tokens with, in the plugin's store for all projects.
+export type PriceBook = {
+  models: { [model: string]: ModelPrice }
+  // when they were read from the page, or the snapshot's date; epoch ms.
+  at: number
+  source: 'snapshot' | 'page'
+  // the last fetch of the page, and why it failed; null for none.
+  tried: number | null
+  failure: { at: number; why: string } | null
+  // models the prices lack, and when a fetch was last tried for each.
+  missing: { [model: string]: number }
+  // models a refresh kept because the page no longer lists them, and where
+  // each one's price came from: an earlier read of the page, or the
+  // snapshot.
+  carried: { [model: string]: PriceSource }
+}
+
+// where prices came from: the page, read at `at`, or the snapshot.
+export type PriceSource = { source: 'snapshot' | 'page'; at: number }
+
+// the main conversation's model requests in this context, counted for the
+// record of the handoff that ends it.
+export type ContextMeter = {
+  requests: number
+  spend: Spend
+  // the context's size at its first request and at its latest.
+  first: number | null
+  last: number | null
+  // the latest request's model.
+  model: string | null
+  // the handoff's prep, from the first request of the turn `prepTurn` that
+  // took a handoff step; null for none.
+  prep: Spend | null
+  prepTurn: string | null
+  // the context compacted since: the next request starts a new count.
+  isStale: boolean
+  // the handoff this context follows, by its record's time, while its
+  // recovery runs (until the first edit); null otherwise.
+  after: number | null
+  recovery: Spend
+}
+
+// the calibrated figure in force in this context, taken from the store
+// when the context started; figure null for the bootstrap figure.
+export type PinnedFigure = { figure: number | null }
+
 // a value added to PluginState below needs a line in the mod's session.end
 // hook (sessionEnded), and one in the table of tests/session.test.ts, which
 // holds that hook to this contract: tsc fails until the table names it.
@@ -211,6 +330,13 @@ declare module 'claude-code' {
       owed: OwedContinuation | null
       // a message for claude held back while a main turn ran.
       message: PendingMessage | null
+      // the request to hand off in place of an idle compaction, in this idle
+      // stretch.
+      idle: IdleRequest | null
+      // this context's model requests, for the record of its handoff.
+      meter: ContextMeter | null
+      // the calibrated figure in force in this context; null until read.
+      pinned: PinnedFigure | null
     }
   }
 }

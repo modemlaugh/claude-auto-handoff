@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, FOLDER_IGNORE, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use } from './harness'
+import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, FOLDER_IGNORE, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use, LIVE_COMPACT } from './harness'
 
 // the session id after a /clear, which NEW_ID_AT_CLEAR gives.
 const CLEARED_ID = 'session-2'
@@ -151,6 +151,16 @@ describe('the context gauge', () => {
     expect(await line($, seen)).toContain('9% of the window used')
   })
 
+  // another plugin's compaction comes with trigger plugin, as the mod's own
+  // does; only the mod's compaction hook does this work for it.
+  test("after another plugin's compaction there is no reading until a response gives one", async ($, on) => {
+    const seen = await session($, on)
+    seen.usage = { window: 1_000_000, tokens: 700_000, percent: 70 }
+    await use($)
+    await $.session.compact({ trigger: 'plugin', instructions: 'another plugin', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    expect(await line($, seen)).toBe(NO_READING)
+  })
+
   test("a subagent's compaction leaves the reading", async ($, on) => {
     const seen = await session($, on)
     seen.usage = { window: 1_000_000, tokens: 412_000, percent: 41 }
@@ -233,6 +243,19 @@ describe('the context gauge', () => {
     expect(seen.rows.at(-1)).toContain(NEXT)
   })
 
+  // live, the mod's own compaction hook runs in the handoff's compaction
+  // too, and marks and gives back as the crossing does.
+  test("a prompt typed during the handoff's compaction, raised as live, carries no reading", { plugins: [LIVE_COMPACT] }, async ($, on) => {
+    const seen = await session($, on)
+    seen.usage = { window: 1_000_000, tokens: 700_000, percent: 70 }
+    seen.during = () => typed($)
+    await attempt($, seen)
+    expect(seen.during).toBeUndefined()
+    expect(lines(seen)).toEqual([NO_READING])
+    expect(seen.rows.at(-1)).toContain(NEXT)
+    expect(seen.logs.filter(text => text.startsWith('live-compact:'))).toEqual([])
+  })
+
   test("a prompt typed during the engine's compaction carries no reading", async ($, on) => {
     const seen = await session($, on)
     seen.usage = { window: 1_000_000, tokens: 700_000, percent: 70 }
@@ -271,6 +294,16 @@ describe('the context gauge', () => {
     await attempt($, seen)
     expect(seen.submits.some(text => text.startsWith(HEADER))).toBe(false)
     expect(await line($, seen)).toContain('41% of the window used')
+  })
+
+  test('a handoff whose compaction, raised as live, does not happen gives the reading back', { plugins: [LIVE_COMPACT] }, async ($, on) => {
+    const seen = await session($, on, { compact: 'skip' })
+    seen.usage = { window: 1_000_000, tokens: 412_000, percent: 41 }
+    await use($)
+    await attempt($, seen)
+    expect(seen.submits.some(text => text.startsWith(HEADER))).toBe(false)
+    expect(await line($, seen)).toContain('41% of the window used')
+    expect(seen.logs.filter(text => text.startsWith('live-compact:'))).toEqual([])
   })
 
   test('a handoff whose compaction is rejected gives the reading back', async ($, on) => {
@@ -360,6 +393,15 @@ describe('the context gauge', () => {
     await $.session.compact({ trigger: 'auto', instructions: 'the engine rules', messages: EARLIER } as Parameters<
       Engine['session']['compact']
     >[0])
+    expect(written(seen)).toMatchObject({ sessionId: SESSION_ID, tokens: null, window: null, percent: null })
+  })
+
+  test("another plugin's compaction writes the file with no figures", async ($, on) => {
+    const seen = await session($, on)
+    seen.usage = { window: 1_000_000, tokens: 700_000, percent: 70 }
+    await end($, await begin($))
+    expect(written(seen)).toMatchObject({ tokens: 700_000 })
+    await $.session.compact({ trigger: 'plugin', instructions: 'another plugin', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
     expect(written(seen)).toMatchObject({ sessionId: SESSION_ID, tokens: null, window: null, percent: null })
   })
 

@@ -49,7 +49,9 @@ def what(row):
 
 def rows_in(path):
     found = []
-    with open(path, encoding='utf-8') as lines:
+    # a live session may be writing the last row: cut inside a character, it
+    # reads with a replacement character and does not parse, like any cut row.
+    with open(path, encoding='utf-8', errors='replace') as lines:
         for n, line in enumerate(lines, 1):
             try:
                 row = json.loads(line)

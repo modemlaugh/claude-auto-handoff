@@ -22,6 +22,9 @@ const AT_END: { [K in keyof PluginState['auto-handoff']]: PluginState['auto-hand
   switchLogged: null,
   owed: null,
   message: null,
+  idle: null,
+  meter: null,
+  pinned: null,
 }
 
 // a plugin above the mod that reports each value the mod writes. a test's

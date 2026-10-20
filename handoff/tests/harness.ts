@@ -1,7 +1,9 @@
 // shared by every tests/*.test.ts file of the mod.
 import { mock } from 'claude-code/testing'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
-import type { AgentInfo, On, PromptComposeTrait, PromptOrigin } from 'claude-code'
+import type {
+  AgentInfo, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionRateLimit, TurnStepToolUse, TurnUsage,
+} from 'claude-code'
 
 // the engine side of a session, as hooks beneath the plugin: they record
 // what the mod asked for, and answer as core would.
@@ -20,6 +22,17 @@ export const HEADER = 'You are on the other side of a handoff: this session was 
 // what claude is told to do with auto-handoff off, past the ceiling.
 export const TELL =
   'tell the operator in plain words that the context has reached the ceiling, so they can type /handoff or turn auto-handoff on'
+// the idle handoff's sentence, which follows the switch's in the status:
+// with auto-handoff on, and with it off.
+export const IDLE_ON =
+  'Idle handoff is ON: when Claude Code is about to compact this session while you are away, Claude hands off instead, ' +
+  'so the summary keeps what Claude chooses.'
+export const IDLE_UNDER_OFF =
+  "Idle handoff is ON, but auto-handoff is OFF, so Claude Code's idle compaction runs on its own, with its own summary."
+// the context target's sentence in the status of a project in auto with no
+// handoff recorded: a fresh install.
+export const AUTO_TARGET =
+  'The context target is auto: 400K tokens, or half the window if that is smaller, until 5 handoffs are recorded here (0 so far).'
 export const ROOT = '/projects/demo'
 export const FOLDER = `${ROOT}/.claude/state/auto-handoff`
 export const SETTING = `${FOLDER}/setting.json`
@@ -112,6 +125,21 @@ export type Seen = {
   // may make the next one fail to start.
   processes: string[]
   isProcessBroken: boolean
+  // the URLs the mod fetched, and how the host answers the next fetch: a
+  // response, or a failure to reach the host. tests never touch the network.
+  fetches: string[]
+  page: { status: number; text: string } | 'unreachable'
+  // what happens elsewhere while a fetch is on the wire (another session's
+  // write to the store), or nothing.
+  duringFetch: (() => void) | null
+  // the rate-limit windows $.session.usage() reports: none off a subscription.
+  rateLimits: SessionRateLimit[]
+  // the response of the next model request a test raises (request), and the
+  // index of each turn's next request.
+  response: { usage: TurnUsage | null; toolUses: TurnStepToolUse[] }
+  steps: Map<string, number>
+  // what the engine's next compaction of the main conversation reports.
+  outcome: { tokensBefore: number; tokensAfter: number; usage: ModelUsage }
 }
 
 // compacted: a summary made with the instructions; reused: one computed
@@ -146,6 +174,8 @@ export type Options = {
   // what the engine raises before session.start: at a process's start, the
   // classic SessionStart hooks come first (measured live).
   beforeStart?: () => Promise<unknown>
+  // the clock at the session's start (epoch ms); START when absent.
+  now?: number
 }
 
 export function settingText(enabled: boolean): string {
@@ -166,7 +196,7 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     drops: [],
     fills: [],
     logs: [],
-    clock: mock.clock(on, { now: START }),
+    clock: mock.clock(on, { now: options.now ?? START }),
     files: new Map([...(options.off ? [[SETTING, settingText(false)] as const] : []), ...Object.entries(options.files ?? {})]),
     refuse: 0,
     agents: options.agents ?? [],
@@ -181,6 +211,17 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     isGoalRefused: false,
     processes: [],
     isProcessBroken: false,
+    fetches: [],
+    page: 'unreachable',
+    duringFetch: null,
+    rateLimits: [],
+    response: { usage: null, toolUses: [] },
+    steps: new Map(),
+    outcome: {
+      tokensBefore: 700_000,
+      tokensAfter: 90_000,
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
   }
   on('session.root', () => ({ value: options.worktree ?? ROOT }))
   on('session.repo', () => ({ value: options.isNoRepo ? null : { root: ROOT, remote: null, internal: false, name: null } }))
@@ -208,7 +249,21 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     return { value: undefined }
   })
   on('agent.list', () => ({ value: seen.agents }))
-  on('session.usage', () => ({ value: { startedAt: START, context: { ...seen.usage }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: START, context: { ...seen.usage }, rateLimits: [...seen.rateLimits] } }))
+  // the host's fetch: the page a test gave, or a host that cannot be reached.
+  // the test engine skips a hook that throws, so the mod's fetch then rejects
+  // with the engine's own words (no hook answers it), as a network failure
+  // rejects live.
+  on('http.fetch', (_$, e) => {
+    seen.fetches.push(e.url)
+    seen.duringFetch?.()
+    if (seen.page === 'unreachable') throw new Error('no network in the test')
+    return { value: { status: seen.page.status, ok: seen.page.status >= 200 && seen.page.status < 300, headers: {}, text: seen.page.text } }
+  })
+  // the model's answer to a request of a turn (request): what a test set.
+  on('turn.step', async function* (_$, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: seen.response.toolUses, stopReason: 'end_turn' as const, usage: seen.response.usage }
+  })
   // the engine running any other tool. the mod answers its own; reaching
   // here, one of its hooks failed.
   on('tool.call', (_$, e) => (e.tool.startsWith('mcp__auto-handoff__') ? { deny: 'the mod did not answer' } : { result: 'ok' }) as never)
@@ -266,12 +321,14 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     return { value: { command: e.name } }
   })
   // the engine's compaction. on one the mod calls itself, the test engine
-  // raises the event with no trigger and no message list, then refuses it
-  // from any hook that passes it on, so a failing test's report shows
-  // "session.compact hook was skipped". only the test engine does this: in a
-  // live session the hook runs (a debug-log probe on Claude Code 2.1.290). the
-  // crossing records the new size itself, so the tests lose nothing (the
-  // mutation gate's notes).
+  // raises the event with the call's own argument, no trigger and no message
+  // list, then refuses it from any hook that passes it on, so a failing
+  // test's report shows "session.compact hook was skipped". only the test
+  // engine does this: the engine's declarations say the engine adds the
+  // trigger and the transcript, and in a live session the hook runs (a
+  // debug-log probe on Claude Code 2.1.290). the crossing does the hook's
+  // bookkeeping itself around the call, so the tests lose nothing;
+  // LIVE_COMPACT raises it as live, with the hook running.
   on('session.compact', async (_$, e) => {
     seen.compacts.push(e.instructions)
     const during = seen.during
@@ -307,8 +364,7 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     }
     const messages = [{ role: 'user' as const, text: 'the summary', toolUses: [] }]
     if (seen.compact === 'reused') return { messages, trigger: e.trigger }
-    const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
-    return { messages, trigger: e.trigger, tokensBefore: 700_000, tokensAfter: 90_000, usage }
+    return { messages, trigger: e.trigger, ...seen.outcome }
   })
   let minted = 0
   on('prompt.submit', async (_$, e) => {
@@ -383,6 +439,45 @@ export async function begin($: Engine, text = ''): Promise<string> {
   await $.turn.start({ text, turnId })
   return turnId
 }
+
+// a subagent's run begins: a turn of its own, with agentId set. live, a
+// background subagent's turn.start reaches plugins between the main turn's
+// start and its end, and its turn.complete may come after the main turn's.
+export async function subagentBegins($: Engine, turnId = 'sub-1'): Promise<string> {
+  await $.turn.start({ text: 'Reply with the single word: pong.', turnId, agentId: 'agent-1' })
+  return turnId
+}
+
+// a model request of the main turn `turnId` (or of a subagent's, with
+// `agentId`): the context it carries, `size` tokens, split as the API reports
+// it (10 uncached, `write` written to the cache, the rest read from it), the
+// tokens it generated, and the tools its response calls. the test drains the
+// stream, as the engine does.
+export async function request(
+  $: Engine,
+  seen: Seen,
+  turnId: string,
+  size: number,
+  { write = 2_000, output = 1_000, model = 'claude-opus-5-5', tools = [], agentId, isUnreported = false }:
+    { write?: number; output?: number; model?: string; tools?: TurnStepToolUse[]; agentId?: string; isUnreported?: boolean } = {},
+) {
+  const index = seen.steps.get(turnId) ?? 0
+  seen.steps.set(turnId, index + 1)
+  seen.response = {
+    // a response that reported no usage (a request that failed) has none.
+    usage: isUnreported
+      ? null
+      : { input_tokens: 10, output_tokens: output, cache_read_input_tokens: size - 10 - write, cache_creation_input_tokens: write, model },
+    toolUses: tools,
+  }
+  const stream = $.turn.step({ turnId, index, model, messageCount: index + 1, ...(agentId === undefined ? {} : { agentId }) })
+  for (let next = await stream.next(); !next.done; next = await stream.next()) void next.value
+}
+
+// the handoff skill loaded with the Skill tool, the handoff tool, an edit.
+export const SKILL_CALL: TurnStepToolUse = { name: 'Skill', input: { skill: 'handoff' } }
+export const ARM_CALL: TurnStepToolUse = { name: TOOL, input: { retention_hint: HINT, continuation_prompt: NEXT } }
+export const EDIT_CALL: TurnStepToolUse = { name: 'Edit', input: { file_path: `${ROOT}/a.txt`, old_string: 'a', new_string: 'b' } }
 
 // a turn that ended as an answer or a refusal had a response, so its usage
 // counted; an interrupt or an api error here had none (usage absent).
@@ -490,6 +585,30 @@ export const SUBAGENT: Record<string, unknown> = { agentId: 'agent-1' }
 // still compacting, which abandons the dispatch beneath it.
 // what a compaction summarizes.
 export const EARLIER = [{ role: 'user' as const, text: 'the earlier work', toolUses: [] }]
+
+// the mod's own compaction as a live session raises it, with the transcript,
+// so the mod's own compaction hook runs (see the engine's compaction in
+// session()). the test engine refuses a changed trigger, so it stays absent;
+// live it is plugin, and the mod reads the two alike. a green run hides a
+// skipped hook, so this logs the mod's link when it did not run through. a
+// plugin runs in a scope of its own, so the transcript is spelled out here.
+// first in a test's plugins: one above it would pass on the input it cannot.
+export const LIVE_COMPACT: Plugin = {
+  name: 'live-compact',
+  tier: 'prepend',
+  register(on) {
+    on('session.compact', async ($, e, next) => {
+      try {
+        return await next(Array.isArray(e.messages) ? e : { ...e, messages: [{ role: 'user', text: 'the earlier work', toolUses: [] }] })
+      } finally {
+        const link = next.trace.find(one => one.plugin === 'auto-handoff')
+        if (link?.outcome !== 'passed' && link?.outcome !== 'returned') {
+          await $.ui.log(`live-compact: the mod's compaction hook ${link?.outcome ?? 'never ran'}`)
+        }
+      }
+    })
+  },
+}
 
 // the turn's end is abandoned before the mod compacts: a hook above settles
 // first, as Esc right at the turn's end would.

@@ -61,6 +61,10 @@ rows "rows that only quote the tag are not a message" 0 "$WORK/quotes.jsonl" 0
 rows "a subagent's hand-back is not another session's message" 0 "$WORK/handback.jsonl" 0
 { prompt; enqueue; delivered; dequeue; } >"$WORK/three.jsonl"
 rows "each row of one message is named" 1 "$WORK/three.jsonl" 3
+# the live session may be writing its last row: cut inside a character, it is
+# skipped like any row that does not parse, and a peer row above it is found.
+{ prompt; enqueue; printf '{"type":"user","message":{"content":"caf\303'; } >"$WORK/cut.jsonl"
+rows "a last row cut inside a character is skipped" 1 "$WORK/cut.jsonl" 1
 rows "a transcript that does not exist is a setup error" 2 "$WORK/missing.jsonl"
 grep -q "cannot read $WORK/missing.jsonl" "$WORK/out" || { echo "FAIL: the setup error names the file: $(tr '\n' '|' <"$WORK/out")"; fails=$((fails + 1)); }
 

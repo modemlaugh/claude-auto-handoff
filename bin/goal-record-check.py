@@ -5,6 +5,8 @@
 # a session's /goal from the transcript's latest goal record, with a host
 # script and patterns that this checker takes from the mod's register.ts, so
 # it checks the shipped text, not a copy. it passes when:
+#   - every row before the last is whole JSON (a last row still being
+#     written is skipped);
 #   - every goal record has a shape the mod knows (GOAL_SHAPES);
 #   - at each goal record, the mod's script, run on the transcript up to that
 #     row, prints that row and exits 0 (exit 4 means a row names the
@@ -78,7 +80,23 @@ def reading(row):
 if not os.path.isfile(transcript):
     check('the transcript exists', False, transcript)
 else:
-    rows = open(transcript, encoding='utf-8').read().split('\n')
+    # the canary reads the transcript while the session may still be writing
+    # its last row, so a last row that does not parse is skipped, as
+    # goal-path-check.py skips one. a row before it that does not parse is no
+    # write in progress, and skipping it could hide a goal record, so it fails
+    # the run. a blank line holds no row. a last row cut inside a character
+    # reads with a replacement character.
+    def parses(line):
+        try:
+            json.loads(line)
+        except ValueError:
+            return False
+        return True
+    lines = [line for line in open(transcript, encoding='utf-8', errors='replace').read().split('\n') if line.strip()]
+    whole = [parses(line) for line in lines]
+    broken = [n for n, ok in enumerate(whole[:-1], 1) if not ok]
+    check('every row before the last is whole JSON', not broken, 'rows ' + ', '.join(map(str, broken)))
+    rows = [line for line, ok in zip(lines, whole) if ok]
     records = [i for i, row in enumerate(rows) if record_row in row]
     check('the transcript holds goal records', len(records) > 0)
     held = []
@@ -94,7 +112,11 @@ else:
             check(f'row {i + 1}: a shape the mod knows', record is not None, ' '.join(sorted(json.loads(rows[i]).get('attachment', {}))))
             if record is not None:
                 held.append(record)
-        code, last = latest(transcript)
+        # the whole rows, so a half-written last record is not read as the latest.
+        rest = os.path.join(work, 'rows.jsonl')
+        with open(rest, 'w', encoding='utf-8') as out:
+            out.write(''.join(row + '\n' for row in rows))
+        code, last = latest(rest)
         check('the whole transcript: the script exits 0', code == 0, f'exit {code}')
         end = reading(last) if code == 0 and last else None
         # the mod's reading: met, cleared or judged impossible (failed) is no live goal.

@@ -1,6 +1,6 @@
 // input queued at the crossing: the hold timer and held messages.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, NEXT, ROOT, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, flush, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use } from './harness'
+import { OWN, NEXT, ROOT, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, flush, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use, subagentBegins } from './harness'
 import { PEER, HELD, CONTINUATION, SECOND, lose } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
@@ -55,6 +55,21 @@ describe('input queued at the crossing', () => {
     await seen.clock.advance(5_000)
     await flush($)
     expect(seen.compacts).toEqual([])
+    await end($, winner)
+    await flush($)
+    expect(seen.compacts).toEqual([OWN])
+  })
+
+  test("a subagent's turn that starts first does not take the held handoff; the main turn that won does", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await session($, on)
+    await refuse($)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    await subagentBegins($)
+    const winner = await begin($, PEER)
     await end($, winner)
     await flush($)
     expect(seen.compacts).toEqual([OWN])

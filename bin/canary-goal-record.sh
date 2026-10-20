@@ -21,11 +21,13 @@
 #        <dir> as it stands.
 # env:   CANARY_TMP (default a fresh mktemp dir), CANARY_MODEL (default
 #        haiku), CANARY_WAIT (seconds for the first goal, default 240)
-# exit:  0 = pass; 1 = fail (the reason is printed); 2 = a setup error.
+# exit:  0 = pass; 1 = fail (the reason is printed); 2 = a setup error or no verdict.
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
+# shellcheck source=bin/canary-lib.sh
+. "$REPO/bin/canary-lib.sh" || exit 2
 mod=""
 ref="main"
 usage() { echo "usage: $0 [--mod <dir>] [<git-ref>]" >&2; exit 2; }
@@ -61,42 +63,28 @@ printf '{"crossSessionInbound":"refuse"}\n' >"$proj/.claude/settings.json"
 printf '# scratch\n\nA scratch folder for the goal-record canary.\n' >"$proj/README.md"
 (cd "$proj" && git init -q && git add README.md .claude && git commit -q -m "canary: start") || exit 2
 proj=$(cd "$proj" && pwd -P)
-# a project's transcript folder: its path with every character but a letter
-# or a digit turned into "-".
-tdir="$CONFIG/projects/$(printf '%s' "$proj" |sed 's#[^a-zA-Z0-9]#-#g')"
+tdir=$(transcript_folder "$proj")
 session="canary-record-$$"
 version=$(claude --version 2>/dev/null |awk '{print $1}')
-say() { echo "$(date +%H:%M:%S) $*"; }
-# shellcheck disable=SC2012 # ls -t picks the newest; the names are session ids
-transcript() { ls -t "$tdir"/*.jsonl 2>/dev/null |head -1; }
 # shellcheck disable=SC2329 # the EXIT trap runs it
 cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
 trap cleanup EXIT
 
 tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" \
-  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read Write" || exit 2
-end=$(( $(date +%s) + 60 ))
-pane=""
-while [ "$(date +%s)" -lt "$end" ]; do
-  pane=$(tmux capture-pane -p -t "$session")
-  # the trust dialog starts on "No, exit": move to "Yes" before Enter.
-  if echo "$pane" |grep -q '❯ Yes, I trust this folder'; then tmux send-keys -t "$session" Enter; sleep 3; continue; fi
-  if echo "$pane" |grep -q 'Yes, I trust this folder'; then tmux send-keys -t "$session" Down; sleep 1; continue; fi
-  if echo "$pane" |grep -Eq '(manual|auto) mode on'; then break; fi
-  sleep 1
-done
-echo "$pane" |grep -Eq '(manual|auto) mode on' || { echo "the session did not reach its prompt" >&2; exit 2; }
+  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read Write --disallowedTools Bash Glob Grep" || exit 2
+reach_prompt
 say "session $session on Claude Code $version, model $MODEL, project $proj"
 
 # types a line and presses Enter. claude code can hold a typed text for review
 # ("review and press Enter to send"): while the box still shows it, press
-# Enter again, at most twice more.
+# Enter again, at most twice more. a permission prompt would take the typed
+# line and each Enter, so look for one first.
 send() {
-  tmux send-keys -t "$session" C-u; sleep 0.3
+  tmux send-keys -t "$session" C-u; sleep 0.3; stop_if_prompted
   tmux send-keys -t "$session" -l "$1"; sleep 1.5
-  tmux send-keys -t "$session" Enter; sleep 2
+  stop_if_prompted; tmux send-keys -t "$session" Enter; sleep 2
   for _ in 1 2; do
-    tmux capture-pane -p -t "$session" |grep -E '^❯' |tail -1 |grep -qF "${1:0:20}" || return 0
+    stop_if_prompted; echo "$pane" |grep -E '^❯' |tail -1 |grep -qF "${1:0:20}" || return 0
     tmux send-keys -t "$session" Enter; sleep 2
   done
 }
@@ -104,25 +92,26 @@ send() {
 # waits until the pane shows no turn at work for 6 seconds, or $1 seconds.
 idle() {
   local end=$(( $(date +%s) + $1 )) calm=0
-  while [ "$(date +%s)" -lt "$end" ]; do
-    if tmux capture-pane -p -t "$session" |grep -Eq 'esc to interrupt|running Stop hook|Compacting'; then calm=0; else calm=$((calm + 1)); fi
+  while :; do
+    stop_if_prompted; if echo "$pane" |grep -Eq 'esc to interrupt|running Stop hook|Compacting'; then calm=0; else calm=$((calm + 1)); fi
     [ "$calm" -ge 3 ] && return 0
+    [ "$(date +%s)" -lt "$end" ] || return 1
     sleep 2
   done
-  return 1
 }
 
 # the number of goal records that say met.
 met() { local t; t=$(transcript); [ -n "$t" ] || { echo 0; return; }; grep -F '"attachment":{"type":"goal_status"' "$t" |grep -c '"met":true'; }
 
 # the first goal: met in a turn or two. it names the Write tool: the session
-# allows Read and Write only, and a shell write would wait at a permission
-# prompt, where the next send would answer it.
+# allows Read and Write, and denies the shell and the search tools (a search
+# outside the folder asks to read there). any other tool would wait at a
+# permission prompt, and the run would end with no verdict.
 achieved='a.txt in this folder holds the word ONE, written with the Write tool'
 send "/goal $achieved"
 say "first goal set; waiting up to ${WAIT}s for it to be met"
 end=$(( $(date +%s) + WAIT ))
-until [ "$(met)" -ge 1 ] || [ "$(date +%s)" -ge "$end" ]; do sleep 3; done
+while :; do stop_if_prompted; [ "$(met)" -ge 1 ] && break; [ "$(date +%s)" -lt "$end" ] || break; sleep 3; done
 if [ "$(met)" -lt 1 ]; then
   say "FAIL: the first goal was not met in ${WAIT}s, so the rest cannot run; the pane:"
   tmux capture-pane -p -t "$session" |grep -v '^\s*$' |tail -12
@@ -133,12 +122,13 @@ idle 60 || say "the session did not go idle after the first goal"
 # the second goal: interrupted, then cleared.
 cleared='reply with the single word ONE in each of six separate turns'
 send "/goal $cleared"
-sleep 6
-tmux send-keys -t "$session" Escape; sleep 1; tmux send-keys -t "$session" Escape
+# Escape would dismiss a permission prompt: look for one first.
+sleep 6; stop_if_prompted
+tmux send-keys -t "$session" Escape; sleep 1; stop_if_prompted; tmux send-keys -t "$session" Escape
 idle 60 || say "the session did not go idle after the interrupt"
 send "/goal clear"
 end=$(( $(date +%s) + 60 ))
-until [ "$(met)" -ge 2 ] || [ "$(date +%s)" -ge "$end" ]; do sleep 2; done
+while :; do stop_if_prompted; [ "$(met)" -ge 2 ] && break; [ "$(date +%s)" -lt "$end" ] || break; sleep 2; done
 sleep 3
 t=$(transcript)
 [ -n "$t" ] || { echo "no transcript in $tdir" >&2; exit 2; }
@@ -147,5 +137,6 @@ if python3 "$REPO/bin/goal-record-check.py" "$mod/hooks/register.ts" "$t" "$achi
   say "PASS on Claude Code $version (work dir: $WORK)"
   exit 0
 fi
+stop_if_prompted  # a prompt that showed after the last wait: no verdict, not a fail
 say "FAIL on Claude Code $version (work dir: $WORK)"
 exit 1

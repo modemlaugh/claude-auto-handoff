@@ -1,16 +1,38 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { CONTEXT, ROOT, SETTING, settingText, session, begin, end, attempt, command, switchLine } from './harness'
+import {
+  AUTO_TARGET, CONTEXT, EARLIER, ROOT, SETTING, settingText, session, begin, end, attempt, command, switchLine, IDLE_ON, IDLE_UNDER_OFF,
+} from './harness'
+import { CALIBRATION } from './calibrate-shared'
 
-// the operator's context target: /auto-handoff context-target <size>
-// sets the figure the guidance gives, per project, kept with the switch.
+// the operator's context target: /auto-handoff context-target <size> sets
+// a fixed figure for the guidance, per project, kept with the switch, and
+// turns auto calibration off; context-target auto turns it on again, and a
+// fresh install starts in it.
 const BACKUP = `setting:${ROOT}`
-const ON = 'Auto-handoff is ON: Claude may hand off on its own at a clean seam.'
-const OFF = 'Auto-handoff is OFF: Claude hands off only when you type /handoff.'
-const SET_300 = "Auto-handoff's context target for this project is now 300K tokens."
-const DEFAULT = "the default: 400K tokens, or half the window if that is smaller."
+const ON = 'Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON
+const OFF = 'Auto-handoff is OFF: Claude hands off only when you type /handoff. ' + IDLE_UNDER_OFF
+const FIXED = 'fixed: auto calibration is off until /auto-handoff context-target auto.'
+const SET_300 = `Auto-handoff's context target for this project is now 300K tokens, ${FIXED}`
+const AUTO = 'auto: 400K tokens, or half the window if that is smaller, until 5 handoffs are recorded here (0 so far).'
+// "It last changed on" and the local date and time, as "2026-10-04 12:08 AM".
+const CHANGED = / It last changed on \d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M\.$/
+
+// a plugin above the mod that logs the hint and the description the mod
+// registers its command with: what the operator sees in the command list.
+const COMMAND_SPEC: Plugin = {
+  name: 'command-spec',
+  tier: 'prepend',
+  register(on) {
+    on('command.register', async ($, e, next) => {
+      await $.ui.log(`hint: ${e.argumentHint}`)
+      await $.ui.log(`description: ${e.description}`)
+      return next(e)
+    })
+  },
+}
 
 function saved(seen: Seen): unknown {
   const text = seen.files.get(SETTING)
@@ -32,6 +54,32 @@ async function measured($: Engine, seen: Seen, window: number, floor: number) {
 }
 
 describe('the context target', () => {
+  test('a fresh install is in auto: the command and status say so, with the bootstrap figure', async ($, on) => {
+    await session($, on)
+    expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
+    expect((await command($, 'status')).text).toBe(`${ON} ${AUTO_TARGET}`)
+    expect(await switchLine($)).toContain('Around 400K tokens of context')
+  })
+
+  test('a size turns auto off, and auto turns it on again', async ($, on) => {
+    const seen = await session($, on)
+    expect((await command($, 'context-target 300K')).text).toBe(SET_300)
+    expect(saved(seen)).toEqual({ enabled: true, target: 300_000 })
+    expect((await command($, 'context-target auto')).text).toBe(`Auto-handoff's context target for this project is now ${AUTO}`)
+    expect(saved(seen)).toEqual({ enabled: true })
+    expect(seen.store.get(BACKUP)).toEqual({ enabled: true })
+    expect(await switchLine($)).toContain('Around 400K tokens of context')
+  })
+
+  test('default is gone: it reads as no size, and nothing changes', async ($, on) => {
+    const seen = await session($, on)
+    await command($, 'context-target 300K')
+    expect((await command($, 'context-target default')).text).toBe(
+      'Not a size: "default". Give the target in tokens, such as 300K or 300000, or "auto".',
+    )
+    expect(saved(seen)).toEqual({ enabled: true, target: 300_000 })
+  })
+
   test('a target sets the figure in the system-prompt line', async ($, on) => {
     await session($, on)
     expect((await command($, 'context-target 300K')).text).toBe(SET_300)
@@ -40,14 +88,33 @@ describe('the context target', () => {
     )
   })
 
-  test('status names the target and gives the figure from it', async ($, on) => {
+  test('status names the fixed target, when it last changed, and gives the figure from it', async ($, on) => {
     const seen = await session($, on)
     await command($, 'context-target 300K')
     seen.usage = { window: 1_000_000, tokens: 230_000, percent: 23 }
-    expect((await command($, 'status')).text).toBe(
-      `${ON} The context target is 300K tokens, set with /auto-handoff context-target. The context is at 230K of 1000K tokens ` +
-        '(23%); around 300K, a clean seam is a good time to hand off, and 65% (650K) is the ceiling.',
+    const text = String((await command($, 'status')).text)
+    expect(text.startsWith(`${ON} The context target is 300K tokens, ${FIXED} It last changed on `)).toBe(true)
+    expect(text).toMatch(
+      / It last changed on \d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M\. The context is at 230K of 1000K tokens \(23%\); around 300K, a clean seam is a good time to hand off, and 65% \(650K\) is the ceiling\.$/,
     )
+  })
+
+  test('with no size, the command shows the target, auto or fixed, and when it last changed', async ($, on) => {
+    const seen = await session($, on)
+    expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
+    await command($, 'context-target 300K')
+    const fixed = String((await command($, 'context-target')).text)
+    expect(fixed.startsWith(`Auto-handoff's context target for this project is 300K tokens, ${FIXED}`)).toBe(true)
+    expect(fixed).toMatch(CHANGED)
+    await command($, 'context-target auto')
+    expect(String((await command($, 'context-target')).text)).toMatch(CHANGED)
+    // a calibrated figure says so.
+    seen.store.set(CALIBRATION, { records: [], figure: 280_000, changedAt: 2_000_000 })
+    await $.session.compact({ trigger: 'manual', instructions: '', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    const calibrated = String((await command($, 'context-target')).text)
+    expect(calibrated.startsWith("Auto-handoff's context target for this project is auto: 280K tokens, calibrated from this project's handoffs.")).toBe(true)
+    expect(calibrated).toMatch(CHANGED)
+    expect((await command($, 'status')).text).toContain("The context target is auto: 280K tokens, calibrated from this project's handoffs. It last changed on ")
   })
 
   test('the context tool gives the figure from the target', async ($, on) => {
@@ -62,33 +129,26 @@ describe('the context target', () => {
   test('the forms of a size: 300K, 300k, 300000, 300,000 and a bare 300 all set 300K', async ($, on) => {
     const seen = await session($, on)
     for (const size of ['300K', '300k', '300000', '300,000', '300']) {
-      await command($, 'context-target default')
+      await command($, 'context-target auto')
       expect((await command($, `context-target ${size}`)).text).toBe(SET_300)
       expect(saved(seen)).toEqual({ enabled: true, target: 300_000 })
     }
     // K counts as thousands at any size, not only under 1,000.
     for (const size of ['1500000', '1500K']) {
       expect((await command($, `context-target ${size}`)).text).toBe(
-        "Auto-handoff's context target for this project is now 1500K tokens. In this session the figure is 650K: the ceiling, 65% of the window, caps it.",
+        `Auto-handoff's context target for this project is now 1500K tokens, ${FIXED} In this session the figure is 650K: the ceiling, 65% of the window, caps it.`,
       )
     }
   })
 
-  test('default goes back to the built-in figure, and the file keeps the switch', async ($, on) => {
+  test('auto goes back to calibration, and the file keeps the switch', async ($, on) => {
     const seen = await session($, on, { off: true })
     await command($, 'context-target 300K')
-    expect((await command($, 'context-target default')).text).toBe(`Auto-handoff's context target for this project is back to ${DEFAULT}`)
+    expect((await command($, 'context-target auto')).text).toBe(`Auto-handoff's context target for this project is now ${AUTO}`)
     expect(seen.files.get(SETTING)).toBe(settingText(false))
     expect(seen.store.get(BACKUP)).toEqual({ enabled: false })
     await command($, 'on')
     expect(await switchLine($)).toContain('Around 400K tokens of context')
-  })
-
-  test('with no size, the command shows the target', async ($, on) => {
-    await session($, on)
-    expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${DEFAULT}`)
-    await command($, 'context-target 300K')
-    expect((await command($, 'context-target')).text).toBe("Auto-handoff's context target for this project is 300K tokens.")
   })
 
   test('a target under 100K is refused, and nothing changes', async ($, on) => {
@@ -99,38 +159,42 @@ describe('the context target', () => {
       )
     }
     expect(seen.files.has(SETTING)).toBe(false)
-    expect((await command($, 'context-target 100K')).text).toBe(
-      "Auto-handoff's context target for this project is now 100K tokens.",
-    )
+    expect((await command($, 'context-target 100K')).text).toBe(`Auto-handoff's context target for this project is now 100K tokens, ${FIXED}`)
   })
 
   test('a size that does not read is refused, and nothing changes', async ($, on) => {
     const seen = await session($, on)
     // the command reads its words in lower case, and says the size so.
-    for (const size of ['lots', '-300k', '300kb', '0.5m', '3e5', '300 k', '9'.repeat(25)]) {
+    for (const size of ['lots', '-300k', '300kb', '0.5m', '3e5', '300 k', '9'.repeat(25), 'default']) {
       expect((await command($, `context-target ${size}`)).text).toBe(
-        `Not a size: "${size}". Give the target in tokens, such as 300K or 300000, or "default".`,
+        `Not a size: "${size}". Give the target in tokens, such as 300K or 300000, or "auto".`,
       )
     }
     expect(seen.files.has(SETTING)).toBe(false)
   })
 
-  test('only the operator can set it; anyone may see it', async ($, on) => {
+  test('only the operator can set it, auto included; anyone may see it', async ($, on) => {
     const seen = await session($, on)
     for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
       expect((await command($, 'context-target 300K', origin)).text).toBe('Refused: only the operator can set the context target.')
-      expect((await command($, 'context-target default', origin)).text).toBe('Refused: only the operator can set the context target.')
-      expect((await command($, 'context-target', origin)).text).toBe(`Auto-handoff's context target for this project is ${DEFAULT}`)
+      expect((await command($, 'context-target auto', origin)).text).toBe('Refused: only the operator can set the context target.')
+      expect((await command($, 'context-target', origin)).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
     }
     expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(CALIBRATION)).toBe(false)
     expect((await command($, 'context-target 300K', { kind: 'bridge' })).text).toBe(SET_300)
+    await command($, 'context-target 400K')
+    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'sdk' }] as PromptOrigin[]) {
+      expect((await command($, 'context-target auto', origin)).text).toBe('Refused: only the operator can set the context target.')
+    }
+    expect(saved(seen)).toEqual({ enabled: true, target: 400_000 })
   })
 
   test('a flip keeps the target, and setting the target keeps the switch', async ($, on) => {
     const seen = await session($, on, { off: true })
     await command($, 'context-target 300K')
     expect(saved(seen)).toEqual({ enabled: false, target: 300_000 })
-    expect((await command($, 'status')).text).toBe(`${OFF} The context target is 300K tokens, set with /auto-handoff context-target.`)
+    expect(String((await command($, 'status')).text).startsWith(`${OFF} The context target is 300K tokens, ${FIXED}`)).toBe(true)
     await command($, 'on')
     expect(saved(seen)).toEqual({ enabled: true, target: 300_000 })
     expect(seen.store.get(BACKUP)).toEqual({ enabled: true, target: 300_000 })
@@ -167,7 +231,7 @@ describe('the context target', () => {
     const seen = await session($, on)
     await measured($, seen, 1_000_000, 110_000)
     expect((await command($, 'context-target 150K')).text).toBe(
-      "Auto-handoff's context target for this project is now 150K tokens. In this session the figure is 210K: a fresh context " +
+      `Auto-handoff's context target for this project is now 150K tokens, ${FIXED} In this session the figure is 210K: a fresh context ` +
         'here starts around 110K tokens, and a handoff frees at least 100K.',
     )
     expect(await switchLine($)).toContain('Around 210K tokens of context')
@@ -177,8 +241,8 @@ describe('the context target', () => {
     const seen = await session($, on)
     for (const target of ['"lots"', '50000', '-1', '300000.5', 'null']) {
       seen.files.set(SETTING, `{"enabled":false,"target":${target}}\n`)
-      expect((await command($, 'status')).text).toBe(OFF)
-      expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${DEFAULT}`)
+      expect((await command($, 'status')).text).toBe(`${OFF} ${AUTO_TARGET}`)
+      expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
     }
     seen.files.set(SETTING, '{"enabled":true,"target":300000}\n')
     expect(await switchLine($)).toContain('Around 300K tokens of context')
@@ -189,8 +253,8 @@ describe('the context target', () => {
     const set = await command($, 'context-target 300K')
     expect(set.context?.[0]).toMatch(/^The operator set the context target for this project to 300K tokens\. Auto-handoff is ON/)
     expect(set.context?.[0]).toContain('Around 300K tokens of context')
-    const back = await command($, 'context-target default')
-    expect(back.context?.[0]).toMatch(/^The operator set the context target for this project back to the default\. Auto-handoff is ON/)
+    const back = await command($, 'context-target auto')
+    expect(back.context?.[0]).toMatch(/^The operator set the context target for this project to auto, calibrated from its handoffs\. Auto-handoff is ON/)
     expect(back.context?.[0]).toContain('Around 400K tokens of context')
   })
 
@@ -201,10 +265,19 @@ describe('the context target', () => {
     )
   })
 
-  test('the usage names the context target', async ($, on) => {
+  test('the usage names the context target and the metrics', async ($, on) => {
     await session($, on)
     expect((await command($, 'maybe')).text).toBe(
-      'Usage: /auto-handoff on|off|status, or /auto-handoff context-target <size>|default, the size in tokens such as 300K.',
+      'Usage: /auto-handoff on|off|status, /auto-handoff idle on|off, /auto-handoff context-target <size>|auto, ' +
+        'or /auto-handoff metrics [refresh], the size in tokens such as 300K.',
     )
+  })
+
+  test("the command's hint and description name the context target and the metrics", { plugins: [COMMAND_SPEC] }, async ($, on) => {
+    const seen = await session($, on)
+    expect(seen.logs).toContain('hint: [on|off|status|idle [on|off]|context-target [size|auto]|metrics [refresh]]')
+    const description = seen.logs.find(line => line.startsWith('description: '))
+    expect(description).toContain('set the context size it hands off around or let it calibrate')
+    expect(description).toContain("show the calibration's metrics")
   })
 })
