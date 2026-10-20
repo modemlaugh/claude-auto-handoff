@@ -24,7 +24,7 @@
 #        MUTATION_TIMEOUT (seconds a suite run may take; default 300),
 #        MUTATION_CAP (MB one process of a suite run may hold; default 2048),
 #        MUTATION_GROUP_CAP (MB all of a suite run's processes may hold
-#        together; default 8192); each a whole number from 1
+#        together; default 10240); each a whole number from 1
 # a copy whose output holds "hooks module did not load" is BROKEN, whatever
 # else failed.
 #
@@ -42,7 +42,8 @@
 # a limit" too); a control ended so fails. the defaults are five times or more
 # what an unmutated run of the full suite took on a 4-core Linux VM (53 s; 262
 # MB in one process and 1071 MB in all, resident), and what the footprint of
-# one took on a Mac (about 0.2 GB and 1.6 GB).
+# one took on a Mac (the most of three runs: 211 MB in one process and 1686 MB
+# in all).
 #
 # how a copy runs. the control run on the full suite comes first, and
 # its output names the file of every test (a "tests/<name>.test.ts:" line
@@ -98,7 +99,7 @@ case "$JOBS" in
 esac
 TIME_LIMIT="${MUTATION_TIMEOUT:-300}"
 CAP="${MUTATION_CAP:-2048}"
-GROUP_CAP="${MUTATION_GROUP_CAP:-8192}"
+GROUP_CAP="${MUTATION_GROUP_CAP:-10240}"
 for v in MUTATION_TIMEOUT:"$TIME_LIMIT" MUTATION_CAP:"$CAP" MUTATION_GROUP_CAP:"$GROUP_CAP"; do
   case "${v#*:}" in
     '' | *[!0-9]* | 0*) echo "bad ${v%%:*}: '${v#*:}' (a whole number from 1)" >&2; exit 2 ;;

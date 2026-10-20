@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 - 2026-10-20
+
+- The mutation gate's default cap on the memory all of a suite run's
+  processes may hold together (`MUTATION_GROUP_CAP`) is 10240 MB, up from
+  8192. A healthy run of the full suite now takes up to 1686 MB in all on a
+  Mac, so 8192 was under the five times the gate's header comment promises;
+  10240 is six times.
+
 ## 0.2.0 - 2026-10-20
 
 - The context target calibrates itself: `/auto-handoff context-target auto`,
