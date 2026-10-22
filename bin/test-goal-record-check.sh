@@ -116,6 +116,15 @@ expect "a cut-off row before the last fails the run" 1 "$WORK/cut.jsonl" "every 
 # a blank line holds no row.
 { head -n 3 "$good"; echo; tail -n +4 "$good"; } >"$WORK/blank.jsonl"
 expect "a blank line between rows passes" 0 "$WORK/blank.jsonl"
+# a row that is JSON but no object is no row, even one that holds a goal
+# record's text: before the last it fails the run as a cut-off row does, and
+# as the last row it is skipped.
+r=$(row check "$A")
+{ user hi; row set "$A"; printf '[%s]\n' "$r"; row achieved "$A"; row set "$B"; row cleared "$B"; } >"$WORK/list.jsonl"
+expect "a row before the last that is no JSON object fails the run" 1 "$WORK/list.jsonl" "every row before the last is whole JSON (rows 3)"
+r=$(row check "$B")
+{ cat "$good"; printf '[%s]\n' "$r"; } >"$WORK/list-last.jsonl"
+expect "a last row that is no JSON object is skipped" 0 "$WORK/list-last.jsonl"
 
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

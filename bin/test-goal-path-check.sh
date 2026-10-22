@@ -136,6 +136,9 @@ expect "a whole first row is read" 1 plain "$WORK/dropped-first.jsonl" "the mod 
 # a blank line holds no row, and a row that is JSON but no object is no row.
 { head -n 3 "$WORK/plain.jsonl"; echo; tail -n +4 "$WORK/plain.jsonl"; } >"$WORK/blank.jsonl"
 expect "a blank line between rows passes" 0 plain "$WORK/blank.jsonl"
+# a broken row is named by its line in the file, blank lines counted.
+{ head -n 3 "$WORK/plain.jsonl"; echo; printf '{"type": "user", "mess\n'; tail -n +4 "$WORK/plain.jsonl"; } >"$WORK/blank-cut.jsonl"
+expect "a broken row is named by its line in the file" 1 plain "$WORK/blank-cut.jsonl" "every row before the last is whole JSON (rows 5)"
 { head -n 3 "$WORK/plain.jsonl"; echo '["not", "a", "row"]'; tail -n +4 "$WORK/plain.jsonl"; } >"$WORK/list.jsonl"
 expect "a row that is no JSON object fails the run" 1 plain "$WORK/list.jsonl" "every row before the last is whole JSON (rows 4)"
 

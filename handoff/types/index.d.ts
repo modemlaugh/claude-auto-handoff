@@ -44,8 +44,10 @@ export type PendingHandoff = {
   // handoff held over (isHeldOver), the turn that won the turn end; null until
   // that turn's turn.start is seen.
   turnId: string | null
-  // both prompts were saved to this session's safety copy at arm time.
-  isSaved: boolean
+  // the full path of the safety copy both prompts were saved to at arm time;
+  // null when it could not be saved. kept, not worked out again: after a
+  // clear the session goes on under a new id, and the copy keeps the old one.
+  copy: string | null
   // the last turn end's compaction lost to queued input that started a turn
   // first ("a turn is in flight"), so the handoff waits for the end of that
   // turn. the loss counts as a failure. absent for a fresh arm.

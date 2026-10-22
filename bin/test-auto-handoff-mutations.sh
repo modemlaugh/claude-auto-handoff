@@ -124,6 +124,8 @@ mkdir -p "$WORK" || exit 2
 # moves the mutation there. so each line's matches are counted in the
 # unmutated file (a line of several substitutions, joined by "; ", has each
 # counted), and a line with more than one is refused, with --apply-only too.
+# so is a line of several substitutions one of which matches nothing there:
+# its copy would hold only part of the change, which could still be caught.
 # a line whose first match is the site it means opts in: "[first of <n>] "
 # before its name, <n> being how many matches there are. a marker whose
 # count no longer holds is refused as well, so a new copy of the text, or one
@@ -285,15 +287,18 @@ ended() { [ -s "$1.ended" ]; }
 # the list's notes), or nothing. each substitution runs with /g on a copy of
 # the text in memory, which counts its matches.
 matches() {
-  local counts c many=0 n=${first[$1]}
+  local counts c many=0 none=0 n=${first[$1]}
   # shellcheck disable=SC2016 # perl code, not the shell's
   counts=$(E="${expr[$1]}" perl -0ne 'for my $s (split /; +(?=s\W)/, $ENV{E}) {
       my $t = $_; my $c = eval "\$t =~ ${s}g"; die $@ if $@; print 0 + ($c || 0), "\n" }' "$SNAP/hooks/register.ts" 2>&1) ||
     { echo "its matches could not be counted: $(tr '\n' ' ' <<<"$counts")"; return; }
   for c in $counts; do
     if [ "$c" -gt 1 ] && [ "$c" -ne "$n" ]; then many=$c; fi
+    if [ "$c" -eq 0 ]; then none=1; fi
   done
-  if [ "$many" -gt 1 ] && [ "$n" -eq 0 ]; then
+  if [ "$none" = 1 ] && [ "$(wc -l <<<"$counts")" -gt 1 ]; then
+    echo "one of its substitutions matches nothing in the unmutated file, so its copy would hold only part of the change: fix that pattern"
+  elif [ "$many" -gt 1 ] && [ "$n" -eq 0 ]; then
     echo "its pattern matches $many times in the unmutated file, and perl changes only the first: anchor it to its one site, or mark the line [first of $many] if its first match is the one meant"
   elif [ "$many" -gt 1 ]; then
     echo "its pattern matches $many times in the unmutated file, not the $n its marker says: read each match again, then anchor the line or mark it [first of $many]"

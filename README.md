@@ -145,7 +145,7 @@ own `.gitignore`, so git ignores everything in it.
 | `setting.json` | The switch, the context target and the idle handoff, for example `{"enabled":true,"target":300000,"idle":false}`. With no file, auto-handoff and the idle handoff are on. |
 | `switch.json` | The switch as the plugin last read it, for a status line. |
 | `context-<session id>.json` | The latest context reading for that session, for a status line or a shell script. |
-| `cleared-for-handoff.json` | Written just before a handoff's clear, with the time: a SessionStart hook of your own can tell a handoff's clear from a `/clear` you typed. |
+| `cleared-for-handoff.json` | Written just before a handoff's clear: `{"at":<time in milliseconds>,"sessionId":"<the session that clears>","root":"<the folder that session runs in>"}`. If the clear is refused, or none follows within 30 seconds, the plugin compacts instead and, while the file still names that session, rewrites it with no `at`: `{"refusedAt":<time in milliseconds>,"sessionId":...,"root":...}`. Every worktree of a repository shares this one file. A SessionStart hook of your own can tell a handoff's clear from a `/clear` you typed, in this worktree or another: the clear is a handoff's when `at` is under two minutes old and `root` equals the `cwd` in the hook's input. The hook removes the file once it has read it. |
 | `last-<session id>.md` | A copy of the last handoff's retention hint and continuation prompt, saved when it was armed, for you to read if a handoff goes wrong. |
 | `goal-path.jsonl` | A line for each turn that went on after a handoff was armed under a `/goal` (see `docs/how-it-works.md`). |
 
@@ -153,11 +153,12 @@ A status line can show the switch by reading `switch.json` and the context
 size by reading the session's `context-<session id>.json`.
 
 The calibration's records and figure, and the model prices, are kept in
-the plugin's own store, not in the project.
+the plugin's own store, not in the project: a file under
+`~/.claude/plugins/store/`.
 
 ## Compatibility
 
-Tested on **macOS 26 (Tahoe)** with **Claude Code 2.1.300**. Linux and
+Tested on **macOS 26 (Tahoe)** with **Claude Code 2.1.306**. Linux and
 Windows are untested.
 
 The plugin is built on Claude Code's plugin hooks modules (the "Mods" API),
@@ -173,14 +174,22 @@ that listing to work.
 
 ## Install, update, uninstall
 
-[INSTALL.md](INSTALL.md) is written as a procedure that a Claude session
-can follow, with a check after each step. To have Claude install it, tell
-it:
+[INSTALL.md](INSTALL.md) is a procedure that a Claude session can follow,
+with a check after each step. It first finds what is installed, then
+installs, updates or uninstalls completely, for either kind of install: a
+clone of this repository linked into `~/.claude/skills/`, or Claude Code's
+plugin marketplace. Tell Claude one of these:
 
 > Install the auto-handoff plugin by following INSTALL.md in
 > https://github.com/modemlaugh/claude-auto-handoff
 
-Or install it from the repository's plugin marketplace:
+> Update the auto-handoff plugin by following INSTALL.md in
+> https://github.com/modemlaugh/claude-auto-handoff
+
+> Uninstall the auto-handoff plugin completely by following INSTALL.md in
+> https://github.com/modemlaugh/claude-auto-handoff
+
+To use the plugin marketplace by hand instead:
 
 ```
 claude plugin marketplace add modemlaugh/claude-auto-handoff
@@ -188,15 +197,31 @@ claude plugin install auto-handoff@claude-auto-handoff
 ```
 
 Installed this way, the skill's command is named `auto-handoff:handoff`;
-typing `/handoff` runs it. To remove an install made this way:
+typing `/handoff` runs it. To update it, refresh the marketplace, update
+the plugin, then restart Claude Code to apply it:
+
+```
+claude plugin marketplace update claude-auto-handoff
+claude plugin update auto-handoff@claude-auto-handoff
+```
+
+To remove it:
 
 ```
 claude plugin uninstall auto-handoff@claude-auto-handoff
 claude plugin marketplace remove claude-auto-handoff
 ```
 
-The uninstall leaves Claude Code's cached copy of the plugin in
-`~/.claude/plugins/cache/claude-auto-handoff/`.
+Those two leave Claude Code's cached copies of the plugin
+(`~/.claude/plugins/cache/claude-auto-handoff/`), the plugin's own records
+(`~/.claude/plugins/store/auto-handoff_*`) and each project's
+`.claude/state/auto-handoff/` folder. INSTALL.md's Uninstall section
+removes those too.
+
+Not sure which install you have? `claude plugin list` lists a marketplace
+install as `auto-handoff@claude-auto-handoff`, and a link install as
+`auto-handoff@skills-dir`, with the path of its link (or, when a
+marketplace install is also there, as `handoff@skills-dir`, not loaded).
 
 ## Troubleshooting
 

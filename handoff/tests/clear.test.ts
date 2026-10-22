@@ -3,7 +3,7 @@
 // conversation gets the continuation, or compacts instead when it cannot
 // clear cleanly, and says why.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
+import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, ROOT, SESSION_ID, LAST, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
 import { CLEARED_ID, CLEARED, NEW_ID_AT_CLEAR, start, engineClears, armedClear, fallbacks } from './clear-shared'
 const MARK = `${FOLDER}/cleared-for-handoff.json`
 
@@ -215,5 +215,93 @@ describe('a clear crossing', () => {
     expect(seen.ran).toEqual([])
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: the /clear was refused: `)).toBe(true)
+  })
+})
+
+// the clear mark is read by a SessionStart hook of the operator's own, and
+// every worktree of a repository shares it: it names the session that clears
+// and where that session runs, and a clear that does not happen leaves one
+// with no time of a clear.
+describe('the clear mark', () => {
+  const WORKTREE = `${ROOT}/.claude/worktrees/side`
+  type Mark = Record<string, unknown>
+  const read = (seen: { files: Map<string, string> }): Mark => JSON.parse(seen.files.get(MARK) ?? '{}') as Mark
+
+  test('a clear crossing writes the time, the session that clears, and its worktree', async ($, on) => {
+    const seen = await start($, on, { worktree: WORKTREE })
+    seen.clear = 'hangs'
+    await armedClear($)
+    const mark = read(seen)
+    expect(Object.keys(mark).sort()).toEqual(['at', 'root', 'sessionId'])
+    expect(typeof mark.at).toBe('number')
+    expect(mark.sessionId).toBe(SESSION_ID)
+    expect(mark.root).toBe(WORKTREE)
+    seen.finishClear()
+    await flush($)
+  })
+
+  test('a refused /clear leaves a mark with no time of a clear', async ($, on) => {
+    const seen = await start($, on, { worktree: WORKTREE })
+    seen.clear = 'refused'
+    await armedClear($)
+    await settle($, () => seen.submits.length === 1)
+    const mark = read(seen)
+    expect(Object.keys(mark).sort()).toEqual(['refusedAt', 'root', 'sessionId'])
+    expect(typeof mark.refusedAt).toBe('number')
+    expect(mark.sessionId).toBe(SESSION_ID)
+    expect(mark.root).toBe(WORKTREE)
+  })
+
+  test('no clear within the wait leaves a mark with no time of a clear', async ($, on) => {
+    const seen = await start($, on, { worktree: WORKTREE })
+    seen.clear = 'hangs'
+    await armedClear($)
+    const at = read(seen).at as number
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    const mark = read(seen)
+    expect(Object.keys(mark).sort()).toEqual(['refusedAt', 'root', 'sessionId'])
+    expect(mark.refusedAt).toBe(at + 30_000)
+    expect(mark.sessionId).toBe(SESSION_ID)
+    expect(mark.root).toBe(WORKTREE)
+  })
+
+  // every worktree shares the file: by the time this session's clear has not
+  // come, another session may have written its own mark, or a hook read this
+  // one and removed it. either is left as it is.
+  test("a clear that does not come leaves another session's mark as it is", async ($, on) => {
+    const seen = await start($, on, { worktree: WORKTREE })
+    seen.clear = 'hangs'
+    await armedClear($)
+    const other = `${JSON.stringify({ at: 1_000, sessionId: 'session-other', root: `${ROOT}/.claude/worktrees/other` })}\n`
+    seen.files.set(MARK, other)
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    expect(seen.files.get(MARK)).toBe(other)
+  })
+
+  test('a clear that does not come writes no mark where a hook removed it', async ($, on) => {
+    const seen = await start($, on, { worktree: WORKTREE })
+    seen.clear = 'hangs'
+    await armedClear($)
+    seen.files.delete(MARK)
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    expect(seen.files.has(MARK)).toBe(false)
+  })
+})
+
+describe('a hand-back after a clear', () => {
+  test('names the safety copy saved at the arm, under the id the session had then', { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
+    const seen = await start($, on)
+    await armedClear($)
+    expect(seen.files.has(LAST)).toBe(true)
+    seen.refuse = 10
+    await engineClears($)
+    await drain(seen)
+    await flush($)
+    expect(seen.drops).toHaveLength(10)
+    expect(seen.logs).toContain(`Both prompts are also in ${LAST}.`)
+    expect(seen.logs.some(line => line.includes(`last-${CLEARED_ID}.md`))).toBe(false)
   })
 })

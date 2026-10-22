@@ -1011,21 +1011,23 @@ async function copyPath($: EngineInterface): Promise<string> {
   return `${FOLDER}/last-${await $.session.id()}.md`
 }
 
-async function saveCopy($: EngineInterface, shape: HandoffShape, hint: string | null, continuation: string): Promise<boolean> {
+// the copy's full path, or null when it could not be saved.
+async function saveCopy($: EngineInterface, shape: HandoffShape, hint: string | null, continuation: string): Promise<string | null> {
   try {
     const root = await projectRoot($)
     await ensureFolder($, root)
+    const path = `${root}/${await copyPath($)}`
     await $.fs.write(
-      `${root}/${await copyPath($)}`,
+      path,
       `# Handoff prompts, armed at ${stamp(await $.clock.now())}\n\n` +
         "A safety copy for the operator, replaced at each of this session's handoffs.\n\n" +
         `## Shape\n\n${shape}\n\n` +
         `## Retention hint\n\n${hint ?? '(none: a clear needs none)'}\n\n## Continuation prompt\n\n${continuation}\n`,
     )
-    return true
+    return path
   } catch (error) {
     log($, `could not save the safety copy in ${FOLDER}: ${reason(error)}. The handoff is armed anyway.`)
-    return false
+    return null
   }
 }
 
@@ -2281,7 +2283,7 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
   const isOperators = value?.by === 'operator' && value.turnId === current
   const by = isOperators || (await operatorAsked($)) ? 'operator' : 'claude'
   if (by === 'claude' && !(await isOn($))) return { deny: DENIED }
-  const isSaved = await saveCopy($, shape, hint?.text ?? null, continuation.text)
+  const copy = await saveCopy($, shape, hint?.text ?? null, continuation.text)
   const armed: PendingHandoff = {
     retentionHint: hint?.text ?? null,
     continuationPrompt: continuation.text,
@@ -2289,7 +2291,7 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
     ...(named === null ? {} : { isShapeNamed: true }),
     by,
     turnId: current,
-    isSaved,
+    copy,
     ...(isIdle ? { isIdle: true } : {}),
   }
   const { isSet } = await $.state.set(pending, armed, { ifVersion: version })
@@ -2726,8 +2728,11 @@ async function handBack(
     )
     if (held.retentionHint !== null) logPrompt($, 'retention hint', held.retentionHint)
     logPrompt($, 'continuation prompt', held.continuationPrompt)
-    // the full path: a worktree's session keeps its copy in the main checkout.
-    if (held.isSaved) log($, `Both prompts are also in ${await projectRoot($)}/${await copyPath($)}.`)
+    // the path the arm saved, in full: a worktree's session keeps its copy in
+    // the main checkout, and after a clear the session id is no longer the
+    // one the copy is named for. a handoff held from before this field
+    // existed names none.
+    if (held.copy) log($, `Both prompts are also in ${held.copy}.`)
     if (isFilling) await fillBox($, held, hasCompacted)
     else log($, instead ?? 'Claude is told to keep working, so the prompt box is left alone.')
   } catch (error) {
@@ -3566,6 +3571,7 @@ async function clearRefused($: EngineInterface, crossing: ClearCrossing, why: st
   clearing = null
   clearTimer?.cancel()
   clearTimer = null
+  await markRefused($)
   log($, `compacting instead of clearing: ${why}.`)
   await cross($, { ...crossing.held, compactingInstead: why }, '')
 }
@@ -3582,12 +3588,40 @@ async function goalNotSet($: EngineInterface, why: string) {
 }
 
 // the mark for the operator's own SessionStart hooks: the next SessionStart
-// "clear" is a handoff's. a failed write only costs that mark.
+// "clear" is a handoff's. every worktree of a repository shares the one file,
+// so it names the session that clears and the root it runs in, and a hook
+// takes the clear as a handoff's only when that root is its own. a failed
+// write only costs that mark.
 async function markCleared($: EngineInterface) {
+  await writeMark($, 'at')
+}
+
+// a clear that did not happen leaves a mark with no `at`, so a hook that
+// reads only `at` takes the next /clear as the operator's own. the engine's
+// file api cannot delete, so the mark is overwritten instead. the session has
+// not cleared, so its id is still the one that asked for the clear. every
+// worktree shares the file, so only a mark that still names this session is
+// overwritten: another session may have written its own since, or a hook
+// read this one and removed it, and either is left as it is.
+async function markRefused($: EngineInterface) {
+  try {
+    const mark = JSON.parse(await $.fs.read(`${await projectRoot($)}/${CLEARED_MARK}`)) as { sessionId?: unknown }
+    if (mark.sessionId !== (await $.session.id())) return
+  } catch {
+    // no mark (a read of a missing file rejects), one that cannot be read or
+    // parsed, or no id for this session: nothing shows the mark is this
+    // session's, so it is left as it is.
+    return
+  }
+  await writeMark($, 'refusedAt')
+}
+
+async function writeMark($: EngineInterface, time: 'at' | 'refusedAt') {
   try {
     const root = await projectRoot($)
+    const mark = { [time]: await $.clock.now(), sessionId: await $.session.id(), root: await $.session.root() }
     await ensureFolder($, root)
-    await $.fs.write(`${root}/${CLEARED_MARK}`, `${JSON.stringify({ at: await $.clock.now() })}\n`)
+    await $.fs.write(`${root}/${CLEARED_MARK}`, `${JSON.stringify(mark)}\n`)
   } catch (error) {
     log($, `could not write the handoff's clear mark in ${FOLDER}: ${reason(error)}`)
   }

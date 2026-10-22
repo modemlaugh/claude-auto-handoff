@@ -13,7 +13,13 @@
 # armed, before the arm (no turn ended between them; a send-back ends none),
 # and claude saw no goal message between the arm and the crossing.
 # one line per check; exit 0 when every check passes, else 1.
-import json, os, subprocess, sys
+import os, subprocess, sys
+
+# the shared transcript reader sits beside this script; python3 -I leaves
+# this folder off the import path. no bytecode is written beside it.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transcript_rows
 
 args = sys.argv[1:]
 send_back = args[:1] == ['--send-back']
@@ -22,22 +28,12 @@ if send_back:
 if len(args) != 2:
     sys.exit('usage: goal-path-check.py [--send-back] <transcript> <project>')
 path, proj = args
-# the canary reads the transcript while the session may still be writing
-# its last row, so a last row that does not parse is skipped, as
-# peer-message-rows.py skips one. a row before it that does not parse is no
-# write in progress, and skipping it could hide the very row a check looks
-# for (a drop, the boundary), so it fails the run. a blank line holds no row.
-# a last row cut inside a character reads with a replacement character.
-def parse(line):
-    try:
-        row = json.loads(line)
-    except ValueError:
-        return None
-    return row if isinstance(row, dict) else None
-lines = [line for line in open(path, encoding='utf-8', errors='replace') if line.strip()]
-parsed = [parse(line) for line in lines]
-broken = [n for n, row in enumerate(parsed[:-1], 1) if row is None]
-rows = [row for row in parsed if row is not None]
+# the canary reads the transcript while the session may still be writing its
+# last row: bin/transcript_rows.py skips a last row that does not parse, and
+# names a broken row before it, which fails the run (skipping it could hide
+# the very row a check looks for: a drop, the boundary).
+read, broken = transcript_rows.read(path)
+rows = [row for _, _, row in read]
 boundary = next((i for i, r in enumerate(rows) if r.get('type') == 'system' and r.get('subtype') == 'compact_boundary'), None)
 def tool_uses(r):
     c = (r.get('message') or {}).get('content')

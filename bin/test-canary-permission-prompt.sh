@@ -16,7 +16,8 @@
 # fails) with the clock. it also writes what the canaries wait for to a
 # transcript: one finished turn when the goal-path canary's setup prompt is
 # typed, and, where a case asks for it, the goal-record canary's first goal
-# met, so that canary reaches its later waits.
+# met, so that canary reaches its later waits. where a case asks for it, the
+# pane shows a turn at work from the trigger until the case's pane shows.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -80,10 +81,13 @@ case "${1:-}" in
     if shown; then
       echo "$clock" >>"$s/looks"
       cat "$s/pane"
+    elif [ -e "$s/busy" ] && [ -e "$s/trigger-at" ]; then
+      echo ' ✻ Working… (esc to interrupt)'
     else
       echo '  ⏵⏵ manual mode on'
     fi
     ;;
+  has-session) [ -e "$s/gone" ] && [ -e "$s/trigger-at" ] && exit 1 ;;
   kill-session) ;;
   *) exit 1 ;;
 esac
@@ -169,14 +173,16 @@ $THINKING_CONFIRM"
 GOAL='-l /goal '
 
 # check <case> <canary> <pane> <exit> <line> <trigger> [met-first]
-#   [at=<seconds>] [capture-fails] — runs the canary on the stubs, with <pane>
+#   [at=<seconds>] [capture-fails] [gone] [busy] — runs the canary on the stubs, with <pane>
 # drawn from <seconds> (default 0) after <trigger> is typed; passes when it
 # exits <exit> and its output holds <line>, the no-verdict line only on exit
 # 2, and on exit 2 the trigger was typed, the canary stopped at the one look
 # that drew the prompt, within 6 seconds of its showing (its longest step
 # without a look), and it sent no key from the moment it showed.
 # met-first: the goal-record canary's first goal is met. capture-fails: every
-# pane capture after the trigger fails (it stops at the first).
+# pane capture after the trigger fails (it stops at the first), while the
+# session lives. gone: so does the session (claude code exited). busy: a turn
+# is at work from the trigger until <pane> shows.
 n=0
 pids=()
 check() {
@@ -195,6 +201,8 @@ verdict() {
     case "$opt" in
       met-first) : >"$state/met-first" ;;
       capture-fails) : >"$state/capture-fails" ;;
+      gone) : >"$state/capture-fails"; : >"$state/gone" ;;
+      busy) : >"$state/busy" ;;
       at=*) at=${opt#at=} ;;
     esac
   done
@@ -266,6 +274,7 @@ check "goal-record: a prompt between the two Escapes gets no second Escape" $REC
 check "goal-record: a prompt in the clear's wait is no verdict" $REC "$BASH_PROMPT" 2 "$NO_VERDICT" '-l /goal clear' met-first at=5
 check "goal-record: a prompt after the clear's wait is no verdict, not a fail" $REC "$BASH_PROMPT" 2 "$NO_VERDICT" '-l /goal clear' met-first at=65
 check "goal-record: a pane it cannot read is no verdict" $REC "$AT_WORK" 2 'no verdict: the pane could not be read' "$GOAL" capture-fails
+check "goal-record: a session that ends is a fail" $REC "$AT_WORK" 1 'FAIL: the session ended' "$GOAL" gone
 check "goal-record: with no prompt, the timeout is a fail" $REC "$AT_WORK" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a sentence that asks the question is no prompt" $REC "$PROSE_ASKS$BOX" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a sentence that names an approval and says yes is no prompt" $REC "$PROSE_YES$BOX" 1 'the first goal was not met' "$GOAL"
@@ -279,15 +288,20 @@ check "goal-record: a dialog that asks another question is no prompt" $REC "$OTH
 check "goal-record: the question with no Yes option under it is no prompt" $REC "$THINKING_CONFIRM" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a Yes above the question is no prompt" $REC "$YES_THEN_CONFIRM" 1 'the first goal was not met' "$GOAL"
 # the goal-path canary's moments: the setup prompt is typed at 0.3 s; it
-# looks at +1.5 (then Enter) and +3.5 (the answer). the goal is typed at
+# looks at +1.5 (then Enter) and +3.5 (the send's look for a held line, then
+# the answer's), and every 2 s while a turn works. the goal is typed at
 # 4.1 s: looks at +1.5 (then Enter), +3.5, +6.5, +9.5 (past its deadline),
 # and +14.5, after the checker.
 check "goal-path: a prompt as the setup prompt is typed gets no Enter" $PATHC "$READ_PROMPT" 2 "$NO_VERDICT" '-l This is a test'
 check "goal-path: a prompt at the setup prompt's answer is no verdict" $PATHC "$BASH_PROMPT" 2 "$NO_VERDICT" '-l This is a test' at=2
+# the send's last look is at +3.5, with the turn at work: the wait for the
+# answer looks at +5.5.
+check "goal-path: a prompt while the setup prompt's turn works is no verdict" $PATHC "$BASH_PROMPT" 2 "$NO_VERDICT" '-l This is a test' busy at=4
 check "goal-path: a prompt in the goal's wait is no verdict" $PATHC "$READ_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 check "goal-path: a prompt at the goal's deadline is no verdict" $PATHC "$BASH_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=8
 check "goal-path: a prompt after the goal's wait is no verdict, not a fail" $PATHC "$BASH_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=11
 check "goal-path: a pane it cannot read is no verdict" $PATHC "$AT_WORK" 2 'no verdict: the pane could not be read' "$GOAL" capture-fails
+check "goal-path: a session that ends is a fail" $PATHC "$AT_WORK" 1 'FAIL: the session ended' "$GOAL" gone
 check "goal-path: with no prompt, the check fails" $PATHC "$AT_WORK" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a sentence that asks the question is no prompt" $PATHC "$PROSE_ASKS$BOX" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a sentence that names an approval and says yes is no prompt" $PATHC "$PROSE_YES$BOX" 1 'FAIL on Claude Code 9.9.9' "$GOAL"

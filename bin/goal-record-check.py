@@ -19,6 +19,12 @@
 # exit: 0 pass; 1 fail (each failed check is printed); 2 a usage error.
 import json, os, re, subprocess, sys, tempfile
 
+# the shared transcript reader sits beside this script; python3 -I leaves
+# this folder off the import path. no bytecode is written beside it.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transcript_rows
+
 if len(sys.argv) != 5:
     sys.exit('usage: goal-record-check.py <register.ts> <transcript> <achieved> <cleared>')
 source_path, transcript, achieved, cleared = sys.argv[1:]
@@ -81,22 +87,13 @@ if not os.path.isfile(transcript):
     check('the transcript exists', False, transcript)
 else:
     # the canary reads the transcript while the session may still be writing
-    # its last row, so a last row that does not parse is skipped, as
-    # goal-path-check.py skips one. a row before it that does not parse is no
-    # write in progress, and skipping it could hide a goal record, so it fails
-    # the run. a blank line holds no row. a last row cut inside a character
-    # reads with a replacement character.
-    def parses(line):
-        try:
-            json.loads(line)
-        except ValueError:
-            return False
-        return True
-    lines = [line for line in open(transcript, encoding='utf-8', errors='replace').read().split('\n') if line.strip()]
-    whole = [parses(line) for line in lines]
-    broken = [n for n, ok in enumerate(whole[:-1], 1) if not ok]
+    # its last row: bin/transcript_rows.py skips a last row that does not
+    # parse (a row that is JSON but not an object counts as one that does
+    # not parse), and names a broken row before it, which fails the run
+    # (skipping it could hide a goal record).
+    read, broken = transcript_rows.read(transcript)
     check('every row before the last is whole JSON', not broken, 'rows ' + ', '.join(map(str, broken)))
-    rows = [line for line, ok in zip(lines, whole) if ok]
+    rows = [text for _, text, _ in read]
     records = [i for i, row in enumerate(rows) if record_row in row]
     check('the transcript holds goal records', len(records) > 0)
     held = []

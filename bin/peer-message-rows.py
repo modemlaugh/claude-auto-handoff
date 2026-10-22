@@ -16,9 +16,19 @@
 #   - a queued_command attachment whose prompt opens with the tag. its origin
 #     kind, peer, does not tell: a subagent's hand-back to its own session has
 #     it too, with an agent-message prompt.
-# prints one line per row: <transcript>:<row>: <what>.
+# prints one line per row: <transcript>:<row>: <what>, where <row> is the
+# row's line in the file.
+# a live session may be writing the last row: bin/transcript_rows.py skips it
+# when it does not parse. a row before it that does not parse could hide a
+# peer row, so the file cannot be read: its rows are printed, then the error.
 # exit: 0 none; 1 one or more; 2 a usage error or a file it cannot read.
-import json, re, sys
+import os, re, sys
+
+# the shared transcript reader sits beside this script; python3 -I leaves
+# this folder off the import path. no bytecode is written beside it.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transcript_rows
 
 OPENS = re.compile(r'(?:Another Claude session sent a message:\s*)?<cross-session-message from=')
 
@@ -48,20 +58,11 @@ def what(row):
 
 
 def rows_in(path):
-    found = []
-    # a live session may be writing the last row: cut inside a character, it
-    # reads with a replacement character and does not parse, like any cut row.
-    with open(path, encoding='utf-8', errors='replace') as lines:
-        for n, line in enumerate(lines, 1):
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                named = what(row)
-                if named is not None:
-                    found.append((n, named))
-    return found
+    # (found, broken): the peer rows, as (line, what), and the lines of the
+    # rows before the last that do not parse.
+    read, broken = transcript_rows.read(path)
+    found = [(n, what(row)) for n, _, row in read]
+    return [(n, named) for n, named in found if named is not None], broken
 
 
 if __name__ == '__main__':
@@ -70,11 +71,14 @@ if __name__ == '__main__':
     hits = 0
     for path in sys.argv[1:]:
         try:
-            found = rows_in(path)
+            found, broken = rows_in(path)
         except OSError as error:
             print(f'cannot read {path}: {error.strerror}', file=sys.stderr)
             sys.exit(2)
         for n, named in found:
             print(f'{path}:{n}: {named}')
+        if broken:
+            print(f"cannot read {path}: row {', '.join(map(str, broken))} before the last is not whole JSON", file=sys.stderr)
+            sys.exit(2)
         hits += len(found)
     sys.exit(1 if hits else 0)

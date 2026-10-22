@@ -1,6 +1,6 @@
 // input queued at the crossing: the hold timer and held messages.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, NEXT, ROOT, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, flush, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use, subagentBegins } from './harness'
+import { OWN, NEXT, ROOT, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, flush, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use, subagentBegins, LONG_LIMIT } from './harness'
 import { PEER, HELD, CONTINUATION, SECOND, lose } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
@@ -159,7 +159,7 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([CONTINUATION.replace(NEXT, SECOND)])
   })
 
-  test("a continuation from an earlier crossing, released after the next handoff's turn end lost, never enters; the timer's crossing sends only the new one", { plugins: [QUEUE, IN_FLIGHT] }, async ($, on) => {
+  test("a continuation from an earlier crossing, released after the next handoff's turn end lost, never enters; the timer's crossing sends only the new one", { plugins: [QUEUE, IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     const first = await begin($)
     await arm($)

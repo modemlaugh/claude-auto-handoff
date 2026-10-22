@@ -28,66 +28,16 @@ cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
 # shellcheck source=bin/canary-lib.sh
 . "$REPO/bin/canary-lib.sh" || exit 2
-mod=""
-ref="main"
 usage() { echo "usage: $0 [--mod <dir>] [<git-ref>]" >&2; exit 2; }
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --mod) [ $# -ge 2 ] && [ -n "$2" ] || usage; mod=$2; shift 2 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
-    *) ref="$1"; shift ;;
-  esac
-done
-WORK="${CANARY_TMP:-$(mktemp -d)}"
-MODEL="${CANARY_MODEL:-haiku}"
-WAIT="${CANARY_WAIT:-240}"
-CONFIG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-mkdir -p "$WORK" || exit 2
-
-if [ -z "$mod" ]; then
-  mkdir -p "$WORK/src" || exit 2
-  git -C "$REPO" archive "$ref" handoff | tar -x -C "$WORK/src" || { echo "could not export $ref" >&2; exit 2; }
-  mod="$WORK/src/handoff"
-fi
-[ -f "$mod/hooks/register.ts" ] || { echo "no mod at $mod" >&2; exit 2; }
-
-# the project: a scratch git repository. no plugin: the records are claude
-# code's own.
-proj="$WORK/proj"
-[ -e "$proj" ] && { echo "exists: $proj" >&2; exit 2; }
-mkdir -p "$proj/.claude" || exit 2
-# the session drops other sessions' messages: it is listed as a peer, and a
-# message sent to every listed session would be one more queued input.
-# from project settings, refuse applies over every other source.
-printf '{"crossSessionInbound":"refuse"}\n' >"$proj/.claude/settings.json"
-printf '# scratch\n\nA scratch folder for the goal-record canary.\n' >"$proj/README.md"
-(cd "$proj" && git init -q && git add README.md .claude && git commit -q -m "canary: start") || exit 2
-proj=$(cd "$proj" && pwd -P)
-tdir=$(transcript_folder "$proj")
-session="canary-record-$$"
+canary_args 24 "$@"
+canary_setup 240
+# no plugin in the project: the records are claude code's own.
+scratch_project "goal-record canary"
+canary_session canary-record
 version=$(claude --version 2>/dev/null |awk '{print $1}')
-# shellcheck disable=SC2329 # the EXIT trap runs it
-cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
-trap cleanup EXIT
 
-tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" \
-  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read Write --disallowedTools Bash Glob Grep" || exit 2
-reach_prompt
+open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read Write --disallowedTools Bash Glob Grep"
 say "session $session on Claude Code $version, model $MODEL, project $proj"
-
-# types a line and presses Enter. claude code can hold a typed text for review
-# ("review and press Enter to send"): while the box still shows it, press
-# Enter again, at most twice more. a permission prompt would take the typed
-# line and each Enter, so look for one first.
-send() {
-  tmux send-keys -t "$session" C-u; sleep 0.3; stop_if_prompted
-  tmux send-keys -t "$session" -l "$1"; sleep 1.5
-  stop_if_prompted; tmux send-keys -t "$session" Enter; sleep 2
-  for _ in 1 2; do
-    stop_if_prompted; echo "$pane" |grep -E '^❯' |tail -1 |grep -qF "${1:0:20}" || return 0
-    tmux send-keys -t "$session" Enter; sleep 2
-  done
-}
 
 # waits until the pane shows no turn at work for 6 seconds, or $1 seconds.
 idle() {

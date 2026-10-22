@@ -63,6 +63,11 @@ async function metrics($: Parameters<typeof command>[0], words = 'metrics', orig
 // prices a refresh read from the page three days after the snapshot, with
 // Opus 5.5's cache read at $0.40: 0.1 of an input token, not the snapshot's 0.05.
 const PAGE_AT = SNAPSHOT_AT + 3 * DAY
+// when the refresh below runs, and when the failed fetches below run: days
+// that are not the test clock's own (1970-01-01), so a date printed from 0
+// cannot pass for either. noon UTC: the dates are printed in UTC.
+const REFRESH_AT = Date.UTC(2026, 9, 22, 12)
+const FAILED_AT = Date.UTC(2026, 9, 25, 12)
 const PAGE_OPUS = { input: 4, write5m: 5, write1h: 8, read: 0.4, output: 20 }
 function pageBook(extra: Record<string, unknown> = {}) {
   return { models: { 'claude-opus-5-5': PAGE_OPUS, ...extra }, at: PAGE_AT, source: 'page', tried: PAGE_AT, failure: null, missing: {} }
@@ -217,10 +222,10 @@ describe('the prices auto uses', () => {
   })
 
   test('metrics refresh fetches the page at once, for anyone, and its prices replace the snapshot', async ($, on) => {
-    const seen = await session($, on)
+    const seen = await session($, on, { now: REFRESH_AT })
     seen.page = { status: 200, text: PAGE.replace('$0.20 / MTok<sup>2</sup>', '$0.40 / MTok') }
     expect(await metrics($, 'metrics refresh', { kind: 'plugin', name: 'other' })).toBe(
-      "Refreshed the model prices from Anthropic's pricing page: 3 models, read 1970-01-01.",
+      "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-10-22.",
     )
     expect(seen.fetches).toEqual([URL])
     // the snapshot's other models stay, each named as the snapshot's.
@@ -232,16 +237,16 @@ describe('the prices auto uses', () => {
     const kept = Object.keys(SNAPSHOT).filter(model => !(model in page))
     expect(seen.store.get('prices')).toEqual({
       models: { ...SNAPSHOT, ...page },
-      at: 1_000_000,
+      at: REFRESH_AT,
       source: 'page',
-      tried: 1_000_000,
+      tried: REFRESH_AT,
       failure: null,
       missing: {},
       carried: Object.fromEntries(kept.map(model => [model, { source: 'snapshot', at: SNAPSHOT_AT }])),
     })
     seen.store.set('calibration:/projects/demo', { records: SEEDED, figure: null, changedAt: null })
     await liveHandoff($, seen)
-    expect(await metrics($)).toContain("Prices: list prices from Anthropic's pricing page, read 1970-01-01.")
+    expect(await metrics($)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-22.")
     expect(await metrics($)).toContain('claude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.1')
   })
 
@@ -279,7 +284,7 @@ describe('the prices auto uses', () => {
   })
 
   test('a failed fetch keeps the last good prices, and says why: in the answer, in metrics, and once in the transcript', async ($, on) => {
-    const seen = await session($, on, { store: seeded([...SEEDED]) })
+    const seen = await session($, on, { now: FAILED_AT, store: seeded([...SEEDED]) })
     // the host that cannot be reached: the test engine's own words follow the lead.
     const UNREACHABLE = 'the pricing page could not be fetched: '
     for (const [page, why] of [
@@ -291,7 +296,7 @@ describe('the prices auto uses', () => {
       const answer = await metrics($, 'metrics refresh')
       expect(answer.startsWith(`Could not refresh the model prices: ${why}`)).toBe(true)
       expect(answer.endsWith('. The mod keeps its prices: list prices from the snapshot the mod ships, dated 2026-10-17.')).toBe(true)
-      expect(await metrics($)).toContain(`The last refresh failed on 1970-01-01: ${why}`)
+      expect(await metrics($)).toContain(`The last refresh failed on 2026-10-25: ${why}`)
     }
     const notes = seen.logs.filter(line => line.startsWith('could not refresh the model prices'))
     expect(notes).toHaveLength(1)

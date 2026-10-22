@@ -510,6 +510,15 @@ export async function attempt($: Engine, seen: Seen, reason: 'answer' | 'error' 
 // runs (the mod's HOLD_WAIT).
 export const HOLD = 5_000
 
+// the time limit, in ms, of the tests that run ten turn ends or more, of the
+// suite's slowest when idle (a continuation from an earlier crossing, about
+// 1.2 s on a Mac), and of a retry that rides on a tool result, which took
+// over 5 s on a busy 4-core VM. on a Mac, with a busy process on every core
+// and four copies of the suite at once, the slowest test without this limit
+// took 1.8 s at most; four copies of the suite at once on a 4-core VM can
+// take some tests without it past the runner's own 5 s.
+export const LONG_LIMIT = 30_000
+
 // lets what a turn end sent at once (the continuation) pass
 // the mod's prompt hook, which reads the gauge before it hands the prompt on.
 export async function flush($: Engine) {

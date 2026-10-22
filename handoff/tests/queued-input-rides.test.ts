@@ -1,10 +1,10 @@
 // input queued at the crossing: retries and messages that ride on the next turn.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, SETTING, settingText, session, arm, begin, end, attempt, HOLD, flush, OPERATOR, prompt, settle, retries, drain, IN_FLIGHT, refuse, use, typed } from './harness'
+import { OWN, SETTING, settingText, session, arm, begin, end, attempt, HOLD, flush, OPERATOR, prompt, settle, retries, drain, IN_FLIGHT, refuse, use, typed, LONG_LIMIT } from './harness'
 import { PEER, onItsWayNow, TYPED, TYPED_DROPPED } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
-  test("a retry that comes due while a turn runs rides on that turn's next tool result; nothing is queued", async ($, on) => {
+  test("a retry that comes due while a turn runs rides on that turn's next tool result; nothing is queued", { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on, { compact: 'reject' })
     await attempt($, seen)
     expect(retries(seen)).toHaveLength(1)

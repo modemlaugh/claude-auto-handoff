@@ -24,7 +24,12 @@
 # and waits up to 10 s until none of those is left (then names any still
 # alive). so a process whose marker the guard can read is found even when it
 # leaves the group and loses its parent, before any scan sees it or between
-# two scans.
+# two scans. when ps gives no table (it cannot start: the process limit, no
+# memory, no ps; or it starts and fails: it exits other than 0, as when it is
+# cut short after its first rows, or its table has no row for the guard, as
+# with an unreadable /proc), a ps scan in the run ends it, and the kill goes
+# on without the ps table: the group by its id, and each process that carries
+# the marker; a process that left the group is then found only by its marker.
 #
 # the marker is read from the environment a process started with
 # (/proc/<pid>/environ on Linux, the process arguments sysctl on macOS), so it
@@ -186,14 +191,29 @@ def marked(entry, kill=False):
 
 def processes():
     """Each live process: pid -> (ppid, pgid, resident bytes). a zombie is
-    dead: it holds no memory, and waits only for its parent to reap it."""
-    rows = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,pgid=,rss=,stat='], capture_output=True, text=True).stdout
+    dead: it holds no memory, and waits only for its parent to reap it. a ps
+    that exits other than 0 (cut short after its first rows: killed, no
+    memory), or a table without this guard in it (a ps that printed nothing:
+    an unreadable /proc), is no table, and raises, as a ps that cannot start
+    does."""
+    run = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,pgid=,rss=,stat='], capture_output=True, text=True)
     out = {}
-    for row in rows.split('\n'):
+    for row in run.stdout.split('\n'):
         f = row.split()
         if len(f) == 5 and all(x.isdigit() for x in f[:4]) and not f[4].startswith('Z'):
             out[int(f[0])] = (int(f[1]), int(f[2]), int(f[3]) * 1024)
+    if run.returncode != 0 or os.getpid() not in out:
+        raise OSError(f'ps gave no table (exit {run.returncode})')
     return out
+
+
+def table():
+    """processes(), or None when ps gives no table (it cannot start, or it
+    starts and fails): the cleanup goes on without it."""
+    try:
+        return processes()
+    except OSError:
+        return None
 
 
 def members(leader, procs):
@@ -288,7 +308,7 @@ def main():
                 ended = f'a process of the run passed the memory cap of {cap_mb} MB (MUTATION_CAP)'
             elif together > group_cap:
                 ended = f'the run passed the memory cap of {group_cap_mb} MB for all its processes (MUTATION_GROUP_CAP)'
-            elif (free_memory() or 100) < LOW_MEMORY:
+            elif (level := free_memory()) is not None and level < LOW_MEMORY:  # None: no reading
                 ended = f"the machine's free memory fell under {LOW_MEMORY}%"
             elif now - started > timeout:
                 ended = f'the run passed its time limit of {timeout} s (MUTATION_TIMEOUT)'
@@ -304,16 +324,17 @@ def main():
         # on every end, a normal exit too: a worker the runner left is killed
         # with the rest when the guard can still tie it to the run (see the
         # top), and each process that carries the marker is killed as its
-        # marker is read.
+        # marker is read. the table is read first, so the walk sees each
+        # descendant under its parent before the group dies.
         killed_at = time.time()
-        procs = processes()
-        kill_all(leader, members(leader, procs) | still_ours(seen, procs))
+        procs = table()  # None: no process is tied to the run by the table
+        kill_all(leader, set() if procs is None else members(leader, procs) | still_ours(seen, procs))
         marked(entry, kill=True)
         child.wait()
         left, checked = set(), killed_at
         while time.time() - killed_at < SETTLE:
-            procs, checked = processes(), time.time()
-            tied = (members(leader, procs) - {leader}) | still_ours(seen, procs)
+            procs, checked = table(), time.time()
+            tied = set() if procs is None else (members(leader, procs) - {leader}) | still_ours(seen, procs)
             left = tied | marked(entry, kill=True)
             if not left:
                 break
@@ -326,13 +347,20 @@ def main():
         with open(stats_file, 'w') as f:
             f.write(f'{time.time() - started:.1f}\t{peak_one // 2 ** 20}\t{peak_all // 2 ** 20}\t{len(set(seen) | ever_tagged)}\n')
     if ended is None:
+        if procs is None:  # the run ended by itself; the cleanup's last look had no table
+            sys.stderr.write(f'mutation guard: the run ended by itself; {checked - killed_at:.1f} s after the kill, ps '
+                             f'gave no table, so only the processes carrying its marker where the guard may read it '
+                             f'were checked, and none was alive\n')
         return child.returncode
     # what the guard checked: the run's group, each process under it by its
     # current parent, each process it saw in the run, in the group it was last
     # seen in, and each process that carries the run's marker where the guard
     # may read it. a process outside all four is not checked (see the top).
     line = f'mutation guard: ended the run after {ended_at - started:.1f} s: {ended}'
-    if not left:
+    if not left and procs is None:
+        line += (f'; {checked - killed_at:.1f} s after the kill, ps gave no table, so only the processes carrying its '
+                 f'marker where the guard may read it were checked, and none was alive')
+    elif not left:
         line += (f'; {checked - killed_at:.1f} s after the kill, no process in its group, under it by its current '
                  f'parent, seen in it and still in the group it was last seen in, or carrying its marker where the guard '
                  f'may read it was alive')

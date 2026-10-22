@@ -65,6 +65,15 @@ rows "each row of one message is named" 1 "$WORK/three.jsonl" 3
 # skipped like any row that does not parse, and a peer row above it is found.
 { prompt; enqueue; printf '{"type":"user","message":{"content":"caf\303'; } >"$WORK/cut.jsonl"
 rows "a last row cut inside a character is skipped" 1 "$WORK/cut.jsonl" 1
+# a row before the last that does not parse is no write in progress, and
+# skipping it could hide a peer row: the transcript cannot be read, and the
+# error names the row. a row that is JSON but not an object counts as one
+# that does not parse: here, a list that holds a peer row.
+{ prompt; printf '{"type":"queue-operation","operation":"enq\n'; prompt; } >"$WORK/cut-before.jsonl"
+rows "a cut-off row before the last is a read error" 2 "$WORK/cut-before.jsonl" 1
+grep -q "cannot read $WORK/cut-before.jsonl: row 2 " "$WORK/out" || { echo "FAIL: the read error names the row: $(tr '\n' '|' <"$WORK/out")"; fails=$((fails + 1)); }
+{ prompt; printf '[%s]\n' "$(enqueue)"; prompt; } >"$WORK/list-before.jsonl"
+rows "a row before the last that is no JSON object is a read error" 2 "$WORK/list-before.jsonl" 1
 rows "a transcript that does not exist is a setup error" 2 "$WORK/missing.jsonl"
 grep -q "cannot read $WORK/missing.jsonl" "$WORK/out" || { echo "FAIL: the setup error names the file: $(tr '\n' '|' <"$WORK/out")"; fails=$((fails + 1)); }
 

@@ -1,22 +1,35 @@
-# Install auto-handoff
+# Install, update or uninstall auto-handoff
 
-This file is a procedure for a Claude Code session to follow. Do the steps
-in order. Each step ends with a check. If a check fails, stop and tell the
-operator what failed. Do not work around a failed check.
+This file is a procedure for a Claude Code session to follow. It covers
+three jobs: install the plugin, update an install, and uninstall it
+completely. Do steps 1 and 2, then the section of the job the operator
+asked for, in order. Each step ends with a check. If a check fails, stop
+and tell the operator what failed. Do not work around a failed check.
 
-The plugin goes in a clone of this repository. A link in
-`~/.claude/skills/` loads it. Claude Code loads the plugin from that link,
-so a `git pull` in the clone is an update.
+There are two ways the plugin can be installed:
 
-Some steps need the operator: approving a change to the settings file,
-signing in to GitHub, and typing a slash command. Each such step says so.
+- **A link install** (the default here): a clone of this repository, and a
+  link to its `handoff/` folder in `~/.claude/skills/`. Claude Code loads
+  the plugin from the link, so a `git pull` in the clone is an update.
+- **A marketplace install**: Claude Code's own plugin commands
+  (`claude plugin marketplace add`, `claude plugin install`) copy the
+  plugin into Claude Code's plugin cache.
 
-## 1. Check the system
+Some steps need the operator: signing in to GitHub, typing a slash command,
+restarting Claude Code, and saying yes before you delete anything they may
+want to keep (the clone, the plugin's records, each project's state). Each
+such step says so.
+
+Where a step reads the CHANGELOG, a version is a heading with a version
+number, such as `## 0.2.1 - 2026-10-20`. An `Unreleased` heading at the
+top, when there is one, is not a version.
+
+## 1. Check the system (every job)
 
 The plugin runs only in an interactive session, with an operator at the
 prompt. If you know this session runs under `claude -p` or in an SDK host,
-stop now. If you cannot tell, go on: steps 2, 4 and 5 need the operator,
-and stop without one.
+stop now. If you cannot tell, go on: the steps that need the operator stop
+without one.
 
 Run:
 
@@ -28,91 +41,122 @@ jq --version
 echo "${CLAUDE_CONFIG_DIR:-unset}"
 ```
 
-- The plugin is tested on macOS 26 with Claude Code 2.1.300. On another
+- The plugin is tested on macOS 26 with Claude Code 2.1.306. On another
   system, or on an older Claude Code, tell the operator that the plugin is
   untested there, and ask whether to go on.
 - If `jq` is missing: check that Homebrew is there (`command -v brew`). If
   it is, run `brew install jq`, then run `jq --version` again. If Homebrew
   is missing, stop and ask the operator to install `jq`.
-
 - If `claude` is not on the PATH (a session started from an IDE or the
-  desktop app may have none), ask the operator for the Claude Code version
-  that `/status` shows, and use that.
+  desktop app may have none), stop and ask the operator to run this
+  procedure from a session started in a terminal: the steps below need the
+  `claude` command.
 - This file assumes Claude Code's configuration folder is `~/.claude`. If
   `CLAUDE_CONFIG_DIR` is set (the last command prints a path, not
   `unset`), stop and ask the operator.
 
-**Check:** each version command prints a version (or the operator gave
-Claude Code's), and `CLAUDE_CONFIG_DIR` is unset.
+**Check:** each version command prints a version, and `CLAUDE_CONFIG_DIR`
+is unset. (On a system other than macOS, `sw_vers` fails: that is the
+untested-system case above, where the operator decides, not a failed
+check.)
 
-## 2. Clone the repository
+## 2. Find what is installed (every job)
 
-Use `~/.local/share/claude-auto-handoff` unless the operator names another
-place. Below, `<clone>` is that path, written out in full: an absolute path,
-with `~` expanded to the home folder.
-
-- If nothing is at `<clone>`, run:
-  `git clone https://github.com/modemlaugh/claude-auto-handoff.git <clone>`
-- If `<clone>` is a clone of this repository (`git -C <clone> remote get-url origin`
-  names `modemlaugh/claude-auto-handoff`, in its https or ssh form), run
-  `git -C <clone> pull --ff-only` instead. If the pull fails, stop and
-  give the operator git's error message.
-- If `<clone>` holds anything else, stop and ask the operator.
-
-While the repository is private, the clone needs GitHub access. If the
-clone fails on authentication, check that the GitHub CLI is there
-(`gh --version`; if it is missing, stop and tell the operator). Then ask the
-operator to sign in to GitHub with `gh auth login` in a terminal of their
-own (it asks questions as it goes), and run
-`gh repo clone modemlaugh/claude-auto-handoff <clone>`.
-
-**Check:** `<clone>/handoff/.claude-plugin/plugin.json` exists, and its
-`name` is `auto-handoff`.
-
-## 3. Link the plugin
-
-Name the link `handoff`: the plugin is tested installed under that name.
+Run:
 
 ```
-ls -la ~/.claude/skills/handoff
+readlink ~/.claude/skills/handoff
+claude plugin list
 ```
 
-- If nothing is there, run:
-  `mkdir -p ~/.claude/skills && ln -s <clone>/handoff ~/.claude/skills/handoff`
-- If it is a link to `<clone>/handoff`, go on.
-- If anything else is there, stop and ask the operator. Do not replace it.
+- **A link install** is there when `readlink` prints a path that ends in
+  `/handoff`. Below, `<clone>` is that path without its last `/handoff`:
+  the clone. If `~/.claude/skills/handoff` exists but is not a link, or
+  links to a folder whose `.claude-plugin/plugin.json` does not name
+  `auto-handoff`, stop and ask the operator.
+- **A marketplace install** is there when `claude plugin list` lists
+  `auto-handoff@claude-auto-handoff`. Note its `Scope` line (`user`,
+  `project` or `local`): below, `<scope>` is that scope.
+- **Both** can be there. Then the marketplace install takes the name, and
+  Claude Code does not load the link's copy: `claude plugin list` shows the
+  link's entry (`handoff@skills-dir`) as not loaded. Tell the operator.
+  Unless the job is a complete uninstall, ask which one to keep before you
+  go on; the Uninstall section removes the other.
 
-**Check:** `readlink ~/.claude/skills/handoff` prints `<clone>/handoff`,
-with `<clone>` written out in full.
+**Check:** you can say which of the four it is: nothing, a link install, a
+marketplace install, or both. Tell the operator.
 
-## 4. Allow the handoff skill (the operator approves this step)
+## Install
 
-The allow rule `Skill(handoff)` lets Claude load the handoff skill without
-a permission prompt, so a handoff never waits on one while the operator is
-away. (The plugin's own tools need no rule: the plugin answers them itself,
-and obeys only a rule that denies them.) Tell the operator what the command
-adds and why, and wait for their explicit yes before you run it.
+If step 2 found an install, do not install again: tell the operator, and
+offer the Update section instead.
 
-Back up the settings file first, then add the rule if it is missing. The
-command keeps every other rule, and writes through the file, so a settings
-file that is a link stays a link.
+Use a link install unless the operator asks for a marketplace install.
 
-```
-f=~/.claude/settings.json
-[ -f "$f" ] || echo '{}' >"$f"
-cp "$f" "$f.bak.$(date +%Y%m%d-%H%M%S)"
-jq '.permissions.allow = ((.permissions.allow // []) + (["Skill(handoff)"] - (.permissions.allow // [])))' "$f" >"$f.tmp" && cat "$f.tmp" >"$f" && rm "$f.tmp"
-```
+### Link install
 
-**Check:** `jq '.permissions.allow' ~/.claude/settings.json` lists
-`Skill(handoff)`, and the file is valid JSON.
+1. **Clone the repository.** Use `~/.local/share/claude-auto-handoff`
+   unless the operator names another place. Below, `<clone>` is that path,
+   written out in full: an absolute path, with `~` expanded to the home
+   folder.
 
-## 5. Load the plugin and check it runs
+   - If nothing is at `<clone>`, run:
+     `git clone https://github.com/modemlaugh/claude-auto-handoff.git <clone>`
+   - If `<clone>` is a clone of this repository (`git -C <clone> remote get-url origin`
+     names `modemlaugh/claude-auto-handoff`, in its https or ssh form), run
+     `git -C <clone> pull --ff-only` instead. If the pull fails, stop and
+     give the operator git's error message.
+   - If `<clone>` holds anything else, stop and ask the operator.
+
+   While the repository is private, the clone needs GitHub access. If the
+   clone fails on authentication, check that the GitHub CLI is there
+   (`gh --version`; if it is missing, stop and tell the operator). Then ask
+   the operator to sign in to GitHub with `gh auth login` in a terminal of
+   their own (it asks questions as it goes), and run
+   `gh repo clone modemlaugh/claude-auto-handoff <clone>`.
+
+   **Check:** `<clone>/handoff/.claude-plugin/plugin.json` exists, and its
+   `name` is `auto-handoff`.
+
+2. **Link the plugin.** Name the link `handoff`: the plugin is tested
+   installed under that name. Run
+   `mkdir -p ~/.claude/skills && ln -s <clone>/handoff ~/.claude/skills/handoff`.
+
+   **Check:** `readlink ~/.claude/skills/handoff` prints `<clone>/handoff`,
+   with `<clone>` written out in full.
+
+3. Go on with "Load the plugin and check it runs", below.
+
+### Marketplace install
+
+1. **Add the marketplace and install the plugin**, at user scope (every
+   project), unless the operator asks for one project only (then add
+   `--scope project` to both commands, and run them in that project):
+
+   ```
+   claude plugin marketplace add modemlaugh/claude-auto-handoff
+   claude plugin install auto-handoff@claude-auto-handoff
+   ```
+
+   While the repository is private, the first command needs GitHub access.
+   If it fails on authentication, ask the operator to sign in with
+   `gh auth login` in a terminal of their own, then try again.
+
+   **Check:** `claude plugin list` lists `auto-handoff@claude-auto-handoff`
+   with the scope you chose, and with the newest version in the
+   marketplace's copy of the changelog
+   (`~/.claude/plugins/marketplaces/claude-auto-handoff/CHANGELOG.md`).
+
+2. Go on with "Load the plugin and check it runs", below. Installed this
+   way, the skill's command is named `auto-handoff:handoff`; typing
+   `/handoff` runs it.
+
+### Load the plugin and check it runs
 
 1. Ask the operator to type `/reload-plugins`. It loads the plugin in this
    session, so this procedure goes on here. (A new session also loads it;
    if the operator starts one instead, tell them to ask the new session to
-   go on with INSTALL.md at step 5.2.)
+   go on with INSTALL.md at "Load the plugin and check it runs", step 2.)
 2. Load the context tool's schema with ToolSearch
    (`select:mcp__auto-handoff__context`), then call it.
 
@@ -120,16 +164,17 @@ jq '.permissions.allow = ((.permissions.allow // []) + (["Skill(handoff)"] - (.p
 operator to type `/auto-handoff status` and tell you the line it prints. It
 must start "Auto-handoff is ON" or "Auto-handoff is OFF". If the tool is not
 listed or the command is unknown, the plugin did not load: tell the
-operator, give the output of steps 1 to 4, and offer to undo steps 3 and 4
-with the Uninstall section.
+operator, give the output of the steps so far, and offer to undo the
+install with the Uninstall section.
 
-## 6. Tell the operator what is set
+### Tell the operator what is set
 
 Tell the operator, in a few lines:
 
-- The status line from step 5. Auto-handoff is on in a project until
-  someone types `/auto-handoff off` there, and `/auto-handoff on` turns it
-  back on. With it on, Claude may hand off on its own at a clean seam.
+- The status line from the check above. Auto-handoff is on in a project
+  until someone types `/auto-handoff off` there, and `/auto-handoff on`
+  turns it back on. With it on, Claude may hand off on its own at a clean
+  seam.
 - `/handoff` hands off at once; `/handoff clear` or `/handoff compact`
   names the shape.
 - By default the plugin calibrates the context size Claude hands off
@@ -140,54 +185,200 @@ Tell the operator, in a few lines:
   calibrated figure comes about.
 - The plugin writes its state under `.claude/state/auto-handoff/` in each
   project; that folder holds its own `.gitignore`, so git ignores it.
+- To update or uninstall it later, ask Claude to follow this file's Update
+  or Uninstall section.
 
-**Check:** the state you told the operator is the status line step 5
+**Check:** the state you told the operator is the status line the check
 printed, not a state you assumed.
 
 ## Update
 
-`<clone>` is the folder the link points at: `readlink ~/.claude/skills/handoff`
-prints `<clone>/handoff`. If it prints nothing, the plugin is not installed by
-this file: stop and ask the operator.
+Step 2 says which install is there. If it found none, offer the Install
+section instead. If it found both, ask the operator which to keep first.
+
+### Update a link install
 
 1. Run `git -C <clone> fetch`. If it fails, stop and give the operator
    git's error message; for an authentication error, ask the operator to run
    `gh auth setup-git` in a terminal of their own, then try again.
-   Then read the installed version
+2. Read the installed version
    (`jq -r .version <clone>/handoff/.claude-plugin/plugin.json`) and the
-   entries newer than it in the fetched changelog
+   versions newer than it in the fetched changelog
    (`git -C <clone> show @{u}:CHANGELOG.md`). Tell the operator what
-   changes.
-2. Run `git -C <clone> pull --ff-only`. If it fails, stop and give the
+   changes. If no version is newer, say so and stop.
+3. Run `git -C <clone> pull --ff-only`. If it fails, stop and give the
    operator git's error message.
-3. Running sessions load the new version by themselves, about 30 seconds
+4. Running sessions load the new version by themselves, about 30 seconds
    after the pull (seen on macOS), or when the operator types
    `/reload-plugins`.
 
-**Check:** the version in `plugin.json` is the newest one in the
-CHANGELOG, and step 5's check passes.
+**Check:** the version in `<clone>/handoff/.claude-plugin/plugin.json` is
+the newest version in the CHANGELOG, and the check in "Load the plugin and
+check it runs" passes.
+
+### Update a marketplace install
+
+1. Read the installed version: the `Version` line under
+   `auto-handoff@claude-auto-handoff` in `claude plugin list`.
+2. Refresh the marketplace from GitHub:
+   `claude plugin marketplace update claude-auto-handoff`. For an
+   authentication error, ask the operator to sign in with `gh auth login`
+   in a terminal of their own, then try again.
+3. Read the versions newer than the installed one in the refreshed
+   changelog (`~/.claude/plugins/marketplaces/claude-auto-handoff/CHANGELOG.md`).
+   Tell the operator what changes. If no version is newer, say so and stop.
+4. Update the plugin:
+   `claude plugin update auto-handoff@claude-auto-handoff --scope <scope>`.
+   When `<scope>` is `project` or `local`, run it in the project the
+   install was made in.
+5. Claude Code applies a plugin update at a restart. Ask the operator to
+   restart Claude Code (each session that should run the new version), and
+   to ask the new session to go on with INSTALL.md at "Load the plugin and
+   check it runs", step 2.
+
+**Check:** before the restart, `claude plugin list` shows, under
+`auto-handoff@claude-auto-handoff`, the newest version in the refreshed
+changelog. After it, in the new session, the check in "Load the plugin
+and check it runs" passes.
 
 ## Uninstall
 
-`<clone>` is `~/.local/share/claude-auto-handoff`, written out in full,
-unless the operator chose another place at install: ask the operator if you
-do not know.
+This removes everything the plugin and its install put on the machine. It
+works in three parts: remove the installs, unload the plugin, then remove
+what the installs leave. Before you delete anything the operator may want
+to keep (the clone, the plugin's records, each project's state), list it
+and wait for their yes.
 
-1. Check the link: `readlink ~/.claude/skills/handoff` must print
-   `<clone>/handoff`. If it is not a link to `<clone>/handoff`, stop and ask
-   the operator.
-2. Remove the link: `rm ~/.claude/skills/handoff`.
-3. Remove the allow rule, after a backup (the operator approves this, as in
-   step 4). The command also removes `mcp__auto-handoff`, a rule some
-   setups add for the plugin's tools:
+Step 2 says what is installed:
+
+- **Nothing:** the installs may be gone already, with their leftovers still
+  there. Go to "Remove what the installs leave".
+- **One kind, or both:** remove each one there, unless the operator asked
+  to keep one kind. Then go on in order.
+- **Keeping one kind** (step 2 found both, and the operator chose one):
+  remove only the other kind's install, then delete only that kind's
+  records file (part 3, step 2) on the operator's yes, and stop: the kept
+  install still uses the state folders, and the final check below is for a
+  complete uninstall. The check is then: `claude plugin list` lists only
+  the kept kind, and after `/reload-plugins` it loads (`claude plugin list`
+  no longer shows it as not loaded).
+
+### 1. Remove the installs
+
+**A link install:**
+
+1. Remove the link: `rm ~/.claude/skills/handoff` (step 2 checked that it
+   is a link to `<clone>/handoff`).
+2. Ask the operator whether to delete the clone, `<clone>`. Delete it only
+   on a yes: `rm -r <clone>`.
+
+**A marketplace install:** uninstall the plugin, then remove the
+marketplace. When `<scope>` is `project` or `local`, run them in the
+project the install was made in.
+
+```
+claude plugin uninstall auto-handoff@claude-auto-handoff --scope <scope>
+claude plugin marketplace remove claude-auto-handoff
+```
+
+### 2. Unload the plugin
+
+A session that still runs the plugin can write its files again. Ask the
+operator to close the other Claude Code sessions, and to type
+`/reload-plugins` here, then `/auto-handoff`.
+
+**Check:** the operator says `/auto-handoff` is an unknown command. If it
+still answers, ask the operator to restart Claude Code, and to ask the new
+session to go on with INSTALL.md at "Uninstall", part 3.
+
+### 3. Remove what the installs leave
+
+1. **Claude Code's copies:** the cached plugin and a marketplace's copy,
+   which the commands above leave (the second only if the marketplace was
+   never removed):
+
+   ```
+   for d in ~/.claude/plugins/cache/claude-auto-handoff ~/.claude/plugins/marketplaces/claude-auto-handoff; do
+     if [ -e "$d" ]; then rm -r "$d"; fi
+   done
+   ```
+
+2. **The plugin's own records:** one file for each kind of install, in
+   `~/.claude/plugins/store/`: `auto-handoff_skills-dir-<hash>.json` for a
+   link install, `auto-handoff_claude-auto-handoff-<hash>.json` for a
+   marketplace install (`ls ~/.claude/plugins/store/ |grep '^auto-handoff_'`).
+   They hold the calibration's records and figure, the model prices, and a
+   backup of each project's setting. List them, and delete them on the
+   operator's yes (`rm ~/.claude/plugins/store/<file>` for each).
+3. **Each project's state:** each project the plugin ran in has a
+   `.claude/state/auto-handoff/` folder in its root (for a git worktree,
+   in its main checkout's root). Find them from the projects Claude Code
+   knows:
+
+   ```
+   jq -r '.projects | keys[]' ~/.claude.json |while IFS= read -r p; do
+     [ -d "$p/.claude/state/auto-handoff" ] && echo "$p/.claude/state/auto-handoff"
+     c=$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+       [ -d "${c%/.git}/.claude/state/auto-handoff" ] && echo "${c%/.git}/.claude/state/auto-handoff"
+   done |sort -u
+   ```
+
+   Show the operator the list, and delete the folders on their yes
+   (`rm -r <folder>` for each).
+4. **Settings:** allow rules that an earlier version of this file added to
+   `~/.claude/settings.json` (`Skill(handoff)`, and `mcp__auto-handoff`,
+   which some setups add for the plugin's tools; the plugin needs no allow
+   rule), and entries a marketplace install leaves if its removal did not
+   finish (`enabledPlugins` naming `auto-handoff@claude-auto-handoff`,
+   `extraKnownMarketplaces` naming `claude-auto-handoff`). Look in
+   `~/.claude/settings.json`, and for a project or local install in that
+   project's `.claude/settings.json` and `.claude/settings.local.json` (run
+   this in that project):
+
+   ```
+   for f in ~/.claude/settings.json .claude/settings.json .claude/settings.local.json; do
+     if [ -f "$f" ]; then echo "$f: $(grep -c 'Skill(handoff)\|mcp__auto-handoff\|auto-handoff@claude-auto-handoff\|"claude-auto-handoff"' "$f")"; fi
+   done
+   ```
+
+   If you run the search in your home folder, `.claude/settings.json` is
+   `~/.claude/settings.json` again: count that file once. For each file
+   with a count above 0, show the operator its lines, back the file up,
+   and remove those entries on their yes. For the allow rules in
+   `~/.claude/settings.json`:
+
    ```
    f=~/.claude/settings.json
    cp "$f" "$f.bak.$(date +%Y%m%d-%H%M%S)"
    jq '.permissions.allow = ((.permissions.allow // []) - ["Skill(handoff)", "mcp__auto-handoff"])' "$f" >"$f.tmp" && cat "$f.tmp" >"$f" && rm "$f.tmp"
    ```
-4. Ask the operator before you delete the clone, or any project's
-   `.claude/state/auto-handoff/` folder.
 
-**Check:** `ls ~/.claude/skills/handoff` reports no such file. Then ask the
-operator to type `/reload-plugins` and then `/auto-handoff`: the command
-must be unknown.
+5. **A status line:** the plugin's files can feed a status line (see the
+   README's table of the plugin's files). Ask the operator whether they
+   set one up that reads `switch.json` or `context-<session id>.json`; if
+   they did, show them the `statusLine` setting
+   (`jq '.statusLine' ~/.claude/settings.json`) and change it only as they
+   say.
+
+**Check:** run
+
+```
+ls ~/.claude/skills/handoff ~/.claude/plugins/cache/claude-auto-handoff ~/.claude/plugins/marketplaces/claude-auto-handoff
+claude plugin list |grep -c 'auto-handoff\|handoff@skills-dir'
+grep -c 'claude-auto-handoff' ~/.claude/plugins/known_marketplaces.json ~/.claude/plugins/installed_plugins.json
+ls ~/.claude/plugins/store/ |grep -c '^auto-handoff_'
+```
+
+then the state-folder search and the settings search from steps 3 and 4
+again. The `ls` must find none of the three; every count must be `0`; the
+state-folder search must print nothing; and the settings search must print
+`0` for each file it names. A registry file that does not exist (`grep`
+says "No such file or directory") counts as `0`: a machine that never had
+a marketplace install has none. Only what the operator chose to keep may
+be left.
+
+Each backup that step 4 made still holds the entries it removed. Name each
+one to the operator (`ls <file>.bak.*` for each file you backed up), and
+delete it on their yes.
+
+Tell the operator what was removed, and what was kept on their word.

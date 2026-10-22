@@ -36,71 +36,26 @@ cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
 # shellcheck source=bin/canary-lib.sh
 . "$REPO/bin/canary-lib.sh" || exit 2
-mod=""
-ref="main"
 sendback=0
 usage() { echo "usage: $0 [--mod <dir>] [--send-back] [<git-ref>]" >&2; exit 2; }
-while [ $# -gt 0 ]; do
-  case "$1" in
-    # a --mod with no value is refused: shift 2 with one argument left
-    # shifts nothing, and the loop would never end.
-    --mod) [ $# -ge 2 ] && [ -n "$2" ] || usage; mod=$2; shift 2 ;;
-    --send-back) sendback=1; shift ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
-    *) ref="$1"; shift ;;
-  esac
-done
-WORK="${CANARY_TMP:-$(mktemp -d)}"
-MODEL="${CANARY_MODEL:-haiku}"
-WAIT="${CANARY_WAIT:-480}"
-CONFIG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-mkdir -p "$WORK" || exit 2
-
-if [ -z "$mod" ]; then
-  mkdir -p "$WORK/src" || exit 2
-  git -C "$REPO" archive "$ref" handoff | tar -x -C "$WORK/src" || { echo "could not export $ref" >&2; exit 2; }
-  mod="$WORK/src/handoff"
-fi
-[ -f "$mod/hooks/register.ts" ] || { echo "no mod at $mod" >&2; exit 2; }
-
-# the project: a scratch git repository holding the mod as a project skill.
-proj="$WORK/proj"
-[ -e "$proj" ] && { echo "exists: $proj" >&2; exit 2; }
-mkdir -p "$proj/.claude/skills" || exit 2
-cp -R "$mod" "$proj/.claude/skills/handoff" || exit 2
-# the session drops other sessions' messages: it is listed as a peer, and a
-# message sent to every listed session would be one more queued input.
-# from project settings, refuse applies over every other source.
-printf '{"crossSessionInbound":"refuse"}\n' >"$proj/.claude/settings.json"
-printf '# scratch\n\nA scratch folder for the goal-path canary.\n' >"$proj/README.md"
-(cd "$proj" && git init -q && git add README.md .claude && git commit -q -m "canary: start") || exit 2
-proj=$(cd "$proj" && pwd -P)
-tdir=$(transcript_folder "$proj")
-session="canary-goal-$$"
+own_arg() { [ "$1" = --send-back ] || return 1; sendback=1; }
+canary_args 33 "$@"
+canary_setup 480
+# the project holds the mod as a project skill.
+scratch_project "goal-path canary" "$mod"
+canary_session canary-goal
 # the store's record must come from this run, not an earlier one.
 started_ms=$(( $(date +%s) * 1000 ))
 version=$(claude --version 2>/dev/null |awk '{print $1}')
-cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
-trap cleanup EXIT
 
 # --setting-sources project,local: no user hooks or user skills, so only the
 # goal and this mod act at a turn end. the send-back case adds the Agent tool.
 agent=""
 [ "$sendback" -eq 1 ] && agent=" Agent"
-tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" \
-  "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read Write 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'$agent" || exit 2
-reach_prompt
+open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read Write 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'$agent"
 kind="the plain case"
 [ "$sendback" -eq 1 ] && kind="the send-back case"
 say "session $session on Claude Code $version, model $MODEL, project $proj, $kind"
-
-# types a line into the prompt box and sends it. a permission prompt would
-# take the typed line and the Enter, so look for one first.
-send() {
-  tmux send-keys -t "$session" C-u; sleep 0.3; stop_if_prompted
-  tmux send-keys -t "$session" -l "$1"; sleep 1.5
-  stop_if_prompted; tmux send-keys -t "$session" Enter; sleep 2
-}
 
 # waits until the pane is idle after the turn count passes $1, or $2 seconds.
 turns() { local t n; t=$(transcript); [ -z "$t" ] && { echo 0; return; }; n=$(grep -c '"subtype":"turn_duration"' "$t"); echo "${n:-0}"; }

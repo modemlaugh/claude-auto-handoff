@@ -19,6 +19,17 @@ const SET_300 = `Auto-handoff's context target for this project is now 300K toke
 const AUTO = 'auto: 400K tokens, or half the window if that is smaller, until 5 handoffs are recorded here (0 so far).'
 // "It last changed on" and the local date and time, as "2026-10-04 12:08 AM".
 const CHANGED = / It last changed on \d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M\.$/
+// the clock at a session's start where the change time is checked, and a
+// calibrated figure's change time: days that are not the test clock's own
+// (1970-01-01), so a time printed from 0 cannot pass for either.
+const NOW = Date.UTC(2026, 9, 4, 12)
+const CALIBRATED_AT = Date.UTC(2026, 8, 20, 12)
+// the local date of `at`, as the mod prints it. it is worked out in the zone
+// the suite runs in: no moment has the same date in every zone.
+function day(at: number): string {
+  const on = new Date(at)
+  return `${on.getFullYear()}-${String(on.getMonth() + 1).padStart(2, '0')}-${String(on.getDate()).padStart(2, '0')}`
+}
 
 // a plugin above the mod that logs the hint and the description the mod
 // registers its command with: what the operator sees in the command list.
@@ -89,32 +100,38 @@ describe('the context target', () => {
   })
 
   test('status names the fixed target, when it last changed, and gives the figure from it', async ($, on) => {
-    const seen = await session($, on)
+    const seen = await session($, on, { now: NOW })
     await command($, 'context-target 300K')
     seen.usage = { window: 1_000_000, tokens: 230_000, percent: 23 }
     const text = String((await command($, 'status')).text)
-    expect(text.startsWith(`${ON} The context target is 300K tokens, ${FIXED} It last changed on `)).toBe(true)
+    expect(text.startsWith(`${ON} The context target is 300K tokens, ${FIXED} It last changed on ${day(NOW)} `)).toBe(true)
     expect(text).toMatch(
       / It last changed on \d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M\. The context is at 230K of 1000K tokens \(23%\); around 300K, a clean seam is a good time to hand off, and 65% \(650K\) is the ceiling\.$/,
     )
   })
 
   test('with no size, the command shows the target, auto or fixed, and when it last changed', async ($, on) => {
-    const seen = await session($, on)
+    const seen = await session($, on, { now: NOW })
     expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
     await command($, 'context-target 300K')
     const fixed = String((await command($, 'context-target')).text)
     expect(fixed.startsWith(`Auto-handoff's context target for this project is 300K tokens, ${FIXED}`)).toBe(true)
     expect(fixed).toMatch(CHANGED)
+    expect(fixed).toContain(` It last changed on ${day(NOW)} `)
     await command($, 'context-target auto')
-    expect(String((await command($, 'context-target')).text)).toMatch(CHANGED)
-    // a calibrated figure says so.
-    seen.store.set(CALIBRATION, { records: [], figure: 280_000, changedAt: 2_000_000 })
+    const auto = String((await command($, 'context-target')).text)
+    expect(auto).toMatch(CHANGED)
+    expect(auto).toContain(` It last changed on ${day(NOW)} `)
+    // a calibrated figure says so, with the time its figure changed.
+    seen.store.set(CALIBRATION, { records: [], figure: 280_000, changedAt: CALIBRATED_AT })
     await $.session.compact({ trigger: 'manual', instructions: '', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
     const calibrated = String((await command($, 'context-target')).text)
     expect(calibrated.startsWith("Auto-handoff's context target for this project is auto: 280K tokens, calibrated from this project's handoffs.")).toBe(true)
     expect(calibrated).toMatch(CHANGED)
-    expect((await command($, 'status')).text).toContain("The context target is auto: 280K tokens, calibrated from this project's handoffs. It last changed on ")
+    expect(calibrated).toContain(` It last changed on ${day(CALIBRATED_AT)} `)
+    expect((await command($, 'status')).text).toContain(
+      `The context target is auto: 280K tokens, calibrated from this project's handoffs. It last changed on ${day(CALIBRATED_AT)} `,
+    )
   })
 
   test('the context tool gives the figure from the target', async ($, on) => {

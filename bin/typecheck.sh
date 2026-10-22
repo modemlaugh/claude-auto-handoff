@@ -10,15 +10,25 @@
 # version's, or else the newest one there, and says which.
 #
 # usage: bin/typecheck.sh
-# env:   CLAUDE_CODE_TYPES (a claude-code.d.ts to use instead),
-#        AUTO_HANDOFF_MOD (default handoff)
+# env:   CLAUDE_CODE_TYPES (a claude-code.d.ts to use instead; relative to
+#        the repository, or absolute),
+#        AUTO_HANDOFF_MOD (default handoff; relative to the repository, or
+#        absolute)
 # exit:  0 = clean, and the planted error fails; 1 = a type error, or the
 #        planted error passed; 2 = a setup error (no tsc, no declarations).
 
 set -u
+# cd looks a relative name up through an exported CDPATH, and prints the
+# folder it found: this script's cds take each name as it is.
+unset CDPATH
 cd "$(dirname "$0")/.." || exit 2
 MOD="${AUTO_HANDOFF_MOD:-handoff}"
 [ -f "$MOD/hooks/register.ts" ] || { echo "no mod at $MOD" >&2; exit 2; }
+# from here on one absolute path with no "..": the folder checked above is
+# the folder tsc reads. the tsconfig is written elsewhere, and tsc reads a
+# relative include from there, and no ".." inside an absolute one (measured;
+# bin/test-typecheck.sh).
+MOD=$(cd "$MOD" && pwd) || exit 2
 command -v tsc >/dev/null || { echo "tsc is not installed (npm install -g typescript, or brew install typescript)" >&2; exit 2; }
 types="${CLAUDE_CODE_TYPES:-}"
 if [ -z "$types" ]; then
@@ -36,6 +46,10 @@ if [ -z "$types" ] || [ ! -f "$types" ]; then
   echo "no claude-code.d.ts: load the plugin-authoring skill once in a Claude Code session, or set CLAUDE_CODE_TYPES" >&2
   exit 2
 fi
+# the declarations' path made absolute too: tsc reads a relative "files"
+# entry from the tsconfig's folder, not from the repository.
+dir=$(cd "$(dirname "$types")" && pwd) || exit 2
+types="$dir/$(basename "$types")"
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT
 # config <mod folder>: the tsconfig for that folder.
@@ -55,7 +69,7 @@ config() {
 EOF
 }
 echo "declarations: $(head -1 "$types" |sed 's|^// ||') ($types)"
-config "$(pwd)/$MOD"
+config "$MOD"
 if ! tsc -p "$work/tsconfig.json"; then
   echo "tsc: type errors in $MOD"
   exit 1

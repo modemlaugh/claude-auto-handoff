@@ -1,5 +1,111 @@
 # Changelog
 
+## 0.2.2 - 2026-10-21
+
+- INSTALL.md is one procedure for installing, updating and uninstalling
+  completely, for a link install and a marketplace install alike, and the
+  README gives the line to tell Claude for each job. It first finds what
+  is installed. A marketplace install updates with
+  `claude plugin marketplace update`, then `claude plugin update`, then a
+  restart. The uninstall unloads the plugin before it removes what the
+  installs leave: Claude Code's cached copies; and, after listing them, on
+  the user's yes, the plugin's own records, each project's state folder,
+  and settings entries an earlier version of the file or a half-finished
+  removal left. The install adds no allow rule: on Claude Code 2.1.306,
+  loading the handoff skill drew no permission prompt.
+- Tested on macOS 26 (Tahoe) with Claude Code 2.1.306; the README says so.
+- `bin/typecheck.sh` type-checks the folder `AUTO_HANDOFF_MOD` names when
+  it is absolute, or relative through `..`. Before, tsc read no file of
+  such a folder, and the check printed "clean" for a mod with type errors.
+  A new suite, `bin/test-typecheck.sh`, covers both.
+- The canaries' checkers read a transcript the session may still be writing
+  by one rule, kept in `bin/transcript_rows.py`: a last row that does not
+  parse is skipped, a row before it that does not parse fails the run, and a
+  row that is JSON but not an object counts as one that does not parse.
+  `bin/goal-record-check.py` crashed on a row that was not an object, and
+  `bin/peer-message-rows.py` skipped a broken row anywhere in the file; for
+  one before the last, it now exits 2 and names that row. A broken row is
+  named by its line in the file, blank lines counted.
+- The two goal canaries (`bin/canary-goal-path.sh`,
+  `bin/canary-goal-record.sh`) share their setup through
+  `bin/canary-lib.sh`: the `--mod` and ref arguments, the run's settings,
+  the export of the plugin, the scratch project, the cleanup, and the way
+  they type a line, with the look for a permission prompt before each key.
+  The copies had drifted: the goal-path canary now also presses Enter again
+  when Claude Code holds a typed line for review, as the goal-record canary
+  did. The library also has a wait for an idle session that looks for a
+  permission prompt. The move itself changed none of the canaries'
+  arguments, output or exit codes (a later entry: a session that ends is a
+  fail).
+- After a clear, when the continuation could not be delivered and the
+  plugin hands the prompts back, it names the safety copy it saved at the
+  arm. It named a `last-<session id>.md` under the cleared session's new
+  id, a file that does not exist.
+- The clear mark, `cleared-for-handoff.json`, names the session that clears
+  and the folder it runs in (its worktree, when it runs in one) beside the
+  time, so a SessionStart hook in another worktree of the same repository
+  can tell the clear is not its own. A clear that is refused, or that does
+  not come within the wait, leaves the mark with no `at` (a `refusedAt`
+  instead), so the operator's next `/clear` no longer reads as a handoff's.
+- The mutation gate's guard no longer leaves a run alive when `ps` cannot
+  start (the per-user process limit, no memory, a host with no `ps`). It
+  ends the run, kills its process group and each process that carries the
+  run's marker without the `ps` table, waits for it, and says in its ended
+  line that the guard failed and why. Before, its cleanup read `ps` again,
+  died on the same error, and exited on a traceback with no kill.
+- The guard's low-memory stop on macOS fires on a free-memory reading of
+  0%. Before, a reading of 0 counted as 100%; no reading still never stops
+  the run.
+- When a run ends by itself and the guard's cleanup can no longer read the
+  process table, the guard now says so on stderr, as its ended line does for
+  a run it ended: it checked only the processes carrying the run's marker.
+  The run is still scored by its own exit. The scoring suite's case for a
+  worker that leaves the run's group no longer rests on how soon the guard
+  looks: the worker leaves only after the guard's scans have seen it, so the
+  order the case tests no longer depends on timing.
+- The mutation gate refuses a line of several substitutions when one of
+  them matches nothing in the unmutated file, with `--apply-only` too.
+  Before, it prepared such a line when another of its parts changed the
+  file, so a copy could hold only part of the change and still be scored
+  as caught.
+- The scoring suite has cases for a guard that cannot run `ps` from the
+  start of a run, and for one whose `ps` stops starting partway through it.
+  In each, the run's worker leaves the run's group, and the case checks
+  that it did, that the guard ended the run and said why, and that no
+  process is left.
+- The plugin's tests check the target's "It last changed on" date, the
+  price table's refresh and failure dates, and the metrics target line by
+  their values, from clocks the tests set. Before, a time of 0 passed, and
+  metrics' target line was compared with status by its first sentence
+  only.
+- The tests that run ten turn ends or more, and two other slow ones, have
+  a 30 s limit instead of the runner's 5 s: on a busy machine, some of
+  them took longer than 5 s.
+- A clear that is refused, or that does not come within the wait, rewrites
+  the clear mark only while it still names the clearing session. Every
+  worktree of a repository shares the file: before, such a clear could
+  overwrite the fresh mark of another worktree's clear, which then read as
+  a `/clear` the operator typed. With no mark left, it writes none.
+- `bin/typecheck.sh` ignores an exported CDPATH: with one set, its `cd`
+  could follow it to another folder, or print the folder it found into the
+  path it built, and a clean mod failed the check. A relative
+  `CLAUDE_CODE_TYPES` is now read from the repository, where the script
+  finds it; before, tsc looked for it beside the tsconfig the script writes
+  elsewhere, and the check failed.
+- The goal canaries fail (exit 1) when their session ends after it has
+  reached its prompt: Claude Code exited, or its tmux session was killed.
+  Before, a pane that could no longer be read ended the run with no verdict
+  (exit 2), as it still does while the session lives.
+- The mutation gate's guard treats a `ps` that starts but fails as one that
+  cannot start: one that exits other than 0 (cut short after its first
+  rows: killed, no memory), or whose table has no row for the guard (it
+  prints nothing: an unreadable `/proc`). A scan in the run ends the run,
+  and the cleanup goes on without the table and says so ("ps gave no
+  table"). Before, it read what such a `ps` printed as the table, an empty
+  one included: in the run it could see no process of the run, so on Linux
+  neither memory cap could fire, and at the cleanup its ended line named
+  checks it had not made.
+
 ## 0.2.1 - 2026-10-20
 
 - The mutation gate's default cap on the memory all of a suite run's

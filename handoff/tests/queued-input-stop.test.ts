@@ -1,12 +1,12 @@
 // input queued at the crossing: ten turn ends lost to queued input stop the handoff.
 import { describe, expect, test } from 'claude-code/testing'
-import { NEXT, SETTING, settingText, session, arm, begin, end, HOLD, flush, settle, drain, IN_FLIGHT, refuse, refusals, use, stop } from './harness'
+import { NEXT, SETTING, settingText, session, arm, begin, end, HOLD, flush, settle, drain, IN_FLIGHT, refuse, refusals, use, stop, LONG_LIMIT } from './harness'
 import { PEER, CONTINUATION, SECOND, lose } from './queued-input-shared'
 describe('input queued at the crossing', () => {
   // the message that tells claude the handoff gave up.
   const STOP = 'so stop retrying: keep working without the handoff'
 
-  test('ten turn ends in a row that lose to queued input stop the handoff, as ten failures do', { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test('ten turn ends in a row that lose to queued input stop the handoff, as ten failures do', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {
@@ -23,7 +23,7 @@ describe('input queued at the crossing', () => {
     expect(seen.compacts).toEqual([])
   })
 
-  test('a re-arm in the turn that won keeps the count: ten turn ends in a row still stop the handoff', { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test('a re-arm in the turn that won keeps the count: ten turn ends in a row still stop the handoff', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {
@@ -40,7 +40,7 @@ describe('input queued at the crossing', () => {
     expect(seen.compacts).toEqual([])
   })
 
-  test('the message to stop, at the tenth turn end lost, rides on the next tool result of the turn that won; nothing is queued', { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test('the message to stop, at the tenth turn end lost, rides on the next tool result of the turn that won; nothing is queued', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {
@@ -59,7 +59,7 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
   })
 
-  test("the message to stop, when the turn that won makes no tool call, goes a few seconds after that turn's end, once", { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test("the message to stop, when the turn that won makes no tool call, goes a few seconds after that turn's end, once", { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {
@@ -86,7 +86,7 @@ describe('input queued at the crossing', () => {
     expect(seen.submits.filter(text => text.includes(STOP))).toHaveLength(1)
   })
 
-  test('the message to stop, when no turn starts after the tenth turn end lost, is sent a few seconds later', { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test('the message to stop, when no turn starts after the tenth turn end lost, is sent a few seconds later', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {
@@ -120,7 +120,7 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
   })
 
-  test('a turn that won and armed a new handoff makes the held message to stop moot: only the new continuation is sent', { plugins: [IN_FLIGHT] }, async ($, on) => {
+  test('a turn that won and armed a new handoff makes the held message to stop moot: only the new continuation is sent', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     let winner = await lose($, seen)
     for (let i = 1; i < 10; i++) {

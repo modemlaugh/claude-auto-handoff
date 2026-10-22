@@ -338,7 +338,11 @@ describe('/auto-handoff metrics', () => {
 
   test('it shows the target as status does', async ($, on) => {
     await session($, on, { store: { [CALIBRATION]: { records: FIVE, figure: 208_000, changedAt: 1_000 } } })
-    expect(await metrics($)).toMatch(/^Auto-handoff metrics for this project\.\nThe context target is auto: 208K tokens, calibrated from this project's handoffs\./)
+    const [title, target] = (await metrics($)).split('\n')
+    expect(title).toBe('Auto-handoff metrics for this project.')
+    expect(target?.startsWith("The context target is auto: 208K tokens, calibrated from this project's handoffs. It last changed on ")).toBe(true)
+    // status's sentence on the target is its last here, word for word.
+    expect(String((await command($, 'status')).text).endsWith(` ${target}`)).toBe(true)
   })
 
   test("the weights list each model a record names, in its spend, prep, summary or recovery", async ($, on) => {

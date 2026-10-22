@@ -48,18 +48,28 @@ mark none
 # gate does not stop it); "fail-then-loop" prints its failures, the named test
 # among them, and then loops. each waits for its worker, and writes its own id
 # and the worker's to $STUB_STATE/pids. "leave-normal" passes, and leaves
-# behind a worker that loops, which calls setsid 0.3 s after it starts (time
-# for the guard to see it in the run's group first) and outlives the stub: the
-# stub exits by itself 0.8 s in, without waiting for it. the workers of
-# "loop", "fail-then-loop" and "leave-normal" start with an empty environment,
-# so the guard can find them only by the run's group and parent links.
+# behind a worker that loops: it calls setsid once two scans of the guard's
+# have ended since it started (one of them began after it did, so it saw the
+# worker in the run's group); once two more have ended since the setsid (one
+# saw the worker in its new group, under the stub), the worker writes
+# $STUB_STATE/left, and the stub, seeing it, exits without waiting for the
+# worker. a scan is counted by the case's ps, in $STUB_STATE/scans.<the
+# guard's id>, so the order does not rest on how soon the guard looks.
+# "caught-late" fails the named test, records its own id, writes
+# $STUB_STATE/done 1 s after that, and exits 1.2 s later: long enough for two
+# of the guard's scans on macOS, where it scans with ps every 0.5 s. the
+# workers of "loop", "fail-then-loop" and "leave-normal" start with an empty
+# environment, so the guard can find them only by the run's group and parent
+# links.
 # "dfork-loop" and "dfork-normal" double-fork: the middle subshell exits at
 # once, and its child calls setsid and loops, so no scan can see it in the
 # run; the first then waits 6 s (past the 3 s limit its case sets, and short
 # when no guard ends it), the second passes and exits by itself 0.3 s later.
 # "seen-orphan" starts a worker the guard sees in the run's group for 1.2 s,
 # which then calls setsid and kills its parent at once, and loops; the stub
-# waits 6 s too.
+# waits 6 s too. "marked-loop" records its own id first, then starts a worker
+# that keeps the run's marker, calls setsid and loops, and waits for it: when
+# ps cannot run, the guard can find that worker only by the marker.
 cat >"$WORK/stub/claude" <<'EOF'
 #!/usr/bin/env bash
 dir=$3
@@ -85,6 +95,11 @@ case "$mark" in
     printf '%s\n' "$$" >>"$STUB_STATE/pids"
     sleep 6 ;;
   slow-other) sleep 0.3 ;;
+  marked-loop)
+    printf '%s\n' "$$" >>"$STUB_STATE/pids"
+    perl -MPOSIX -e 'POSIX::setsid(); 1 while 1' &
+    printf '%s\n' "$!" >>"$STUB_STATE/pids"
+    wait ;;
   worker-dies) kill -9 "$(ps -o ppid= -p "$PPID" |tr -d ' ')"; exit 1 ;;
   nofail) echo 'error: the runner stopped'; exit 1 ;;
   edit-source)
@@ -113,7 +128,7 @@ titles() { # the tests in a file
 }
 failing() { # the tests the mark fails in a file
   case "$mark:$1" in
-    control-fails:tests/a.test.ts|caught:tests/a.test.ts|fail-then-loop:tests/a.test.ts|slow:tests/a.test.ts|edit-source:tests/a.test.ts) echo 'suite > guard one' ;;
+    control-fails:tests/a.test.ts|caught:tests/a.test.ts|caught-late:tests/a.test.ts|fail-then-loop:tests/a.test.ts|slow:tests/a.test.ts|edit-source:tests/a.test.ts) echo 'suite > guard one' ;;
     loadfail-other:tests/a.test.ts|loadfail-otherfile:tests/a.test.ts|timeout-*:tests/a.test.ts) echo 'suite > guard one' ;;
     loadfail-named:tests/a.test.ts) echo 'suite > guard two' ;;
     loadfail-*:tests/b.test.ts|other:tests/b.test.ts|slow-other:tests/b.test.ts) echo 'other > elsewhere' ;;
@@ -154,9 +169,22 @@ for f in $files; do
 done
 if [ "$mark" = fail-then-loop ]; then worker loop; fi
 if [ "$mark" = leave-normal ]; then
-  env -i "$perl" -MPOSIX -e 'select(undef, undef, undef, 0.3); POSIX::setsid(); 1 while 1' &
+  # the guard ran this stub, and runs each ps, so both have it as parent
+  env -i "$perl" -MPOSIX -e '
+    my ($scans, $left) = @ARGV;
+    sub count { open(my $h, "<", $scans) or return 0; my @l = <$h>; scalar @l }
+    sub two { my $from = count(); select(undef, undef, undef, 0.02) while count() < $from + 2 }
+    two(); POSIX::setsid(); two();
+    open(my $h, ">", $left) and close $h;
+    1 while 1' "$STUB_STATE/scans.$PPID" "$STUB_STATE/left" &
   printf '%s\n%s\n' "$$" "$!" >>"$STUB_STATE/pids"
-  sleep 0.8
+  for _ in $(seq 200); do [ -e "$STUB_STATE/left" ] && break; sleep 0.05; done
+fi
+if [ "$mark" = caught-late ]; then
+  printf '%s\n' "$$" >>"$STUB_STATE/pids"
+  sleep 1
+  : >"$STUB_STATE/done"
+  sleep 1.2
 fi
 if [ "$mark" = dfork-normal ]; then dfork; sleep 0.3; fi
 exit "$any"
@@ -542,6 +570,14 @@ expect "a line whose first substitution of two matches twice is refused" parts "
 exits "it exits 1" 1
 score partsok "two parts|suite > guard one|s/'none'/'caught'/; s/SEEN/SEEN2/" --apply-only
 exits "a line of two substitutions that each match once applies" 0
+# a substitution of several that matches nothing would leave the copy with
+# only part of the change, which could still be caught: the line is refused.
+score partnone "two parts|suite > guard one|s/'none'/'caught'/; s/no such text/x/" --apply-only
+expect "a line one of whose substitutions matches nothing is refused" partnone "ERROR     two parts: one of its substitutions matches nothing in the unmutated file"
+exits "it exits 1" 1
+score partnonerun "two parts|suite > guard one|s/'none'/'caught'/; s/no such text/x/"
+expect "a line part of which matches nothing is an error in a full run, not a catch" partnonerun "ERROR     two parts: one of its substitutions matches nothing"
+never_ran "a line part of which matches nothing runs no suite" partnonerun m1
 
 # the cases below, but the limits' checks (with a note of their own), each
 # plant a suite run that passes its time limit or a memory cap, or one that
@@ -556,11 +592,12 @@ exits "a line of two substitutions that each match once applies" 0
 OUTER=30
 mark none
 runaway() { # runaway <name> <mutation lines> <gate argument or ''> [VAR=value...]
+  # (RUN_PATH, when set, is the gate's whole PATH)
   local name=$1 lines=$2 arg=$3
   shift 3
   printf '%s\n' "$lines" >"$WORK/$name.list"
   mkdir -p "$WORK/$name.stub"
-  perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$OUTER" env "$@" PATH="$WORK/stub:$PATH" \
+  perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$OUTER" env "$@" PATH="${RUN_PATH:-$WORK/stub:$PATH}" \
     STUB_STATE="$WORK/$name.stub" STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/$name.work" \
     AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" bash "$MUTS" ${arg:+"$arg"} >"$WORK/$name.out" 2>&1
   code=$?
@@ -571,9 +608,9 @@ ended_alone() {
 }
 # none_left <case> <name> — no runner or worker of the case is alive (a
 # zombie no one has reaped is gone); any that is, is killed.
-none_left() {
+none_left() { # none_left <case> <name> [true: the run may have recorded nothing]
   local pid left=
-  [ -s "$WORK/$2.stub/pids" ] || { fail "$1" "no runaway ran"; return; }
+  [ -s "$WORK/$2.stub/pids" ] || [ "${3:-}" = true ] || { fail "$1" "no runaway ran"; return; }
   while IFS= read -r pid; do
     case "$(ps -o stat= -p "$pid" 2>/dev/null)" in
       '' | Z*) ;;
@@ -584,7 +621,7 @@ none_left() {
 }
 # holds <case> <file> <text> — the file holds the text
 holds() {
-  if grep -qF -- "$3" "$2" 2>/dev/null; then pass "$1"; else fail "$1" "no '$3' in $2: $(tr '\n' '|' <"$2" 2>/dev/null)"; fi
+  if grep -qF -- "$3" "$2" 2>/dev/null; then pass "$1"; else fail "$1" "no '$3' in $2: $(tr '\n' '|' 2>/dev/null <"$2")"; fi
 }
 BIG="MUTATION_CAP=100000 MUTATION_GROUP_CAP=100000"
 
@@ -615,10 +652,20 @@ expect "a run ended by its cap on the whole run is not caught" group "mutations:
 none_left "a run ended by its cap on the whole run leaves no process" group
 
 # a run that ends by itself is killed too: a worker its runner left behind,
-# one that left the run's group after the guard first saw it included.
+# one that left the run's group after the guard first saw it included. the
+# gate runs with a ps that counts each scan the guard ends (by the guard's id:
+# the gate runs suite runs side by side), and the worker waits for those
+# scans.
+mkdir -p "$WORK/scanned"
+# shellcheck disable=SC2016 # the expansions are the written script's
+printf '#!/bin/sh\n%s "$@"\nrc=$?\nif [ "$1" = -A ] && [ -n "$STUB_STATE" ]; then echo >>"$STUB_STATE/scans.$PPID"; fi\nexit $rc\n' \
+  "$(command -v ps)" >"$WORK/scanned/ps"
+chmod +x "$WORK/scanned/ps"
 # shellcheck disable=SC2086
-runaway leave "leaves a worker|suite > guard one|s/'none'/'leave-normal'/" '' $BIG
+RUN_PATH="$WORK/scanned:$WORK/stub:$PATH" runaway leave "leaves a worker|suite > guard one|s/'none'/'leave-normal'/" '' $BIG
 ended_alone "a run that leaves a worker behind still ends"
+if [ -e "$WORK/leave.stub/left" ]; then pass "the worker left its group after a scan saw it there, and a scan saw it out of it before the stub ended"
+else fail "the worker left its group after a scan saw it there, and a scan saw it out of it before the stub ended" "no $WORK/leave.stub/left"; fi
 expect "a run that ends by itself is scored as it ran, not as ended" leave "SURVIVED  leaves a worker:"
 expect "and no limit ended it" leave "mutations: 1; not caught by their own test: 1; caught only by a timeout: 0; ended by a limit: 0"
 none_left "a run that ends by itself leaves no process, a worker that left its group after the guard saw it included" leave
@@ -679,6 +726,181 @@ for v in MUTATION_TIMEOUT MUTATION_CAP MUTATION_GROUP_CAP; do
     ran_none "$v=$x runs no suite" "$v$x"
   done
 done
+# when ps cannot start (the process limit, no memory, a host with no ps), the
+# guard ends the run, and its cleanup still kills the run's group and each
+# process that carries the run's marker, without the ps table. a tool hidden
+# behind an earlier PATH entry is still found in /bin on macOS, where ps sits
+# beside bash and sh, so the gate runs with a PATH of one folder of links to
+# every tool on the suite's PATH but ps (and the stub runner first).
+links() { # links <folder>: the folder, with the stub and a link to each tool but ps
+  mkdir -p "$1" && ln -s "$WORK/stub/claude" "$1/claude" &&
+    perl -e 'my $to = shift; for my $d (split /:/, $ENV{PATH}) { opendir(my $h, $d) or next;
+      for my $n (readdir $h) { next if $n eq "ps" || -e "$to/$n" || -l "$to/$n";
+        symlink("$d/$n", "$to/$n") if -f "$d/$n" && -x _ } }' "$1"
+}
+links "$WORK/nops"
+# the guard reads the table at once after it starts the runner, so with no ps
+# at all its cleanup would kill the run before the runner starts its worker.
+# this case's ps prints no table until the worker has left the run's group
+# (its group is then its own id), notes that it saw this, and then removes
+# itself: the guard never reads a table, and only the marker ties the worker
+# to the run. it gives up once the clock's whole seconds have gone on by 10
+# (9 to 10 s, and the round under way), so a run that plants nothing still
+# ends.
+cat >"$WORK/nops/ps" <<EOF
+#!/bin/sh
+end=\$((\$(date +%s) + 10))
+while [ "\$(date +%s)" -lt "\$end" ]; do
+  w=\$(sed -n 2p "\$STUB_STATE/pids" 2>/dev/null)
+  if [ -n "\$w" ] && [ "\$($(command -v ps) -o pgid= -p "\$w" |tr -d ' ')" = "\$w" ]; then
+    : >"$WORK/psnone.left"; break
+  fi
+  sleep 0.05
+done
+rm -f "\$0"
+exit 1
+EOF
+chmod +x "$WORK/nops/ps"
+# each run below, to the next OUTER, ends in a few seconds when the guard works: a
+# shorter outer limit keeps the suite short when it does not.
+OUTER=15
+mark marked-loop
+# shellcheck disable=SC2086
+RUN_PATH="$WORK/nops" runaway psnone "caught alone|suite > guard one|s/'marked-loop'/'caught'/" '' MUTATION_TIMEOUT=600 $BIG
+ended_alone "a run the guard cannot read ps for is ended"
+expect "a run ended because ps lists no table fails its control" psnone "CONTROL FAILED: mutation guard: ended the run after"
+holds "the ended line names the failure: ps gave no table at the first scan" "$WORK/psnone.work/control.out" "the guard failed: OSError('ps gave no table (exit 1)')"
+holds "the ended line says the guard checked only the marker" "$WORK/psnone.work/control.out" 'ps gave no table, so only'
+exits "a control ended because ps lists no table exits 3" 3
+if [ ! -e "$WORK/psnone.left" ]; then fail "the runner planted its worker, it left the run's group, then ps could not start" "ps never saw the worker leave the run's group"
+elif [ -e "$WORK/nops/ps" ]; then fail "the runner planted its worker, it left the run's group, then ps could not start" "ps is still there"
+else pass "the runner planted its worker, it left the run's group, then ps could not start"; fi
+none_left "a run ended because ps gives no table from its start leaves no process, a worker that left its group included" psnone
+mark none
+
+# a ps that starts, prints its table up to and including the guard's own row,
+# and exits 1, as one cut short after its first rows (killed, no memory): the
+# guard is in the table, but a ps that exits other than 0 gives no table
+# either. the guard's first scan ends the control, before the runner may have
+# started; it notes that the guard's row came.
+links "$WORK/pspart"
+cat >"$WORK/pspart/ps" <<EOF
+#!/bin/sh
+$(command -v ps) "\$@" |awk -v me="\$PPID" '{ print } \$1 == me { printf "" >"$WORK/pspart.guard"; exit }'
+exit 1
+EOF
+chmod +x "$WORK/pspart/ps"
+# shellcheck disable=SC2086
+RUN_PATH="$WORK/pspart" runaway pspart "cut short|suite > guard one|s/'none'/'caught'/" '' MUTATION_TIMEOUT=600 $BIG
+ended_alone "a run whose ps exits 1 after part of its table is ended"
+expect "a run ended because ps exits 1 fails its control" pspart "CONTROL FAILED: mutation guard: ended the run after"
+holds "the ended line names the failure: ps exited 1 at the first scan" "$WORK/pspart.work/control.out" "the guard failed: OSError('ps gave no table (exit 1)')"
+holds "and that the cleanup checked only the marker" "$WORK/pspart.work/control.out" 'ps gave no table, so only'
+exits "a control ended because ps exits 1 exits 3" 3
+if [ -e "$WORK/pspart.guard" ]; then pass "ps listed the guard's own row, then exited 1"; else fail "ps listed the guard's own row, then exited 1" "the guard's row never came"; fi
+none_left "a run ended because ps exits 1 leaves no process" pspart true
+
+# ps runs for the first scans of the mutated run, then cannot start: a ps
+# among the links that runs the real one until the stub's runaway has gone on
+# for 2 s by the whole-second clocks perl reads (between 1 and 2 s of real
+# time: two scans or more at macOS's cadence of 0.5 s), and then removes
+# itself. on each call it first notes whether the worker has left the run's
+# group (its group is then its own id), for the check below.
+links "$WORK/psmid"
+cat >"$WORK/psmid/ps" <<EOF
+#!/bin/sh
+w=\$(sed -n 2p "\$STUB_STATE/pids" 2>/dev/null)
+if [ -n "\$w" ] && [ "\$($(command -v ps) -o pgid= -p "\$w" |tr -d ' ')" = "\$w" ]; then : >"$WORK/psmid.left"; fi
+if [ -s "\$STUB_STATE/pids" ] && perl -e 'exit((time - (stat shift)[9]) < 2)' "\$STUB_STATE/pids"; then rm -f "\$0"; fi
+exec $(command -v ps) "\$@"
+EOF
+chmod +x "$WORK/psmid/ps"
+# shellcheck disable=SC2086
+RUN_PATH="$WORK/psmid" runaway psmid "ps fails|suite > guard one|s/'none'/'marked-loop'/" '' MUTATION_TIMEOUT=600 $BIG
+ended_alone "a run whose ps fails partway is ended"
+expect "a run ended because ps failed partway is not caught" psmid "ENDED     ps fails: mutation guard: ended the run after"
+holds "the ended line names the failure partway" "$WORK/psmid.work/m1.ended" 'the guard failed: FileNotFoundError'
+if [ ! -e "$WORK/psmid.left" ]; then fail "ps ran, saw the worker leave the run's group, then could not start" "ps never saw the worker leave the run's group"
+elif [ -e "$WORK/psmid/ps" ]; then fail "ps ran, saw the worker leave the run's group, then could not start" "it is still there"
+else pass "ps ran, saw the worker leave the run's group, then could not start"; fi
+none_left "a run ended because ps failed partway leaves no process, a worker that left its group included" psmid
+
+# a run that ends by itself, and ps can no longer start when the cleanup reads
+# the table: the cleanup checks only the group and the marker, and says so.
+# its ps runs the real one, and removes itself on the first call that finds
+# the stub, past its done file, ended (a zombie the guard has not reaped, or
+# gone). that call still runs the real ps, and the guard runs ps once a scan:
+# the call is the run's last scan or the cleanup's first read, so no scan in
+# the run fails, and the cleanup's reads after it cannot run. the run is
+# caught, so the gate runs it once.
+links "$WORK/pslate"
+cat >"$WORK/pslate/ps" <<EOF
+#!/bin/sh
+if [ -e "\$STUB_STATE/done" ]; then
+  case "\$($(command -v ps) -o stat= -p "\$(head -n 1 "\$STUB_STATE/pids")")" in Z* | '') rm -f "\$0" ;; esac
+fi
+exec $(command -v ps) "\$@"
+EOF
+chmod +x "$WORK/pslate/ps"
+# shellcheck disable=SC2086
+RUN_PATH="$WORK/pslate" runaway pslate "ends late|suite > guard one|s/'none'/'caught-late'/" '' $BIG
+ended_alone "a run that ends as ps stops working ends by itself"
+expect "a run that ends by itself as ps stops working is scored as it ran" pslate "caught    ends late"
+holds "the guard says the run ended by itself and its cleanup could not read ps" "$WORK/pslate.work/m1.out" 'mutation guard: the run ended by itself;'
+holds "and what the cleanup checked" "$WORK/pslate.work/m1.out" 'ps gave no table, so only the processes carrying its marker'
+if [ ! -e "$WORK/pslate/ps" ]; then pass "ps ran, then could not start at the cleanup"; else fail "ps ran, then could not start at the cleanup" "it is still there"; fi
+none_left "a run that ends by itself as ps stops working leaves no process" pslate
+
+# the same with a ps that still starts at the cleanup and exits 0, but prints
+# nothing: a table with no row for the guard is no table either, whatever the
+# exit (a check of the exit alone would take this one). its ps runs the real
+# one until the call that finds the stub ended, which still does, and then
+# puts in its own place a ps that prints nothing and exits 0 (by a rename: the
+# call that runs keeps reading the file it started).
+links "$WORK/psempty"
+cat >"$WORK/psempty/ps" <<EOF
+#!/bin/sh
+if [ -e "\$STUB_STATE/done" ]; then
+  case "\$($(command -v ps) -o stat= -p "\$(head -n 1 "\$STUB_STATE/pids")")" in
+    Z* | '') printf '#!/bin/sh\nexit 0\n' >"\$0.next" && chmod +x "\$0.next" && mv "\$0.next" "\$0" ;;
+  esac
+fi
+exec $(command -v ps) "\$@"
+EOF
+chmod +x "$WORK/psempty/ps"
+# shellcheck disable=SC2086
+RUN_PATH="$WORK/psempty" runaway psempty "ends empty|suite > guard one|s/'none'/'caught-late'/" '' $BIG
+ended_alone "a run that ends as ps stops listing a table ends by itself"
+expect "a run that ends by itself as ps stops listing a table is scored as it ran" psempty "caught    ends empty"
+holds "the guard says the run ended by itself and its cleanup had no table" "$WORK/psempty.work/m1.out" 'mutation guard: the run ended by itself;'
+holds "and that it checked only the marker" "$WORK/psempty.work/m1.out" 'ps gave no table, so only the processes carrying its marker'
+if [ "$(cat "$WORK/psempty/ps")" = "$(printf '#!/bin/sh\nexit 0')" ]; then pass "ps ran, then listed no table at the cleanup"; else fail "ps ran, then listed no table at the cleanup" "it never stopped listing one"; fi
+none_left "a run that ends by itself as ps stops listing a table leaves no process" psempty
+OUTER=30
+
+# a free-memory reading of 0% ends the run as low memory; no reading never
+# ends it. the guard's poll loop runs with its free_memory replaced, on a run
+# that would otherwise end at its time limit.
+lowmem() { # lowmem <name> <reading> -> the guard's exit in $code, its ended line in $WORK/<name>.ended
+  perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$OUTER" python3 -I -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+reading = None if sys.argv[2] == "none" else int(sys.argv[2])
+guard.free_memory = lambda: reading
+sys.argv = ["mutation-guard.py", "--timeout", "2", "--cap", "100000", "--group-cap", "100000",
+            "--ended", sys.argv[3], "--", "sleep", "30"]
+sys.exit(guard.main())' "$PWD/bin/mutation-guard.py" "$2" "$WORK/$1.ended" >"$WORK/$1.out" 2>&1
+  code=$?
+}
+lowmem lowzero 0
+exits "a free-memory reading of 0% ends the run" 124
+holds "a reading of 0% is low memory" "$WORK/lowzero.ended" "the machine's free memory fell under 15%"
+lowmem lownone none
+exits "no free-memory reading: the run still ends at its time limit" 124
+holds "no reading is not low memory" "$WORK/lownone.ended" 'the run passed its time limit of 2 s'
+
 runaway limits "caught alone|suite > guard one|s/'none'/'caught'/" ''
 expect "with no limit set, the defaults pass a healthy run" limits "caught    caught alone"
 exits "with no limit set, a healthy list passes" 0

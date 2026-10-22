@@ -1,7 +1,7 @@
 // the crossing's failures and retries, and handing the prompts back.
 import { describe, expect, test } from 'claude-code/testing'
 import { isCanceled } from '../hooks/register'
-import { OWN, HINT, NEXT, HEADER, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note, AUTO_TARGET, IDLE_ON } from './harness'
+import { OWN, HINT, NEXT, HEADER, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note, AUTO_TARGET, IDLE_ON, LONG_LIMIT } from './harness'
 describe('failures and retries', () => {
   test('a turn the operator interrupted is not retried, and the prompts go back', async ($, on) => {
     const seen = await session($, on)
@@ -250,7 +250,7 @@ describe('failures and retries', () => {
     expect(retries(seen)[2]).toContain('(Failure 3 of at most 10 in a row.)')
   })
 
-  test('after 10 failures in a row, claude is told to stop, and the box is left alone', async ($, on) => {
+  test('after 10 failures in a row, claude is told to stop, and the box is left alone', { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on, { compact: 'skip' })
     for (let i = 0; i < 10; i++) {
       await attempt($, seen)
@@ -267,7 +267,7 @@ describe('failures and retries', () => {
     expect(seen.fills).toEqual([])
   })
 
-  test('at the limit, if the message to stop does not enter, the box gets the prompts', async ($, on) => {
+  test('at the limit, if the message to stop does not enter, the box gets the prompts', { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on, { compact: 'skip' })
     for (let i = 0; i < 9; i++) {
       await attempt($, seen)
@@ -279,7 +279,7 @@ describe('failures and retries', () => {
     expect(seen.fills).toEqual([`/compact ${HINT}`])
   })
 
-  test('past the limit, each failure goes straight back', async ($, on) => {
+  test('past the limit, each failure goes straight back', { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on, { compact: 'skip' })
     for (let i = 0; i < 11; i++) {
       await attempt($, seen)
@@ -288,7 +288,7 @@ describe('failures and retries', () => {
     expect(retries(seen)[10]).toContain('That makes 11 failures in a row, so stop retrying')
   })
 
-  test('a handoff that crosses resets the count', async ($, on) => {
+  test('a handoff that crosses resets the count', { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on, { compact: 'skip' })
     for (let i = 0; i < 9; i++) {
       await attempt($, seen)
