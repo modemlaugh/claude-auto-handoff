@@ -3,9 +3,30 @@
 // conversation gets the continuation, or compacts instead when it cannot
 // clear cleanly, and says why.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, ROOT, SESSION_ID, LAST, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
+import type { Engine, Plugin } from 'claude-code/testing'
+import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, PRESENTATION, ROOT, SESSION_ID, LAST, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
 import { CLEARED_ID, CLEARED, NEW_ID_AT_CLEAR, start, engineClears, armedClear, fallbacks } from './clear-shared'
 const MARK = `${FOLDER}/cleared-for-handoff.json`
+const LATE_CLEAR = 'the /clear the mod asked for came after it compacted instead, so it does not run: it would take that conversation away.'
+const SECOND = 'continue with module gamma'
+
+// plugins above the mod that answer one hook of an in-session /resume
+// themselves, so the mod's own never runs for it: the session's end, or the
+// SessionStart "resume".
+const RESUME_END_UNSEEN: Plugin = {
+  name: 'resume-end-unseen',
+  tier: 'prepend',
+  register(on) {
+    on('session.end', async (_$, e, next) => (e.reason === 'resume' ? { sessionId: e.sessionId } : next(e)))
+  },
+}
+const RESUME_START_UNSEEN: Plugin = {
+  name: 'resume-start-unseen',
+  tier: 'prepend',
+  register(on) {
+    on('classic.SessionStart', async (_$, e, next) => (e.source === 'resume' ? {} : next(e)))
+  },
+}
 
 describe('a clear crossing', () => {
   test('a clear-shaped arm requests /clear at its turn end without awaiting it, and compacts nothing', async ($, on) => {
@@ -25,11 +46,14 @@ describe('a clear crossing', () => {
     expect(seen.compacts).toEqual([])
     expect(seen.submits).toEqual([])
     expect(seen.logs).toContain('clearing; the continuation goes to the cleared conversation.')
-    // the engine runs the /clear once the session is idle: left hanging, it
-    // would be rejected as the test ends, and taken for a refused one.
-    seen.finishClear()
-    await flush($)
+    // the engine runs the /clear once the session is idle, here within the
+    // wait: the session ends for it, and the cleared conversation gets the
+    // continuation.
+    await seen.finishClear()
+    expect(seen.ends).toEqual(['clear'])
     expect(fallbacks(seen)).toEqual([])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(CLEARED)).toBe(true)
   })
 
   test("a subagent's turn that starts after the turn end's Stop leaves what the Stop said, so the clear runs", async ($, on) => {
@@ -180,6 +204,41 @@ describe('a clear crossing', () => {
     expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: no clear followed the request. `)).toBe(true)
   })
 
+  // the engine queues the mod's /clear and runs it once the session is idle.
+  // past the wait the mod has compacted instead and sent the continuation
+  // there; the late /clear would take that conversation away, and the
+  // cleared one would get nothing. the mod's own command hook stops it.
+  test('the /clear the mod asked for, run only after it compacted instead, does not run, and the log says so', async ($, on) => {
+    const seen = await start($, on)
+    seen.clear = 'hangs'
+    await armedClear($)
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    expect(seen.compacts).toEqual([OWN])
+    await seen.finishClear()
+    expect(seen.ends).toEqual([])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(HEADER)).toBe(true)
+    expect(seen.logs).toContain(LATE_CLEAR)
+  })
+
+  test("after the mod compacted instead, an operator's /clear, or another plugin's, still runs", async ($, on) => {
+    const seen = await start($, on)
+    seen.clear = 'hangs'
+    await armedClear($)
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    // the engine runs these at once; the mod's own late /clear stays queued.
+    seen.clear = 'runs'
+    for (const origin of [OPERATOR, { kind: 'plugin' as const, name: 'another' }]) {
+      const ran = await $.command.run({ command: 'clear', args: '', origin, presentation: PRESENTATION })
+      expect(ran.text).toBe('')
+    }
+    // the harness records a plugin's commands that reach the engine.
+    expect(seen.ran).toEqual(['clear', 'clear'])
+    expect(seen.logs).not.toContain(LATE_CLEAR)
+  })
+
   test('a clear that ends the session in time is not taken for a refused one', { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
     const seen = await start($, on)
     await armedClear($)
@@ -216,6 +275,55 @@ describe('a clear crossing', () => {
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: the /clear was refused: `)).toBe(true)
   })
+  // the first crossing's /clear is refused only after its wait ran out and a
+  // second clear crossing waits: the late refusal is the first crossing's,
+  // and leaves the second alone.
+  test("a late refusal of an earlier crossing's /clear leaves the crossing that waits now", { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
+    // the engine beneath holds the first /clear the mod requests, and refuses it when the test says.
+    let refuseLate = () => {}
+    let isHeld = false
+    on('command.run', { command: 'clear' }, async (_$, e, next) => {
+      if (e.origin.kind !== 'plugin' || isHeld) return next(e)
+      isHeld = true
+      await new Promise<void>(resolve => (refuseLate = resolve))
+      throw new Error('the clear was refused late in the test')
+    })
+    const seen = await start($, on)
+    await armedClear($)
+    await seen.clock.advance(30_000)
+    await settle($, () => seen.submits.length === 1)
+    expect(fallbacks(seen)).toEqual(['compacting instead of clearing: no clear followed the request.'])
+    await armedClear($, { continuation_prompt: SECOND })
+    expect(seen.ran).toEqual(['clear'])
+    refuseLate()
+    await flush($)
+    expect(fallbacks(seen)).toHaveLength(1)
+    expect(seen.compacts).toEqual([OWN])
+    await engineClears($)
+    expect(seen.submits).toHaveLength(2)
+    expect(seen.submits[1]?.endsWith(`\n\n${SECOND}`)).toBe(true)
+  })
+
+  // an in-session /resume while a clear crossing waits drops the crossing, at
+  // the session's end or at the SessionStart "resume", whichever reaches the
+  // mod: an operator's own /clear after it owes nothing.
+  for (const each of [
+    { when: 'only its session end reaches the mod', unseen: RESUME_START_UNSEEN },
+    { when: 'only its SessionStart reaches the mod', unseen: RESUME_END_UNSEEN },
+  ]) {
+    test(`a clear crossing that waits is dropped at a resume, when ${each.when}`, { plugins: [NEW_ID_AT_CLEAR, each.unseen] }, async ($, on) => {
+      const seen = await start($, on)
+      seen.clear = 'hangs'
+      await armedClear($)
+      await $.session.end({ reason: 'resume', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+      await $.classic.SessionStart({ source: 'resume', session_id: 'session-resumed' } as Parameters<Engine['classic']['SessionStart']>[0])
+      await engineClears($)
+      expect(seen.submits).toEqual([])
+      expect(seen.logs.some(line => line.startsWith('cleared;'))).toBe(false)
+      seen.finishClear()
+      await flush($)
+    })
+  }
 })
 
 // the clear mark is read by a SessionStart hook of the operator's own, and
@@ -236,8 +344,12 @@ describe('the clear mark', () => {
     expect(typeof mark.at).toBe('number')
     expect(mark.sessionId).toBe(SESSION_ID)
     expect(mark.root).toBe(WORKTREE)
-    seen.finishClear()
-    await flush($)
+    // the clear runs within the wait: the cleared conversation gets the
+    // continuation, and the mark keeps the time of the clear.
+    await seen.finishClear()
+    expect(seen.ends).toEqual(['clear'])
+    expect(seen.submits[0]?.startsWith(CLEARED)).toBe(true)
+    expect(Object.keys(read(seen)).sort()).toEqual(['at', 'root', 'sessionId'])
   })
 
   test('a refused /clear leaves a mark with no time of a clear', async ($, on) => {
@@ -303,5 +415,21 @@ describe('a hand-back after a clear', () => {
     expect(seen.drops).toHaveLength(10)
     expect(seen.logs).toContain(`Both prompts are also in ${LAST}.`)
     expect(seen.logs.some(line => line.includes(`last-${CLEARED_ID}.md`))).toBe(false)
+  })
+
+  test('a session end before the continuation reaches claude names the same copy', { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
+    const seen = await start($, on)
+    await armedClear($)
+    // refused once, the continuation waits for its resend: still owed.
+    seen.refuse = 1
+    await engineClears($)
+    expect(seen.drops).toHaveLength(1)
+    const before = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: CLEARED_ID, resume: { id: CLEARED_ID } })
+    const after = seen.logs.slice(before)
+    // the plugin sent this one: the line says only that it did not arrive.
+    expect(after).toContain('the session ended (prompt_input_exit) before the continuation prompt reached Claude.')
+    expect(after).toContain(NEXT)
+    expect(after).toContain(`Both prompts are also in ${LAST}.`)
   })
 })

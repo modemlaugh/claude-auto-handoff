@@ -19,7 +19,9 @@ seam and puts Claude in charge of what carries over:
 2. Claude updates the work's records, then calls the plugin's `handoff`
    tool with a **shape** (clear or compact), a **retention hint** (what the
    summarizer must keep) and a **continuation prompt** (what the next turn
-   needs), and ends its turn.
+   needs), and ends its turn. Claude posts the records to GitHub issues
+   only in a repository you own; anywhere else, the continuation prompt
+   carries them.
 3. When the turn ends, the plugin clears the session, or compacts it with
    the retention hint.
 4. The continuation prompt reaches the next turn: it starts that turn, or it
@@ -102,8 +104,8 @@ a cheapest size.
 - The plugin keeps a small record of each handoff in its store: where the
   context ended against the figure in force, what the handoff cost, how
   fast the context grew per request, where the next context started,
-  whether it compacted or cleared, and whether it was an idle handoff. It
-  never reads old transcripts.
+  whether it compacted or cleared, whether it was an idle handoff, and
+  whether you started it. It never reads old transcripts.
 - From the fifth handoff on, at each handoff, once the next context's first
   request has run, it works the figure out again from the last 20 records,
   with medians, so one odd handoff cannot swing it. The curve of cost
@@ -113,10 +115,13 @@ a cheapest size.
   because Claude waits for a clean seam, so the figure is set that far
   below, by the median gap. An idle handoff (see Troubleshooting) lands
   where the context stood when the session went idle, not past the figure,
-  so it counts toward everything but that gap; when none of the last 20
-  handoffs was led by the figure, no gap is subtracted. The figure never
-  goes under 100K, under where a fresh context starts plus 100K, or past
-  the ceiling. On a small window that start plus 100K can be past the
+  so it counts toward everything but that gap; so does a handoff you
+  started with `/handoff`, which lands where you chose. When none of the
+  last 20 handoffs was led by the figure, no gap is subtracted. The figure
+  never goes under 100K, under where a fresh context starts plus 100K, or
+  past the ceiling of the session's own window: sessions of one project on
+  models with different windows share the figure, and each holds it to its
+  own ceiling. On a small window that start plus 100K can be past the
   ceiling; then the ceiling wins.
 - The figure changes only when a new context starts, so the system-prompt
   line stays the same within a context. It stays a soft target: Claude still
@@ -133,7 +138,7 @@ a cheapest size.
 
 `/auto-handoff metrics` prints the table it chooses from, its inputs (the
 landing gap says how many handoffs it is taken over, and how many idle ones
-it leaves out), and where each weight comes from.
+and how many of yours it leaves out), and where each weight comes from.
 
 ## Files the plugin writes
 

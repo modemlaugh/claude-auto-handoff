@@ -11,7 +11,7 @@
 # session refuses them; bin/goal-path-check.py is the verdict). on a
 # pass the mod itself records the version in
 # the plugin's store, which ends its version note; the script checks that
-# the record landed.
+# this run's session wrote the record.
 #
 # run it after a claude code update, or when the mod says the /goal support
 # is not verified on this version, or that a turn went on after a handoff
@@ -111,23 +111,31 @@ if [ "$verdict" -ne 0 ]; then
   exit 1
 fi
 
-# the mod's own record of the verified version, in the plugin's store.
-store_says=$(python3 - "$CONFIG/plugins/store" "$version" "$started_ms" <<'PY'
+# the mod's own record of the verified version, in the plugin's store. the
+# store is shared by every session of the plugin, and a live session that
+# crosses a goal handoff during the run writes the same record: only one that
+# names this run's session counts. the transcript's name is the session's id
+# (the declarations say so of $.session.id()), and the compaction keeps it:
+# the checker above read the compaction and the next context in this one file.
+own_id=$(basename "$t" .jsonl)
+store_says=$(python3 - "$CONFIG/plugins/store" "$version" "$started_ms" "$own_id" <<'PY'
 import glob, json, os, sys
-folder, version, started = sys.argv[1], sys.argv[2], int(sys.argv[3])
+folder, version, started, own = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 for path in glob.glob(os.path.join(folder, 'auto-handoff_*.json')):
     try:
         record = json.load(open(path)).get('goal-path') or {}
     except Exception:
         continue
     # recorded during this run: an earlier run's record proves nothing now.
-    if record.get('verifiedOn') == version and isinstance(record.get('verifiedAt'), (int, float)) and record['verifiedAt'] >= started:
+    if record.get('verifiedIn') == own and record.get('verifiedOn') == version and isinstance(record.get('verifiedAt'), (int, float)) and record['verifiedAt'] >= started:
         print(path)
         break
 PY
 )
 if [ -z "$store_says" ]; then
-  say "the path works on Claude Code $version, but no auto-handoff store in $CONFIG/plugins/store recorded it during this run (work dir: $WORK)"
+  # another session that verified the path after this one replaces the
+  # record: a rare fail, which a second run settles.
+  say "the path works on Claude Code $version, but no auto-handoff store in $CONFIG/plugins/store recorded it for session $own_id during this run (work dir: $WORK)"
   exit 1
 fi
 say "PASS on Claude Code $version; the store records it ($store_says; work dir: $WORK)"

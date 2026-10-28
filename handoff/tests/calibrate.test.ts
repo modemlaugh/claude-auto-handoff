@@ -9,7 +9,7 @@ import type { Engine, Plugin } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import {
   CONTEXT, EARLIER, EDIT_CALL, SKILL_CALL, ARM_CALL, OPERATOR, ROOT, session, arm, attempt, begin, end, flush, prompt, request, settle, typed, switchLine,
-  turnEnd, command,
+  turnEnd, command, acrossReload,
 } from './harness'
 import { CALIBRATION, SEEDED, SUMMARY, counts, seeded, liveRecord, handOff, liveHandoff, idleHandoff, idleRecord, stored, twenty } from './calibrate-shared'
 import type { Rec } from './calibrate-shared'
@@ -621,15 +621,22 @@ describe('the calibrated figure', () => {
     expect(await figure($)).toBe('400K')
   })
 
-  test('a reload of the mod keeps the figure of the context in force', async ($, on) => {
-    const seen = await session($, on, { store: { [CALIBRATION]: { records: [], figure: 260_000, changedAt: 1_000 } } })
-    expect(await figure($)).toBe('260K')
-    seen.store.set(CALIBRATION, { records: [], figure: 280_000, changedAt: 2_000 })
-    // a reload loads the module again and starts the session again; the
-    // session's state stays.
-    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    expect(await figure($)).toBe('260K')
-  })
+  // a reload loads the module again, a fresh instance, and starts the
+  // session again; the session's state stays.
+  acrossReload(
+    'a reload of the mod keeps the figure of the context in force',
+    {},
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept, store: { [CALIBRATION]: { records: [], figure: 260_000, changedAt: 1_000 } } })
+      expect(await figure($)).toBe('260K')
+      seen.store.set(CALIBRATION, { records: [], figure: 280_000, changedAt: 2_000 })
+      return seen
+    },
+    async ($, on, kept) => {
+      await session($, on, { kept })
+      expect(await figure($)).toBe('260K')
+    },
+  )
 
   test('the context tool and status give the calibrated figure from the next context on', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
@@ -671,11 +678,17 @@ describe('the calibrated figure', () => {
     expect(stored(seen).figure).toBe(196_000)
   })
 
-  test('the limits clip the figure: never past the ceiling', async ($, on) => {
+  // the ceiling is the window's, and sessions of one project may run on
+  // models with different windows: the store keeps the figure past it, and
+  // each window's ceiling clips it where it is used.
+  test('the limits clip the figure: never past the ceiling, where it is used', async ($, on) => {
     const records = SEEDED.map(one => ({ ...one, figure: one.landing + 500_000 }))
     const seen = await session($, on, { store: seeded(records) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(650_000)
+    expect(stored(seen).figure).toBe(753_000)
+    await operatorCompacts($)
+    expect(await figure($)).toBe('650K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 650K tokens, calibrated from this project's handoffs.")
   })
 
   test('the ceiling is the window\'s: a smaller window clips lower', async ($, on) => {
@@ -683,21 +696,79 @@ describe('the calibrated figure', () => {
     const seen = await session($, on, { store: seeded(records) })
     seen.usage = { window: 800_000 }
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(520_000)
+    expect(stored(seen).figure).toBe(753_000)
+    await operatorCompacts($)
+    expect(await figure($)).toBe('520K')
   })
 
   // on a 200K window the latest floor plus 100K, 196K, is past the ceiling,
-  // 130K: the ceiling holds the figure.
-  test('where the two limits conflict, the ceiling holds the figure: in the store, the line and status', async ($, on) => {
+  // 130K: the ceiling holds the figure where it is used. the store keeps the
+  // figure no window clipped, 208K.
+  test('where the two limits conflict, the ceiling holds the figure: in the line and status, not the store', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     const next = await handOff($, seen)
     // the next context runs on a model with a 200K window.
     seen.usage = { window: 200_000 }
     await request($, seen, next, 96_000, { write: 70_000, output: 800 })
-    expect(stored(seen).figure).toBe(130_000)
+    expect(stored(seen).figure).toBe(208_000)
     await operatorCompacts($)
     expect(await figure($)).toBe('130K')
     expect((await command($, 'status')).text).toContain("The context target is auto: 130K tokens, calibrated from this project's handoffs.")
+    // a figure the project's next calculation set is clipped the same way:
+    // on this window it is no change.
+    seen.store.set(CALIBRATION, { ...stored(seen), figure: 300_000 })
+    expect((await command($, 'status')).text).toContain("The context target is auto: 130K tokens, calibrated from this project's handoffs.")
+    // on a 400K window, the ceiling is 260K.
+    seen.usage = { window: 400_000 }
+    expect((await command($, 'status')).text).toContain(
+      "The context target is auto: 208K tokens, calibrated from this project's handoffs; from the next handoff on, 260K.",
+    )
+  })
+
+  // the time the figure last changed is the figure in force's, on the
+  // window that worked it out: on a 200K window a calculation that moves the
+  // stored figure but leaves the window's figure at its ceiling, 130K,
+  // changes nothing there.
+  test("a calculation that leaves the window's figure at its ceiling keeps when it last changed", async ($, on) => {
+    const seen = await session($, on, { store: { [CALIBRATION]: { records: SEEDED, figure: 250_000, changedAt: null } } })
+    seen.usage = { window: 200_000 }
+    await liveHandoff($, seen)
+    expect(stored(seen).figure).not.toBe(250_000)
+    expect(stored(seen).changedAt).toBeNull()
+    await operatorCompacts($)
+    const text = String((await command($, 'status')).text)
+    expect(text).toContain("The context target is auto: 130K tokens, calibrated from this project's handoffs.")
+    expect(text).not.toContain('It last changed on')
+  })
+
+  // a stored figure under the ceiling: the calculation moves the window's
+  // figure to 130K, and the time is kept.
+  test("a calculation that moves the window's figure is stamped", async ($, on) => {
+    const seen = await session($, on, { store: { [CALIBRATION]: { records: SEEDED, figure: 120_000, changedAt: null } } })
+    seen.usage = { window: 200_000 }
+    await liveHandoff($, seen)
+    expect(stored(seen).changedAt).toEqual(expect.any(Number))
+    await operatorCompacts($)
+    expect((await command($, 'status')).text).toContain("The context target is auto: 130K tokens, calibrated from this project's handoffs. It last changed on ")
+  })
+
+  // a project used with a 200K model and a 1M model: the figure the 200K
+  // session worked out is not held to the 200K window's ceiling for the 1M
+  // sessions after it.
+  test("a figure worked out on a 200K window gives a context on a 1M window the 1M window's figure", async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const next = await handOff($, seen)
+    seen.usage = { window: 200_000 }
+    await request($, seen, next, 96_000, { write: 70_000, output: 800 })
+    // the next context runs on a model with a 1M window.
+    seen.usage = { window: 1_000_000 }
+    await operatorCompacts($)
+    expect(await figure($)).toBe('208K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 208K tokens, calibrated from this project's handoffs.")
+    seen.usage = { window: 1_000_000, tokens: 100_000, percent: 10 }
+    await end($, await begin($))
+    expect(String((await $.tool.call({ tool: CONTEXT } as Parameters<Engine['tool']['call']>[0])).result)).toContain('Around 208K, a clean seam')
+    expect((await command($, 'status')).text).toContain('around 208K, a clean seam is a good time to hand off')
   })
 
   test('a fixed target keeps the line; calibration still records, and keeps the figure auto would set', async ($, on) => {
@@ -799,9 +870,10 @@ describe('the calibrated figure', () => {
     expect(stored(seen).records.map(one => [one.shape, one.landing, one.isIdle])).toEqual([['clear', 152_000, true]])
   })
 
-  // an operator-typed handoff is no idle one: it carries no mark, and its
-  // landing counts toward the gap, by compaction as by clear.
-  test("the operator's /handoff, by compaction and then by clear, is recorded with no idle mark, and counts toward the gap", async ($, on) => {
+  // an operator-typed handoff is no idle one, and no more led by the
+  // figure: it carries the operator's mark, not the idle one, and its
+  // landing is left out of the gap, by compaction as by clear.
+  test("the operator's /handoff, by compaction and then by clear, is recorded as the operator's, and left out of the gap", async ($, on) => {
     const seen = await start($, on, { store: seeded(SEEDED) })
     await typed($)
     const first = await begin($, '/handoff')
@@ -824,8 +896,12 @@ describe('the calibrated figure', () => {
     await engineClears($)
     const cleared = await begin($, 'the continuation')
     await request($, seen, cleared, 53_000, { write: 40_000, output: 700 })
-    expect(stored(seen).records.slice(4).map(one => [one.shape, 'isIdle' in one])).toEqual([['compact', false], ['clear', false]])
-    expect(await metrics($)).toMatch(/\nlanding gap [+-]?\d+K: the median of how far past the figure in force a handoff landed, over 6 of the 6 handoffs\n/)
+    expect(stored(seen).records.slice(4).map(one => [one.shape, 'isIdle' in one, one.isOperators])).toEqual([['compact', false, true], ['clear', false, true]])
+    expect(stored(seen).records.slice(0, 4).every(one => !('isOperators' in one))).toBe(true)
+    expect(await metrics($)).toContain(
+      '\nlanding gap +45K: the median of how far past the figure in force a handoff landed, over 4 of the 6 handoffs, ' +
+        "leaving out 2 of the operator's: the operator's own /handoff lands where the operator chose, not past the figure\n",
+    )
   })
 
   test('a record from another session of the project counts at the next calculation', async ($, on) => {

@@ -1,7 +1,6 @@
 // the operator's /handoff.
 import { describe, expect, test } from 'claude-code/testing'
-import type { PromptOrigin } from 'claude-code'
-import { OWN, HEADER, SETTING, settingText, session, arm, begin, end, attempt, HOLD, OPERATOR, command, typed, prompt, settle, retries, drain, subagentBegins } from './harness'
+import { OWN, HEADER, SETTING, settingText, session, arm, begin, end, attempt, HOLD, OPERATOR, command, typed, prompt, settle, retries, drain, subagentBegins, NOT_OPERATOR } from './harness'
 describe("the operator's /handoff", () => {
   test("off, the operator's typed /handoff lets the handoff through, and it crosses", async ($, on) => {
     const seen = await session($, on, { off: true })
@@ -41,7 +40,7 @@ describe("the operator's /handoff", () => {
     const turnId = await begin($)
     expect((await arm($)).deny).toBeUndefined()
     await end($, turnId)
-    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
+    for (const origin of NOT_OPERATOR) {
       await typed($, origin)
       await begin($)
       expect((await arm($)).deny).toContain('Auto-handoff is off')
@@ -57,9 +56,11 @@ describe("the operator's /handoff", () => {
     expect(String(result.result)).toContain('The operator named the shape: compact.')
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
-    await typed($, { kind: 'plugin', name: 'other' }, '', 'auto-handoff:handoff')
-    await begin($)
-    expect((await arm($)).deny).toContain('Auto-handoff is off')
+    for (const origin of NOT_OPERATOR) {
+      await typed($, origin, '', 'auto-handoff:handoff')
+      await begin($)
+      expect((await arm($)).deny).toContain('Auto-handoff is off')
+    }
   })
 
   test('/handoff typed over a running turn arms in the turn it starts, not in the running one', async ($, on) => {

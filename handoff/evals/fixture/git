@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# git for the skill evals, first on PATH beside the stand-in gh. on macOS,
+# /usr/bin/git runs through xcrun, which writes a cache in the user's temp
+# folder; the eval's sandbox denies that write, and every git command fails.
+# so run the developer tools' own git where there is one, and otherwise the
+# next git on PATH after this folder.
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+if dev=$(xcode-select -p 2>/dev/null) && [ -x "$dev/usr/bin/git" ]; then
+  exec "$dev/usr/bin/git" "$@"
+fi
+IFS=: read -r -a dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  [ -n "$d" ] || continue
+  if [ "$(cd "$d" 2>/dev/null && pwd)" != "$here" ] && [ -x "$d/git" ]; then
+    exec "$d/git" "$@"
+  fi
+done
+echo "git: not found" >&2
+exit 127

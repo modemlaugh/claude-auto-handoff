@@ -143,6 +143,9 @@ export type ContextReading = {
 export type GoalPath = {
   verifiedOn: string
   verifiedAt: number
+  // the id of the session whose turn verified it: every session of the
+  // plugin shares the store, and a canary takes only its own session's record.
+  verifiedIn?: string
   notedOn?: string
 }
 
@@ -182,6 +185,50 @@ export type OwedContinuation = {
   isCompacted: boolean
   // the row of other input carried it to that turn.
   isGiven: boolean
+  // the safety copy's full path (PendingHandoff.copy), so a session end
+  // that comes before the continuation is sent can point to it. absent in
+  // one set before this field existed.
+  copy?: string | null
+}
+
+// a resend of the continuation waiting for its time: the handoff, the
+// continuation, the failures so far, and when it is due (epoch ms). kept in
+// the session's state, so a reload of the mod, which drops its timers, arms
+// it again at the session start that follows.
+export type PendingResend = {
+  held: PendingHandoff
+  text: string
+  count: number
+  due: number
+}
+
+// the continuation a crossing left to input on its way (a prompt the hooks
+// beneath the mod still held at the crossing's check): that input's row
+// carries it. kept for a reload, which loses the prompt hook that would see
+// whether the input entered.
+export type CarriedContinuation = {
+  held: PendingHandoff
+  text: string
+}
+
+// a clear crossing in flight: the continuation as the cleared conversation
+// gets it, the goal to set again (null when none), the gauge's floor, which
+// the clear's reset of the session's state would lose, and the handoff's
+// record, kept once the clear happens.
+export type ClearCrossing = {
+  held: PendingHandoff
+  text: string
+  goal: string | null
+  floor: ContextFloor | null
+  record: HandoffRecord | null
+}
+
+// a clear crossing waiting for its /clear, and when it compacts instead
+// (epoch ms). the crossing itself lives in a module variable, which outlives
+// the clear; this copy is for a reload of the mod, which loses it.
+export type ClearWait = {
+  crossing: ClearCrossing
+  due: number
 }
 
 // the version trip-wire's note for claude, due on the next main-thread tool result.
@@ -229,16 +276,27 @@ export type HandoffRecord = {
   // landing gap leaves it out. absent for any other, and in a record kept
   // before idle handoffs were marked.
   isIdle?: boolean
+  // the operator started the handoff (PendingHandoff's `by`): it landed where
+  // the operator chose, not past the figure, so the landing gap leaves it
+  // out. absent for claude's, and in a record kept before the operator's
+  // handoffs were marked, which counts as claude's: the store cannot tell
+  // the two apart, and it leaves the last 20 as newer handoffs come.
+  isOperators?: boolean
 }
 
 // the project's auto calibration, in the plugin's store.
 export type Calibration = {
   // the last 20 handoffs, oldest first.
   records: HandoffRecord[]
-  // the calibrated figure; null until a calculation set one.
+  // the calibrated figure; null until a calculation set one. it is held to
+  // the floor limit, not to the ceiling: the ceiling is the window's, and
+  // each session clips the figure to its own window where it is used.
   figure: number | null
   // when the figure in force last changed: a calculation that moved it,
-  // or the operator's /auto-handoff context-target; epoch ms.
+  // or the operator's /auto-handoff context-target; epoch ms. in auto, a
+  // calculation stamps it when the figure moved on the window of the
+  // session that ran it, held to that window's ceiling: in a project used
+  // with two windows, it is exact for that window only.
   changedAt: number | null
   // the last calculation saw a subscription's rate-limit windows.
   isPlan?: boolean
@@ -339,6 +397,12 @@ declare module 'claude-code' {
       meter: ContextMeter | null
       // the calibrated figure in force in this context; null until read.
       pinned: PinnedFigure | null
+      // a resend of the continuation waiting for its time.
+      resend: PendingResend | null
+      // the continuation left to input on its way.
+      carrying: CarriedContinuation | null
+      // a clear crossing waiting for its /clear.
+      clearWait: ClearWait | null
     }
   }
 }

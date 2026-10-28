@@ -107,6 +107,19 @@ describe('compacting instead of clearing', () => {
       },
     },
     {
+      // read past its sentinel, the record is a live goal's, and the goal's
+      // block at the turn end matches it: the clear would run.
+      when: "the latest goal record's sentinel is not true",
+      why: "the transcript's latest goal record has a shape the mod does not know",
+      run: async ($, seen) => {
+        const odd = JSON.parse(goalRow('set', GOAL_A)) as { attachment: Record<string, unknown> }
+        odd.attachment.sentinel = false
+        seen.files.set(TRANSCRIPT, JSON.stringify(odd))
+        seen.stopBlock = `[${GOAL_A}]: b.txt is missing.`
+        await armedClear($)
+      },
+    },
+    {
       when: 'a row names the goal_status type after the latest goal record',
       why: "the transcript's latest goal record has a shape the mod does not know",
       run: async ($, seen) => {
@@ -152,6 +165,42 @@ describe('compacting instead of clearing', () => {
       expect(seen.submits[0]?.endsWith(`What follows is the continuation prompt you wrote for yourself before the compaction:\n\n${NEXT}`)).toBe(true)
     })
   }
+
+  // the operator typed as the arming turn ended, and a slow hook beneath the
+  // mod still holds the prompt: no turn of it has started yet, so only the
+  // count of prompts on their way shows it.
+  test('when a prompt was on its way at the turn end', async ($, on) => {
+    const seen = await start($, on)
+    let open = () => {}
+    seen.gates.set('typed', new Promise<void>(resolve => (open = resolve)))
+    const turnId = await begin($)
+    await arm($, { shape: 'clear' })
+    await turnEnd($)
+    const typedPrompt = prompt($, OPERATOR, 'typed')
+    await flush($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(fallbacks(seen)).toEqual(['compacting instead of clearing: input is on its way, and a clear would leave it in the old conversation.'])
+    open()
+    await typedPrompt
+  })
+
+  // the Stop input names no turn: one from an earlier turn's end must not
+  // stand for this turn end's, which another plugin may have answered above
+  // the mod.
+  test('when this turn end brought no Stop input, after an earlier one did', async ($, on) => {
+    const seen = await start($, on)
+    const first = await begin($)
+    await turnEnd($)
+    await end($, first)
+    const turnId = await begin($)
+    await arm($, { shape: 'clear' })
+    await end($, turnId)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(fallbacks(seen)).toEqual(['compacting instead of clearing: the mod saw no Stop input at this turn end.'])
+  })
 
   test('background shell commands, monitors and scheduled tasks do not stop a clear', async ($, on) => {
     const seen = await start($, on)

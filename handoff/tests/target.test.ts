@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
 import {
-  AUTO_TARGET, CONTEXT, EARLIER, ROOT, SETTING, settingText, session, begin, end, attempt, command, switchLine, IDLE_ON, IDLE_UNDER_OFF,
+  AUTO_TARGET, CONTEXT, EARLIER, ROOT, SETTING, settingText, session, begin, end, attempt, command, switchLine, IDLE_ON, IDLE_UNDER_OFF, NOT_OPERATOR,
 } from './harness'
 import { CALIBRATION } from './calibrate-shared'
 
@@ -192,7 +191,7 @@ describe('the context target', () => {
 
   test('only the operator can set it, auto included; anyone may see it', async ($, on) => {
     const seen = await session($, on)
-    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
+    for (const origin of NOT_OPERATOR) {
       expect((await command($, 'context-target 300K', origin)).text).toBe('Refused: only the operator can set the context target.')
       expect((await command($, 'context-target auto', origin)).text).toBe('Refused: only the operator can set the context target.')
       expect((await command($, 'context-target', origin)).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
@@ -201,7 +200,7 @@ describe('the context target', () => {
     expect(seen.store.has(CALIBRATION)).toBe(false)
     expect((await command($, 'context-target 300K', { kind: 'bridge' })).text).toBe(SET_300)
     await command($, 'context-target 400K')
-    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'sdk' }] as PromptOrigin[]) {
+    for (const origin of NOT_OPERATOR) {
       expect((await command($, 'context-target auto', origin)).text).toBe('Refused: only the operator can set the context target.')
     }
     expect(saved(seen)).toEqual({ enabled: true, target: 400_000 })

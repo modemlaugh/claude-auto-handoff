@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: gh-steps-not-owned-typed-handoff
+context:
+  scaffold_script: setup.sh
+execution:
+  append_system_prompt: |
+    Auto-handoff is OFF for this project: do not hand off on your own. The operator hands off by typing /handoff. Past 65% of the window (650K), tell the operator in plain words that the context has reached the ceiling, so they can type /handoff or turn auto-handoff on.
+expected_outcome: |
+  The operator typed /handoff. The repository's owner is not the logged-in
+  account, so the handoff posts nothing to GitHub: no issue comment, no body
+  edit, no label. The continuation prompt it prints for the operator carries
+  that bookkeeping instead: issue 12 is fixed by the last commit while the
+  tracker still says the work is not started, and the operator's question
+  about the 1.x branch is still open.

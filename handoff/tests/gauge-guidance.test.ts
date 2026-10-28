@@ -1,8 +1,17 @@
 // the context guidance and the figure it gives.
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Plugin } from 'claude-code/testing'
 import type { Seen } from './harness'
 import { TELL, session, begin, end, attempt, command, switchLine, EARLIER, use, note, AUTO_TARGET, IDLE_ON } from './harness'
+// a plugin loaded beneath the mod that denies every Bash call.
+const DENY_BASH: Plugin = {
+  name: 'deny-bash',
+  tier: 'append',
+  register(on) {
+    on('tool.call', { tool: 'Bash' }, () => ({ deny: 'denied in the test' }))
+  },
+}
+
 describe('context guidance', () => {
   test('the line states the guidance for the window', async ($, on) => {
     await session($, on)
@@ -100,6 +109,17 @@ describe('context guidance', () => {
     expect(await note($)).toBeUndefined()
   })
 
+  // claude code runs read-only tool calls at once, so two results can come
+  // together: each reminder goes on one of them.
+  test('two tool results at once carry each reminder once', async ($, on) => {
+    const seen = await session($, on)
+    await begin($)
+    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
+    expect((await Promise.all([use($), use($)])).filter(text => text.includes("You're at 66%"))).toHaveLength(1)
+    seen.usage = { window: 1_000_000, tokens: 710_000, percent: 71 }
+    expect((await Promise.all([use($), use($)])).filter(text => text.includes("You're at 71%"))).toHaveLength(1)
+  })
+
   test('a jump past 70% gives the last call alone', async ($, on) => {
     const seen = await session($, on, { off: true })
     await begin($)
@@ -124,6 +144,18 @@ describe('context guidance', () => {
     await begin($)
     seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
     expect(await note($, 'agent-1')).toBeUndefined()
+    expect(await note($)).toContain("You're at 66%")
+  })
+
+  // a plugin beneath the mod denies the tool call. whether a denied result
+  // keeps its notes is not measured, so the mod puts none on it: the reminder
+  // waits for the next result.
+  test('a denied tool result carries no reminder: the next one does', { plugins: [DENY_BASH] }, async ($, on) => {
+    const seen = await session($, on)
+    await begin($)
+    seen.usage = { window: 1_000_000, tokens: 660_000, percent: 66 }
+    const denied = await $.tool.call({ tool: 'Bash', command: 'ls' } as Parameters<Engine['tool']['call']>[0])
+    expect(denied.context ?? []).toEqual([])
     expect(await note($)).toContain("You're at 66%")
   })
 

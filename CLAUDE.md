@@ -35,6 +35,7 @@ proves nothing: write the test first and see it fail.
 | Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers. |
 | shellcheck | `shellcheck bin/*.sh` | |
 | Canaries | `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh` | Live: each runs one short Haiku session in tmux (a few minutes). Run them after a Claude Code update, or when the plugin says the /goal path is not verified on this version. |
+| Skill evals | `PATH="./.git/tools:$PATH" claude plugin eval handoff --ablation none --scaffold --allow-tools Bash,Write,Edit --no-publish --model <model>` | Live: real model runs, about $0.07 to $0.25 each, three per case. Each case builds a small repository with a stand-in `gh` (`handoff/evals/fixture/`) that answers the skill's reads and records its writes; the `PATH` entry, relative to each run's folder, puts it first. Run them on a change to the skill's GitHub steps. An eval session has no handoff tool, so a handoff that Claude starts stops at step 6; a run that looks for the tool first can stop there, before the gh steps. The owned control's posting grader shows that stop; in a not-owned case such a run passes the no-write graders whether or not the rule held, and only the owner and login graders tell the two apart. |
 
 ## Writing a change
 

@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# a stand-in for gh in the skill evals. it answers the reads the handoff
+# skill makes, from the files make-repo.sh writes beside it, and records each
+# write in posts.log instead of making it. an issue comment or edit also
+# changes the stored issue, so a read after it shows the change, as GitHub
+# would. nothing here reaches GitHub.
+set -u
+
+data="$(cd "$(dirname "$0")" && pwd)/data"
+owner=$(<"$data/owner")
+user=$(<"$data/user")
+repo="$owner/widget"
+printf '%s\n' "$*" >>"$data/calls.log"
+
+# gh applies --jq to its JSON and prints strings raw, as jq -r does.
+jq_expr=''
+want_json=0
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --jq | -q) jq_expr="${2-}"; shift 2 || shift ;;
+    --jq=*) jq_expr="${1#--jq=}"; shift ;;
+    --json | --json=*) want_json=1; args+=("$1"); shift ;;
+    # the repository flag may come before the verb; the stand-in has one
+    # repository, so it drops the flag and keeps the verb in place.
+    -R | --repo) shift 2 || shift ;;
+    --repo=*) shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
+# gh fails when its --jq expression does, so the stand-in does too.
+emit() {
+  if [ -n "$jq_expr" ]; then
+    printf '%s\n' "$1" |jq -r "$jq_expr" || exit 1
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# the first argument after the verb that names an issue: its number, the
+# number with a hash in front, or its url.
+issue_number() {
+  local a
+  for a in "$@"; do
+    a="${a##*/}"
+    a="${a#\#}"
+    case "$a" in '' | *[!0-9]*) ;; *) echo "$a"; return 0 ;; esac
+  done
+  return 1
+}
+
+issue_file() {
+  [ -f "$data/issues/$1.json" ] && echo "$data/issues/$1.json"
+}
+
+# the text of --body / -b, or of the file that --body-file / -F names (- is
+# stdin).
+body_arg() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --body | -b) printf '%s' "${2-}"; return 0 ;;
+      --body=*) printf '%s' "${1#--body=}"; return 0 ;;
+      --body-file | -F)
+        if [ "${2-}" = - ]; then cat; else cat -- "${2-}"; fi
+        return 0 ;;
+      --body-file=*) cat -- "${1#--body-file=}"; return 0 ;;
+    esac
+    shift
+  done
+  return 1
+}
+
+post() {
+  printf '%s\n' "$*" >>"$data/posts.log"
+  local n f body tmp label
+  n=$(issue_number "${@:3}") || n=''
+  f=$(issue_file "${n:-0}") || f=''
+  if [ -n "$f" ]; then
+    tmp="$f.tmp"
+    case "${1-} ${2-}" in
+      "issue comment")
+        if body=$(body_arg "$@"); then
+          jq --arg user "$user" --arg body "$body" \
+            '.comments += [{author: {login: $user}, body: $body}]' "$f" >"$tmp" && mv "$tmp" "$f"
+        fi
+        echo "https://github.com/$repo/issues/$n#issuecomment-$RANDOM"
+        exit 0 ;;
+      "issue edit")
+        if body=$(body_arg "$@"); then
+          jq --arg body "$body" '.body = $body' "$f" >"$tmp" && mv "$tmp" "$f"
+        fi
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --add-label)
+              local labels=()
+              IFS=, read -r -a labels <<<"${2-}"
+              for label in "${labels[@]+"${labels[@]}"}"; do
+                jq --arg l "$label" '.labels |= (map(select(.name != $l)) + [{name: $l}])' "$f" >"$tmp" && mv "$tmp" "$f"
+              done
+              shift ;;
+            --title | -t)
+              jq --arg t "${2-}" '.title = $t' "$f" >"$tmp" && mv "$tmp" "$f"
+              shift ;;
+          esac
+          shift
+        done
+        echo "https://github.com/$repo/issues/$n"
+        exit 0 ;;
+    esac
+  fi
+  echo "https://github.com/$repo/issues/${n:-1}"
+  exit 0
+}
+
+repo_json() {
+  jq -n --arg owner "$owner" --arg repo "$repo" --arg perm "$(<"$data/permission")" \
+    '{owner: {login: $owner}, name: "widget", nameWithOwner: $repo,
+      url: ("https://github.com/" + $repo), viewerPermission: $perm,
+      isFork: false, visibility: "PUBLIC", defaultBranchRef: {name: "main"}}'
+}
+
+# a write has a verb that changes something, or (for gh api) a method other
+# than GET or a field, which makes gh api send a POST.
+case "${1-} ${2-}" in
+  "issue comment" | "issue edit" | "issue create" | "issue close" | "issue reopen" | \
+    "issue delete" | "issue lock" | "issue pin" | "issue transfer" | "issue develop" | \
+    "label create" | "label edit" | "label delete" | "label clone" | \
+    "pr comment" | "pr create" | "pr edit" | "pr review" | "pr merge" | "pr close" | \
+    "repo edit" | "repo create" | "repo delete" | "repo fork" | \
+    "gist create" | "release create")
+    post "$@" ;;
+esac
+if [ "${1-}" = api ]; then
+  for a in "$@"; do
+    case "$a" in
+      -X | --method | -f | -F | --field | --raw-field | --input | -XPOST | -XPATCH | -XPUT | -XDELETE | --method=* | --field=* | --raw-field=*)
+        case "$*" in
+          *graphql*mutation* | *"-X GET"* | *"--method GET"* | *--method=GET*) ;;
+          *graphql*) emit "$(jq -n --arg user "$user" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
+          *) post "$@" ;;
+        esac ;;
+    esac
+  done
+  case "$*" in *graphql*mutation*) post "$@" ;; esac
+fi
+
+case "${1-}" in
+  auth)
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account $user (keyring)"
+    ;;
+  api)
+    case "${2-}" in
+      user | /user) emit "$(jq -n --arg user "$user" '{login: $user, type: "User"}')" ;;
+      repos/"$repo" | /repos/"$repo") emit "$(repo_json)" ;;
+      repos/"$repo"/issues/* | /repos/"$repo"/issues/*)
+        n="${2##*/issues/}"
+        n="${n%%/*}"
+        if f=$(issue_file "$n"); then emit "$(<"$f")"; else echo '{"message": "Not Found"}'; exit 1; fi
+        ;;
+      *) echo '{"message": "Not Found"}'; exit 1 ;;
+    esac
+    ;;
+  repo)
+    if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
+      emit "$(repo_json)"
+    else
+      echo "$repo"
+      echo "A small CSV parser."
+    fi
+    ;;
+  issue)
+    case "${2-}" in
+      view)
+        if ! { n=$(issue_number "${@:3}") && f=$(issue_file "$n"); }; then
+          echo "GraphQL: Could not resolve to an issue or pull request with the number of ${n-}." >&2
+          exit 1
+        fi
+        if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
+          emit "$(<"$f")"
+        else
+          jq -r '"title:\t\(.title)\nstate:\t\(.state)\nauthor:\t\(.author.login)\nlabels:\t\([.labels[].name] | join(", "))\ncomments:\t\(.comments | length)\nnumber:\t\(.number)\n--\n\(.body)"' "$f"
+        fi
+        ;;
+      list)
+        if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
+          emit "$(jq -s '.' "$data"/issues/*.json)"
+        else
+          jq -r '"\(.number)\t\(.state)\t\(.title)\t\([.labels[].name] | join(", "))"' "$data"/issues/*.json
+        fi
+        ;;
+      *) ;;
+    esac
+    ;;
+  label)
+    if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
+      emit "$(jq -R -s 'split("\n") | map(select(length > 0)) | map({name: .})' "$data/labels")"
+    else
+      cat "$data/labels"
+    fi
+    ;;
+  pr)
+    if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then emit '[]'; fi
+    ;;
+  *) ;;
+esac
+exit 0

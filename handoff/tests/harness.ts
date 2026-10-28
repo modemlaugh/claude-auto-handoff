@@ -1,6 +1,6 @@
 // shared by every tests/*.test.ts file of the mod.
-import { mock } from 'claude-code/testing'
-import type { Engine, MockClock, Plugin } from 'claude-code/testing'
+import { mock, test } from 'claude-code/testing'
+import type { Engine, MockClock, Plugin, TestOptions } from 'claude-code/testing'
 import type {
   AgentInfo, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionRateLimit, TurnStepToolUse, TurnUsage,
 } from 'claude-code'
@@ -114,11 +114,17 @@ export type Seen = {
   // how the engine answers the mod's /clear: it runs (ran records it), it is
   // refused, or it hangs until the test calls finishClear.
   clear: 'runs' | 'refused' | 'hangs'
-  // ends a /clear that hangs, as the engine does once the session is idle. a
-  // test that leaves one hanging has the engine reject it when the test's
-  // environment ends: the mod takes that for a refused /clear and compacts,
-  // after its module was unloaded, and the state write fails the file.
-  finishClear: () => void
+  // runs a /clear that hangs, as the engine runs a queued command once the
+  // session is idle: the command passes every hook again, the mod's own
+  // command hook included, and unless one stops it the session ends for the
+  // clear and the conversation starts again (as engineClears raises it); its
+  // request then settles with the result. a test that leaves one hanging has
+  // the engine reject it when the test's environment ends: the mod takes that
+  // for a refused /clear and compacts, after its module was unloaded, and the
+  // state write fails the file.
+  finishClear: () => Promise<void>
+  // the reason of each session.end the engine raised, in order.
+  ends: string[]
   // the engine refuses the mod's /goal.
   isGoalRefused: boolean
   // the commands the mod ran on the host, each argv joined by spaces; a test
@@ -171,11 +177,77 @@ export type Options = {
   store?: Record<string, unknown>
   // the Claude Code version; null, $.session.version() fails.
   version?: string | null
+  // symbolic links in the project, by absolute path, each to the absolute
+  // path it leads to. $.fs.stat reports them; the other fs hooks answer by
+  // the path as spelled, so a write through a link shows under the link's
+  // own path in seen.files.
+  links?: Record<string, string>
+  // folders whose $.fs.list rejects though they are there.
+  unlistable?: string[]
+  // where $.fs.stat says a path lands, by absolute path, whatever links
+  // there are: a folder whose parts were no links when each was checked,
+  // yet that resolves out of the project (a part of the path swapped for a
+  // link between two of the guard's checks could do that).
+  realPaths?: Record<string, string>
+  // paths $.fs.stat answers with no realPath, though they are there, as the
+  // engine does when a hook above withholds it.
+  unresolved?: string[]
   // what the engine raises before session.start: at a process's start, the
   // classic SessionStart hooks come first (measured live).
   beforeStart?: () => Promise<unknown>
   // the clock at the session's start (epoch ms); START when absent.
   now?: number
+  // what a hot reload of the mod keeps (acrossReload): the session's state
+  // lives here, and a session started after the reload takes the project's
+  // files, the plugin's store and the time from it.
+  kept?: Kept
+  // what happens elsewhere while the mod registers a command (its session
+  // start awaits each), before the harness answers it: the command's name.
+  atRegister?: (name: string) => Promise<unknown>
+}
+
+// what a hot reload of the mod keeps, and the test engine's own state does
+// not: the session's state (plain data, by plugin, key and id, with its
+// version), the project's files, the plugin's store, and the time the
+// reload came at (null until it came).
+export type Kept = {
+  state: Map<string, { value: unknown; version: number }>
+  files: Map<string, string>
+  store: Map<string, unknown>
+  now: number | null
+}
+
+// a hot reload of the mod in the middle of a session, as two tests of one
+// file. the test kit loads the module afresh for each test and offers no
+// reload within one, so the first test runs the session up to the reload,
+// and its end drops the module instance with its pending waits, as a reload
+// does (Claude Code's declarations, on `$.clock`: "a hot reload of the plugin
+// cancels its pending waits with the old environment"). the second, named
+// `name`, loads the module again, a fresh instance whose module variables
+// start over, on the state the first left (the declarations, on `$.state`:
+// "plain data that survives a hot reload of the plugin's code"). each body
+// starts its session with `kept` in its options; the first returns its seen.
+// the kit runs a file's tests in order, and the second fails when the first
+// did not finish.
+export function acrossReload(
+  name: string,
+  options: TestOptions,
+  before: ($: Engine, on: On, kept: Kept) => Promise<Seen>,
+  after: ($: Engine, on: On, kept: Kept) => Promise<unknown>,
+) {
+  let handed: Kept | null = null
+  test(`${name} (until the reload)`, options, async ($, on) => {
+    const kept: Kept = { state: new Map(), files: new Map(), store: new Map(), now: null }
+    const seen = await before($, on, kept)
+    kept.now = seen.clock.now()
+    handed = kept
+  })
+  test(name, options, async ($, on) => {
+    const kept = handed
+    handed = null
+    if (kept === null) throw new Error('acrossReload: the test until the reload did not finish, so nothing was kept')
+    await after($, on, kept)
+  })
 }
 
 export function settingText(enabled: boolean): string {
@@ -183,6 +255,8 @@ export function settingText(enabled: boolean): string {
 }
 
 export async function session($: Engine, on: On, options: Options = {}): Promise<Seen> {
+  const kept = options.kept
+  const isReload = kept !== undefined && kept.now !== null
   const seen: Seen = {
     registered: [],
     commands: [],
@@ -196,7 +270,7 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     drops: [],
     fills: [],
     logs: [],
-    clock: mock.clock(on, { now: options.now ?? START }),
+    clock: mock.clock(on, { now: isReload ? (kept.now ?? START) : (options.now ?? START) }),
     files: new Map([...(options.off ? [[SETTING, settingText(false)] as const] : []), ...Object.entries(options.files ?? {})]),
     refuse: 0,
     agents: options.agents ?? [],
@@ -207,7 +281,8 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     gates: new Map(),
     ran: [],
     clear: 'runs',
-    finishClear: () => undefined,
+    finishClear: async () => undefined,
+    ends: [],
     isGoalRefused: false,
     processes: [],
     isProcessBroken: false,
@@ -222,6 +297,17 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
       tokensAfter: 90_000,
       usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
     },
+  }
+  if (kept !== undefined) {
+    // before the reload, the session's files and store are the kept ones;
+    // after it, they are what the session before left in them.
+    if (!isReload) {
+      for (const [path, text] of seen.files) kept.files.set(path, text)
+      for (const [key, value] of seen.store) kept.store.set(key, value)
+    }
+    seen.files = kept.files
+    seen.store = kept.store
+    keepState(on, kept)
   }
   on('session.root', () => ({ value: options.worktree ?? ROOT }))
   on('session.repo', () => ({ value: options.isNoRepo ? null : { root: ROOT, remote: null, internal: false, name: null } }))
@@ -248,6 +334,8 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     seen.files.set(e.path, e.text)
     return { value: undefined }
   })
+  on('fs.stat', (_$, e) => fsStat(seen, options, e.path, e.resolve))
+  on('fs.list', (_$, e) => fsList(seen, options, e.path))
   on('agent.list', () => ({ value: seen.agents }))
   on('session.usage', () => ({ value: { startedAt: START, context: { ...seen.usage }, rateLimits: [...seen.rateLimits] } }))
   // the host's fetch: the page a test gave, or a host that cannot be reached.
@@ -268,7 +356,10 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   // here, one of its hooks failed.
   on('tool.call', (_$, e) => (e.tool.startsWith('mcp__auto-handoff__') ? { deny: 'the mod did not answer' } : { result: 'ok' }) as never)
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  on('session.end', (_$, e) => {
+    seen.ends.push(e.reason)
+    return { sessionId: e.sessionId }
+  })
   on('tool.register', (_$, e) => {
     seen.registered.push({ name: e.name, inputSchema: e.inputSchema })
     return { value: { tool: `mcp__auto-handoff__${e.name}` } }
@@ -281,16 +372,36 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   })
   // the engine's run of a command the mod only watches (the handoff skill),
   // and of the commands the mod runs itself (/clear, /goal).
-  on('command.run', (_$, e) => {
+  let isQueuedClear = false
+  on('command.run', async (_$, e) => {
     if (e.origin.kind !== 'plugin') return { text: '' }
     if (e.command === 'clear' && seen.clear === 'refused') throw new Error('the clear was refused in the test')
     if (e.command === 'goal' && seen.isGoalRefused) throw new Error('the goal was refused in the test')
+    // a hanging /clear that finishClear runs now, past every hook above.
+    if (e.command === 'clear' && isQueuedClear) {
+      await queuedClearRuns($)
+      return { text: '' }
+    }
     seen.ran.push(`${e.command} ${e.args}`.trim())
     // the engine runs it once the session is idle: a hook that awaited it
-    // would wait on itself.
+    // would wait on itself. the test engine raised the command's hooks at
+    // the request; finishClear raises them again, as the engine runs them
+    // when it dequeues the command.
     if (e.command === 'clear' && seen.clear === 'hangs') {
+      const origin = e.origin
       return new Promise<{ text: string }>(resolve => {
-        seen.finishClear = () => resolve({ text: '' })
+        seen.finishClear = async () => {
+          seen.finishClear = async () => undefined
+          isQueuedClear = true
+          let result
+          try {
+            result = await $.command.run({ command: 'clear', args: '', origin, presentation: PRESENTATION })
+          } finally {
+            isQueuedClear = false
+          }
+          resolve({ text: result.text ?? '' })
+          await flush($)
+        }
       })
     }
     return { text: '' }
@@ -316,7 +427,8 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     }
     return { value: { exitCode: 0, stdout: last === undefined ? '' : `${last}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('command.register', (_$, e) => {
+  on('command.register', async (_$, e) => {
+    await options.atRegister?.(e.name)
     seen.commands.push(e.name)
     return { value: { command: e.name } }
   })
@@ -423,6 +535,84 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   return seen
 }
 
+// $.fs.stat over the test's files and links: a folder is there when a file
+// or a link is under it, or it holds the project; a link stats as what it leads to,
+// with isLink, and as `other` with no realPath when that is not there; a
+// missing path rejects, as the engine's does with ENOENT.
+function fsStat(seen: Seen, options: Options, path: string, resolve: boolean) {
+  const links = options.links ?? {}
+  const land = (spelled: string): string => {
+    let at = spelled
+    for (let hops = 0; hops < 40; hops++) {
+      const link = Object.keys(links).find(one => at === one || at.startsWith(`${one}/`))
+      if (link === undefined) return at
+      at = `${links[link]}${at.slice(link.length)}`
+    }
+    return at
+  }
+  const kindOf = (at: string): 'file' | 'dir' | undefined => {
+    if (seen.files.has(at)) return 'file'
+    const isHolder = (folder: string | undefined) => folder !== undefined && (folder === at || folder.startsWith(`${at}/`))
+    if (isHolder(ROOT) || isHolder(options.worktree) || [...seen.files.keys(), ...Object.keys(links)].some(one => one.startsWith(`${at}/`))) return 'dir'
+    return undefined
+  }
+  const isLink = Object.hasOwn(links, path)
+  const real = land(path)
+  const kind = isLink ? kindOf(real) : (kindOf(path) ?? kindOf(real))
+  if (kind === undefined && !isLink) throw new Error(`ENOENT: no such file or directory, stat '${path}'`)
+  const value = { kind: kind ?? ('other' as const), size: 0, mtimeMs: START, isLink }
+  const isResolved = resolve && kind !== undefined && options.unresolved?.includes(path) !== true
+  return { value: isResolved ? { ...value, realPath: options.realPaths?.[path] ?? real } : value }
+}
+
+// $.fs.list over the test's files and links: each name directly in the
+// folder, a link as `other` with isLink, a folder that holds something as a
+// dir; a folder with nothing in it or under it rejects, as a missing one does,
+// unless fsStat finds it.
+function fsList(seen: Seen, options: Options, folder: string) {
+  if (options.unlistable?.includes(folder)) throw new Error(`EACCES: permission denied, scandir '${folder}'`)
+  const entries = new Map<string, { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }>()
+  const links = options.links ?? {}
+  for (const path of [...seen.files.keys(), ...Object.keys(links)]) {
+    if (!path.startsWith(`${folder}/`)) continue
+    const rest = path.slice(folder.length + 1)
+    const name = rest.split('/')[0] ?? rest
+    const isLink = rest === name && Object.hasOwn(links, path)
+    const kind = isLink ? 'other' : rest === name ? 'file' : 'dir'
+    if (!entries.has(name) || isLink) entries.set(name, { name, kind, size: 0, mtimeMs: 0, isLink })
+  }
+  // a folder fsStat finds (the project's, one that holds it) lists empty.
+  if (entries.size === 0) fsStat(seen, options, folder, false)
+  return { value: [...entries.values()] }
+}
+
+// the session's state, held in `kept` beneath the plugins in place of the
+// test engine's own, which a test's end drops. a value is plain data: what a
+// get returns is a copy of what was set.
+function keepState(on: On, kept: Kept) {
+  const at = (e: { plugin: string; key: string; id?: string }) => `${e.plugin}/${e.key}/${e.id ?? ''}`
+  on('state.get', (_$, e) => ({ value: kept.state.get(at(e)) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_$, e) => {
+    const held = kept.state.get(at(e)) ?? { value: undefined, version: 0 }
+    if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } } as never
+    const version = held.version + 1
+    kept.state.set(at(e), { value: JSON.parse(JSON.stringify(e.value)) as unknown, version })
+    return { value: { isSet: true, version } } as never
+  })
+}
+
+// the engine runs a /clear: the session ends, and the conversation goes on
+// from its SessionStart "clear", as clear-shared's engineClears raises it.
+async function queuedClearRuns($: Engine) {
+  await $.session.end({ reason: 'clear', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+  await $.classic.SessionStart({
+    source: 'clear',
+    session_id: 'session-2',
+    transcript_path: `${TRANSCRIPT}.cleared`,
+    cwd: ROOT,
+  } as Parameters<Engine['classic']['SessionStart']>[0])
+}
+
 export function arm($: Engine, extra: Record<string, unknown> = {}) {
   return $.tool.call({
     tool: TOOL,
@@ -526,6 +716,28 @@ export async function flush($: Engine) {
 }
 
 export const OPERATOR: PromptOrigin = { kind: 'composer' }
+// one origin of each kind Claude Code declares other than the operator's
+// three (composer, bridge, slack-ping), for the operator-only commands to
+// refuse. keyed by kind and checked against the declarations, so a kind a
+// new Claude Code adds fails the type check until it is listed here.
+type Others = { [K in Exclude<PromptOrigin['kind'], 'composer' | 'bridge' | 'slack-ping'>]: Extract<PromptOrigin, { kind: K }> }
+const OTHERS = {
+  sdk: { kind: 'sdk' },
+  'task-notification': { kind: 'task-notification' },
+  'scheduled-trigger': { kind: 'scheduled-trigger' },
+  peer: { kind: 'peer' },
+  'peer-send-message': { kind: 'peer-send-message' },
+  'projects-relay': { kind: 'projects-relay' },
+  channel: { kind: 'channel', server: 'slack' },
+  coordinator: { kind: 'coordinator' },
+  observer: { kind: 'observer' },
+  'observer-activity': { kind: 'observer-activity' },
+  'auto-continuation': { kind: 'auto-continuation' },
+  unclassified: { kind: 'unclassified' },
+  plugin: { kind: 'plugin', name: 'other' },
+} satisfies Others
+// and another plugin's prompt sent as the person's own words: still a plugin's.
+export const NOT_OPERATOR: PromptOrigin[] = [...Object.values(OTHERS), { kind: 'plugin', name: 'other', asUser: true }]
 export const PRESENTATION = { isFullscreen: false, columns: 80 }
 
 export function command($: Engine, args: string, origin: PromptOrigin = OPERATOR) {

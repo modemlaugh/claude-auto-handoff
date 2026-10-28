@@ -97,6 +97,26 @@ as `shape`.
 
 Do the steps in order.
 
+Steps 1 and 2 post to GitHub only in a repository that the operator owns.
+Before the first gh step, compare the repository's owner with the account
+that gh is logged in as:
+
+```
+gh repo view --json owner --jq .owner.login
+gh api user --jq .login
+```
+
+If the two logins are the same, the repository is the operator's own: do
+the gh steps. If they differ, post nothing: no comment, no body edit, no
+label. If a command fails, or the repository has no remote on GitHub, post
+nothing too. A repository that an organization owns is not the operator's
+own, even when the operator administers it. The rule is the same for a
+handoff that the operator typed and for one that you started. Reading
+issues is not posting. When you post nothing, put that bookkeeping in the
+continuation prompt instead: the state that each comment would carry, each
+stale body and what is wrong in it, and each open question for the
+operator.
+
 1. Bring the active task's records up to date: the gh issues it touched,
    and its docs and diagrams. Update each one that is stale. Add a comment
    with the current state, or edit the body when the body itself is wrong.
@@ -114,8 +134,8 @@ Do the steps in order.
    question concerns. A fresh session reads the work issues, so each open
    question must be visible from them. If the project has no
    `needs-operator` label, skip the label. If no gh issue tracks the work,
-   or if a gh step fails, put the question in the continuation prompt.
-   This never blocks the handoff.
+   if the repository is not the operator's own, or if a gh step fails, put
+   the question in the continuation prompt. This never blocks the handoff.
 3. Write the retention hint as prose, which may span lines. It holds the
    task and the branch state, what is done and what remains, and the next
    step. It also holds the expensive findings, the hard constraints, where
@@ -123,6 +143,7 @@ Do the steps in order.
    what to keep. It is not a request for the next turn.
 4. Write the continuation prompt. It reaches the next turn. It names the
    work, the first action, what not to do again, and the traps to watch.
+   When steps 1 and 2 posted nothing, it carries their bookkeeping.
    Name the work that is still running: subagents, background shell
    commands and monitors. Say what to do with each result when it arrives.
    Name any decision that blocks the work, and when to stop for it. The

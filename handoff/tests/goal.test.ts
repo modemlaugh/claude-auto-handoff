@@ -137,7 +137,9 @@ describe("the /goal's check at an armed turn end", () => {
     await arm($)
     await stop($)
     await end($, turnId)
-    expect(seen.store.get('goal-path')).toEqual({ verifiedOn: '2.1.292', verifiedAt: START + 5 })
+    // the session that verified it: the store is shared by every session of
+    // the plugin, and a canary takes only its own session's record.
+    expect(seen.store.get('goal-path')).toEqual({ verifiedOn: '2.1.292', verifiedAt: START + 5, verifiedIn: SESSION_ID })
     expect(seen.logs).toContain(
       "the /goal support is verified on Claude Code 2.1.292: setting a /goal's check aside ended the turn.",
     )
@@ -218,6 +220,20 @@ describe("the /goal's check at an armed turn end", () => {
     )
     expect(records(seen)).toEqual([{ at: new Date(START).toISOString(), version: VERIFIED_ON, turnId, saw: 'dropped' }])
     expect(await use($)).not.toContain(WENT_ON)
+    expect(records(seen)).toHaveLength(1)
+  })
+
+  // claude code runs read-only tool calls at once, so two results can come
+  // together: the note goes on one, and the record gets one line.
+  test('two tool results at once after the check was set aside: noted once', async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = GOAL
+    await begin($)
+    await arm($)
+    await stop($)
+    const notes = await Promise.all([use($), use($)])
+    expect(notes.filter(note => note.includes(WENT_ON))).toHaveLength(1)
+    expect(seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on'))).toHaveLength(1)
     expect(records(seen)).toHaveLength(1)
   })
 
@@ -418,6 +434,12 @@ describe('the version trip-wire', () => {
     expect(await use($)).toBe('')
   })
 
+  test('two tool results at once: claude is told once', async ($, on) => {
+    await session($, on, { version: '2.1.292' })
+    const notes = await Promise.all([use($), use($)])
+    expect(notes.filter(note => note.includes('Tell the operator in one line, once.'))).toHaveLength(1)
+  })
+
   test("the store's later check replaces the version this code was built on", async ($, on) => {
     const seen = await session($, on, { version: '2.1.295', store: { 'goal-path': { verifiedOn: '2.1.295', verifiedAt: 7 } } })
     expect(seen.logs).toEqual([])
@@ -427,6 +449,14 @@ describe('the version trip-wire', () => {
     expect(seen.logs).toEqual([LINE('2.1.295', '2.1.296')])
     expect(await use($)).toContain('last verified on Claude Code 2.1.295, and this session runs 2.1.296')
     expect(seen.store.get('goal-path')).toEqual({ verifiedOn: '2.1.295', verifiedAt: 7, notedOn: '2.1.296' })
+  })
+
+  test('the version note keeps the session the path was verified in', async ($, on) => {
+    const seen = await session($, on, { version: '2.1.296', store: { 'goal-path': { verifiedOn: '2.1.295', verifiedAt: 7, verifiedIn: 'session-0' } } })
+    expect(await use($)).toContain('last verified on Claude Code 2.1.295, and this session runs 2.1.296')
+    // the note rewrites the record: the session that verified the path stays
+    // named, so a canary run still finds the record its own session wrote.
+    expect(seen.store.get('goal-path')).toEqual({ verifiedOn: '2.1.295', verifiedAt: 7, verifiedIn: 'session-0', notedOn: '2.1.296' })
   })
 
   test('a store record that does not read counts as none', async ($, on) => {

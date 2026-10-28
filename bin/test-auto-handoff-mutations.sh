@@ -204,6 +204,17 @@ mkdir -p "$WORK" || exit 2
 # (tellIfIdle checks the text), so such a mutant survives as an equivalent one
 # (measured by a sweep of every place a held message or retry is cleared).
 #
+# no line breaks the undo of a carried continuation's claim (unclaim, the
+# catch in carryOnRow that calls it, and the leftToRow notes the crossing's
+# check and stillOwed leave for it). it runs only when the store of the row
+# that claimed the continuation rejects. an input row's next resolves once
+# the row is kept (the declarations), and the test engine skips a hook
+# beneath that fails and keeps the row, so no test can make that call
+# reject (probed: a hook beneath that throws, refuses the row, rewrites a
+# pinned field or ends the session; and a test's own $ holds no plugin
+# state, so a test cannot call the hook directly). the undo is checked by
+# reading only, and no live run has reached it.
+#
 # nor does any line drop deliverRetry's check that the retry is still the one
 # it was called for. each caller writes that record just before the call, so
 # only another dispatch that clears it in between reaches the check, which no

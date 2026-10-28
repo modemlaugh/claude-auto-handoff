@@ -2,11 +2,11 @@
 // hands off instead, with a retention hint of its own.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import type { On, PromptOrigin } from 'claude-code'
+import type { On } from 'claude-code'
 import type { Options, Seen } from './harness'
 import {
-  EARLIER, HOLD, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, IN_FLIGHT, NEXT, OPERATOR, OWN, PRESENTATION, SETTING, session, arm, begin, end,
-  command, drain, flush, prompt, refuse, refusals, retries, settingText, settle, subagentBegins,
+  EARLIER, HOLD, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, IN_FLIGHT, LAST, NEXT, OPERATOR, OWN, PRESENTATION, SESSION_ID, SETTING, session, arm, begin, end,
+  command, drain, flush, prompt, refuse, refusals, retries, settingText, settle, subagentBegins, NOT_OPERATOR,
 } from './harness'
 
 // the request the mod sends claude in place of the idle compaction.
@@ -354,6 +354,55 @@ describe('the idle handoff', () => {
     expect(refused.deny).toBe('retention_hint must be a non-empty string. An idle handoff compacts, which needs one.')
   })
 
+  // the operator is away, so a session end (they quit, a restart for an
+  // update, their own /clear) may come before the next input: the
+  // continuation that still waits is logged, with its copy's path. here the
+  // log stands for the transcript; live, where the line lands was measured
+  // only for /exit and /clear. a crash runs no hook, so the safety copy is
+  // then the only trace.
+  for (const reason of ['prompt_input_exit', 'clear', 'other'] as const) {
+    test(`a session end (${reason}) before the next input hands the waiting continuation back`, async ($, on) => {
+      const seen = await idleSession($, on)
+      const turnId = await asked($, seen)
+      await arm($)
+      await end($, turnId)
+      await flush($)
+      expect(seen.logs).toContain('compacted 700000 → 90000 tokens; the continuation waits for the next input.')
+      const before = seen.logs.length
+      await $.session.end({ reason, sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+      const after = seen.logs.slice(before)
+      expect(after).toContain(`the session ended (${reason}) before the continuation prompt reached Claude.`)
+      expect(after).toContain(NEXT)
+      expect(after).toContain(`Both prompts are also in ${LAST}.`)
+    })
+  }
+
+  test('without a safety copy, the continuation handed back at a session end does not claim one', async ($, on) => {
+    const seen = await idleSession($, on, { readOnly: true })
+    const turnId = await asked($, seen)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    const before = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    const after = seen.logs.slice(before)
+    expect(after).toContain(NEXT)
+    expect(after.some(line => line.includes('Both prompts are also in'))).toBe(false)
+  })
+
+  test('a continuation the next input carried is not handed back at the session end', async ($, on) => {
+    const seen = await idleSession($, on)
+    const turnId = await asked($, seen)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    await prompt($, OPERATOR, 'back again')
+    expect(seen.rows.find(row => row.startsWith('back again'))).toContain(NEXT)
+    const before = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    expect(seen.logs.slice(before).some(line => line.includes(NEXT) || line.startsWith('the session ended'))).toBe(false)
+  })
+
   test('an idle handoff that fails is not retried: the operator is away', async ($, on) => {
     const seen = await idleSession($, on)
     const turnId = await asked($, seen)
@@ -530,7 +579,7 @@ describe('/auto-handoff idle', () => {
 
   test('only the operator can turn it on or off; anyone may see it', async ($, on) => {
     const seen = await session($, on)
-    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
+    for (const origin of NOT_OPERATOR) {
       expect((await command($, 'idle off', origin)).text).toBe('Refused: only the operator can turn idle handoff on or off.')
       expect((await command($, 'idle on', origin)).text).toBe('Refused: only the operator can turn idle handoff on or off.')
       expect((await command($, 'idle', origin)).text).toBe(IDLE_ON)

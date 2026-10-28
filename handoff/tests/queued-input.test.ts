@@ -42,6 +42,12 @@ describe('input queued at the crossing', () => {
     expect(await use($)).not.toContain(HELD)
   })
 
+  test('two tool results at once in the turn that won: the held note goes on one', { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await session($, on)
+    await lose($, seen)
+    expect((await Promise.all([use($), use($)])).filter(text => text.includes(HELD))).toHaveLength(1)
+  })
+
   test("a turn that starts before the arming turn's end is heard keeps its id: it can arm, and the held handoff crosses at its end", { plugins: [IN_FLIGHT] }, async ($, on) => {
     const seen = await session($, on)
     await refuse($)

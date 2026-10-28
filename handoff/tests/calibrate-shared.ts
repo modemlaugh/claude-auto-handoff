@@ -30,6 +30,7 @@ export type Rec = {
   floor: number | null
   recovery: Spend | null
   isIdle?: boolean
+  isOperators?: boolean
 }
 
 function rec(

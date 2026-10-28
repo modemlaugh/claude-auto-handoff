@@ -28,10 +28,12 @@ describe('the project setting', () => {
     expect(seen.files.get(FOLDER_IGNORE)).toBe('*\n')
   })
 
-  test("the folder's own ignore file is left alone", async ($, on) => {
-    const seen = await session($, on, { files: { [FOLDER_IGNORE]: 'kept as is\n' } })
+  // a repository can commit the folder's ignore file with other content; the
+  // safety copy, which holds both prompts, would then show to git add.
+  test("the folder's own ignore file is made to ignore everything, whatever it held", async ($, on) => {
+    const seen = await session($, on, { files: { [FOLDER_IGNORE]: '# ignores nothing\n' } })
     await command($, 'off')
-    expect(seen.files.get(FOLDER_IGNORE)).toBe('kept as is\n')
+    expect(seen.files.get(FOLDER_IGNORE)).toBe('*\n')
   })
 
   test("the shared state folder's ignore file is never written", async ($, on) => {

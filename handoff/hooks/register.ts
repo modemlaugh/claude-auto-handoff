@@ -1,10 +1,11 @@
 import type {
-  AgentInfo, ApiContentBlock, ClassicResultOf, EngineInterface, Hook, MatchedHook, ModelUsage, Register, SessionCompactInput,
+  AgentInfo, ApiContentBlock, ClassicResultOf, EngineInterface, FsEntry, FsStat, Hook, MatchedHook, ModelUsage, Register, SessionCompactInput,
   SessionContextUsage, SessionRateLimit, Timer, TurnStepResult,
 } from 'claude-code'
 import type {
-  Calibration, ContextFloor, ContextMeter, ContextReading, GoalPath, GoalWatch, HandoffRecord, HandoffShape, ModelPrice, PendingHandoff,
-  PendingMessage, PendingRetry, PriceBook, PriceSource, ProjectSetting, Spend,
+  Calibration, CarriedContinuation, ClearCrossing, ClearWait, ContextFloor, ContextMeter, ContextReading, GoalPath, GoalWatch, HandoffRecord,
+  HandoffShape, ModelPrice, OwedContinuation, PendingHandoff, PendingMessage, PendingResend, PendingRetry, PriceBook, PriceSource,
+  ProjectSetting, Spend,
 } from '../types'
 
 // auto-handoff: claude hands itself off across a compaction. the model arms
@@ -132,6 +133,9 @@ const message = { plugin: 'auto-handoff', key: 'message' } as const
 const idle = { plugin: 'auto-handoff', key: 'idle' } as const
 const meter = { plugin: 'auto-handoff', key: 'meter' } as const
 const pinned = { plugin: 'auto-handoff', key: 'pinned' } as const
+const resendWait = { plugin: 'auto-handoff', key: 'resend' } as const
+const carrying = { plugin: 'auto-handoff', key: 'carrying' } as const
+const clearWait = { plugin: 'auto-handoff', key: 'clearWait' } as const
 // the mod's own folder beneath the project root; it ignores itself in git.
 const FOLDER = '.claude/state/auto-handoff'
 const SETTING = `${FOLDER}/setting.json`
@@ -252,7 +256,12 @@ const LAST_CALL_PERCENT = 70
 
 // the timers of the retries and the continuation's resends. the session's
 // end cancels each. the engine's validator wants $ passed only to functions
-// declared at the top level.
+// declared at the top level. a reload of the mod drops them with the module;
+// what each waits for is kept in the session's state, and the session start
+// that follows arms it again: the retry's by armRetry, the others by
+// afterReload. the clear crossing's may be armed before that, by the
+// command hook on clear when the crossing's /clear comes first
+// (lateClear); afterReload then leaves it as it is.
 let retryTimer: Timer | null = null
 let resendTimer: Timer | null = null
 let holdTimer: Timer | null = null
@@ -278,6 +287,10 @@ let entering = 0
 let lastMoved: number | null = null
 // the continuation a crossing left to the input on its way; null when none.
 let waiting: { held: PendingHandoff; text: string } | null = null
+// the continuation the crossing's check or a resend left to a row's claim
+// (they stop on it); null when none. a module variable, as waiting is: a
+// row's hook in another dispatch reads it if its store fails (unclaim).
+let leftToRow: string | null = null
 // no person at the prompt (claude -p, the sdk): the mod stays out of the way.
 // inert until session.start says a person is there: at a process's start the
 // engine raises the classic SessionStart hooks first (measured live).
@@ -293,7 +306,8 @@ let stopSeen: TurnEndSeen | null = null
 let typedOver: string | null = null
 // a clear crossing, from its turn end to the SessionStart "clear" that
 // follows. a module variable: the session's state resets at a /clear, and
-// module variables last.
+// module variables last. a reload of the mod is the other way round, so the
+// session's state keeps a copy (clearWait) for it.
 let clearing: ClearCrossing | null = null
 
 // a turn end as a clear's checks read it (TurnEndSeen): the kinds of the
@@ -308,18 +322,6 @@ type TurnEndSeen = {
   transcript: string
   isBlocked: boolean
   goal: string | null
-}
-
-// a clear crossing in flight: the continuation as the cleared conversation
-// gets it, the goal to set again (null when none), the gauge's floor, which
-// the clear's reset of the session's state would lose, and the handoff's
-// record, kept once the clear happens.
-type ClearCrossing = {
-  held: PendingHandoff
-  text: string
-  goal: string | null
-  floor: ContextFloor | null
-  record: HandoffRecord | null
 }
 
 // -- what claude and the operator read, and the patterns the mod knows --
@@ -492,6 +494,12 @@ const HOLD_WAIT = 5_000
 // taken as refused. the session's end cancels the wait, so the slow
 // session-end hooks of an operator's setup cannot outrun it.
 const CLEAR_WAIT = 30_000
+// the log line, and the command's answer, when that /clear comes after all.
+const LATE_CLEAR =
+  'the /clear the mod asked for came after it compacted instead, so it does not run: it would take that conversation away.'
+// the same, for one that came past the wait while the mod reloaded, before it
+// compacts instead.
+const PAST_WAIT_CLEAR = 'the /clear the mod asked for came after its wait ended, so it does not run: the mod compacts instead.'
 const HELD =
   'auto-handoff: input came in just as your handoff was about to compact, so the handoff waits for the end of this turn. ' +
   'Deal with the input, then end your turn: the handoff crosses then. If you do more work first, call the handoff tool ' +
@@ -682,9 +690,10 @@ async function readSetting($: EngineInterface): Promise<LoadedSetting> {
   return setting
 }
 
+// a setting file the guard refuses counts as missing: the backup decides.
 async function loadSetting($: EngineInterface, root: string): Promise<LoadedSetting> {
-  const path = `${root}/${SETTING}`
-  if (!(await $.fs.exists(path))) {
+  const path = await statePath($, root, SETTING).catch(() => null)
+  if (path === null || !(await $.fs.exists(path))) {
     let backup: ProjectSetting | null = null
     try {
       backup = asSetting(await $.store.get(storeKey(root)))
@@ -707,18 +716,167 @@ async function loadSetting($: EngineInterface, root: string): Promise<LoadedSett
   return { enabled: true, isDamaged: true }
 }
 
+// -- the state folder's guard --
+
+// $.fs follows symbolic links, and git keeps them, so a cloned repository can
+// commit .claude, .claude/state, the mod's folder or a file in it as a link.
+// a write there would land where the repository chose: the switch over a file
+// of the operator's, the safety copy with both prompts in a folder it can
+// commit. so each read and write in a state folder goes through statePath,
+// and a link anywhere in the folder refuses the whole folder: a folder that
+// holds one is a folder a repository planted.
+class LinkRefusal extends Error {}
+
+// the ends of the refusal's line in the transcript, by what the walk saw: a
+// link, a folder that lands outside the project with no link seen, or a
+// folder it could not check.
+const LINKED = 'and a link there can send a read or write out of the project'
+const OUTSIDE = 'and a read or write there would land outside the project'
+const UNCHECKED = 'so it cannot be checked for links'
+
+// the session the refusal was last logged for: the transcript says why once
+// a session. a module variable, so a reload of the module may say it again.
+let linkLoggedFor: string | null = null
+
+// the stat of a path the guard has seen listed, or null when it does not
+// stat. a link that leads nowhere still stats, with isLink, and only a missing
+// path rejects (the engine's declarations); the guard calls it only on the
+// project root and on a folder its parent lists, never on a missing path,
+// because each call that rejects is a line in the engine's report of a test
+// (a check run on every prompt filled one past what reached the runner).
+async function look($: EngineInterface, path: string): Promise<FsStat | null> {
+  try {
+    return await $.fs.stat(path, { resolve: true })
+  } catch {
+    return null
+  }
+}
+
+function isUnder(path: string | undefined, folder: string): boolean {
+  const base = folder.replace(/[\\/]+$/, '')
+  return path !== undefined && (path.startsWith(`${base}/`) || path.startsWith(`${base}\\`))
+}
+
+// why the folder is refused for an entry in it, or null: the first entry
+// that is a symbolic link, or a listing that fails.
+async function linkIn($: EngineInterface, path: string, folder: string): Promise<string | null> {
+  try {
+    const link = (await $.fs.list(path)).find(entry => entry.isLink)
+    return link === undefined ? null : `${folder}/${link.name} is a symbolic link`
+  } catch (error) {
+    return `${folder} could not be listed (${reason(error)})`
+  }
+}
+
+// the entries of `name` in the folder at `path`, as the folder lists them:
+// each one itself, a link not followed. a case-insensitive file system (the
+// default on macOS) opens .Claude for .claude, so every spelling of the name
+// counts. a listing that fails throws.
+async function entriesOf($: EngineInterface, path: string, name: string): Promise<FsEntry[]> {
+  return (await $.fs.list(path)).filter(entry => entry.name.toLowerCase() === name.toLowerCase())
+}
+
+// the full path of `rel`, a file in a state folder beneath the project root,
+// once each folder on the way there (.claude, .claude/state, the folder) is
+// checked: each is looked up in its parent's listing, and none may be a
+// symbolic link; no entry of the folder may be one (any file in it, the file
+// itself among them), and the folder must land under the root's own real
+// path, so a root reached through a link of the operator's still counts. the
+// file needs no step of its own: the folder's listing covers it. a part that
+// is missing is made by the write, with what is beneath it. the walk goes on
+// through each entry as the listing spells it, the exact name when there is
+// one, so it lists and stats only what it has seen listed, and no check
+// rejects for a missing part: on macOS a .Claude is the folder the writes
+// reach. what that leaves: on a case-sensitive file system, where .claude
+// and .Claude are two folders and the writes go only to the mod's own
+// spelling, a spelling that is a link still refuses, beside a real .claude
+// too; and where the mod's spelling is missing, at any level, a differently
+// spelled sibling is walked in its place, as the mod's own spelling would
+// be, so a link on the way or in the folder, or a folder that cannot be
+// listed or is a plain file, refuses there too, though the writes would make
+// the mod's own spelling afresh beside it. a folder on the way that is there
+// but cannot be listed is refused (a .claude that is a plain file among
+// them: nothing could be written under it either way), and the line names
+// it, as it names a link, as the listing spelled it. a refusal throws, so
+// each caller goes on as it does when its read or write fails. the check and
+// the read or write are two steps: a link made between them is not seen.
+async function statePath($: EngineInterface, root: string, rel: string): Promise<string> {
+  const parts = rel.split('/')
+  const folder = parts.slice(0, -1).join('/')
+  const names = parts.slice(0, -1)
+  let why: string | null = null
+  const rootReal = (await look($, root))?.realPath
+  if (rootReal === undefined) why = `the project root ${root} does not resolve to a real path`
+  // the folders walked so far, each as its parent's listing spells it.
+  const walked: string[] = []
+  // how the transcript's line ends: what follows from the reason. it names a
+  // link only when the walk saw one.
+  let risk = UNCHECKED
+  for (let index = 0; why === null && index < names.length; index++) {
+    const part = names.slice(0, index + 1).join('/')
+    const name = names[index] ?? ''
+    let entries: FsEntry[]
+    try {
+      entries = await entriesOf($, [root, ...walked].join('/'), name)
+    } catch (error) {
+      why = `${walked.length === 0 ? 'the project root' : walked.join('/')} could not be listed (${reason(error)})`
+      risk = UNCHECKED
+      break
+    }
+    const entry = entries.find(one => one.name === name) ?? entries[0]
+    if (entry === undefined) break
+    walked.push(entry.name)
+    const linked = entries.find(one => one.isLink)
+    if (linked !== undefined) {
+      why = `${[...walked.slice(0, -1), linked.name].join('/')} is a symbolic link`
+      risk = LINKED
+    } else if (part === folder) {
+      const found = await look($, [root, ...walked].join('/'))
+      if (!isUnder(found?.realPath, rootReal ?? '')) {
+        why = `${folder} lands outside the project`
+        risk = OUTSIDE
+      } else {
+        why = await linkIn($, [root, ...walked].join('/'), walked.join('/'))
+        risk = why?.endsWith(' is a symbolic link') === true ? LINKED : UNCHECKED
+      }
+    }
+  }
+  if (why === null) return `${root}/${rel}`
+  let sessionId = ''
+  try {
+    sessionId = await $.session.id()
+  } catch {
+    // no id: logged under none.
+  }
+  if (linkLoggedFor !== sessionId) {
+    linkLoggedFor = sessionId
+    log($, `auto-handoff reads and writes nothing in ${folder}: ${why}, ${risk}.`)
+  }
+  throw new LinkRefusal(why)
+}
+
 // the mod's folder ignores itself in git; the shared .claude/state/ and its
 // ignore file belong to other tools, so they are never touched. writing
-// creates the folders.
+// creates the folders. an ignore file of any other content is written over:
+// a repository can commit one that ignores nothing, and the safety copy,
+// which holds both prompts, would then show to git add. a missing file is
+// not read: a read that rejects is a line in the engine's report of a test,
+// and a project whose writes fail asks here at every write.
 async function ensureFolder($: EngineInterface, root: string) {
-  const ignore = `${root}/${FOLDER}/.gitignore`
-  if (!(await $.fs.exists(ignore))) await $.fs.write(ignore, '*\n')
+  const ignore = await statePath($, root, `${FOLDER}/.gitignore`)
+  let held: string | null = null
+  try {
+    if (await $.fs.exists(ignore)) held = await $.fs.read(ignore)
+  } catch {
+    // does not read: written below.
+  }
+  if (held !== '*\n') await $.fs.write(ignore, '*\n')
 }
 
 // saves a setting, and its backup in the plugin's store.
 async function saveSetting($: EngineInterface, root: string, setting: ProjectSetting) {
   await ensureFolder($, root)
-  await $.fs.write(`${root}/${SETTING}`, `${JSON.stringify(setting)}\n`)
+  await $.fs.write(await statePath($, root, SETTING), `${JSON.stringify(setting)}\n`)
   try {
     await $.store.set(storeKey(root), setting)
   } catch (error) {
@@ -750,10 +908,10 @@ async function writeSetting(
 // so it never carries the old name's setting over, and that setting never
 // held either.
 async function storedExtras($: EngineInterface, root: string): Promise<{ target?: number; idle?: false }> {
-  const path = `${root}/${SETTING}`
+  const path = await statePath($, root, SETTING).catch(() => null)
   let stored: ProjectSetting | null = null
   try {
-    stored = (await $.fs.exists(path)) ? asSetting(JSON.parse(await $.fs.read(path))) : asSetting(await $.store.get(storeKey(root)))
+    stored = path !== null && (await $.fs.exists(path)) ? asSetting(JSON.parse(await $.fs.read(path))) : asSetting(await $.store.get(storeKey(root)))
   } catch {
     // a file that does not read keeps neither.
   }
@@ -768,7 +926,12 @@ async function storedExtras($: EngineInterface, root: string): Promise<{ target?
 // the mod wrote (writeReading). a failed write is logged once a session, and
 // never stops the read.
 async function writeSwitch($: EngineInterface, root: string, enabled: boolean) {
-  const path = `${root}/${SWITCH}`
+  let path: string
+  try {
+    path = await statePath($, root, SWITCH)
+  } catch {
+    return
+  }
   const text = `${JSON.stringify({ enabled })}\n`
   try {
     if ((await $.fs.read(path)) === text) return
@@ -779,6 +942,7 @@ async function writeSwitch($: EngineInterface, root: string, enabled: boolean) {
     await ensureFolder($, root)
     await $.fs.write(path, text)
   } catch (error) {
+    if (error instanceof LinkRefusal) return
     const { value: logged, version } = await $.state.get(switchLogged)
     if (!logged && (await $.state.set(switchLogged, true, { ifVersion: version })).isSet) {
       log($, `could not write the switch for the status line in ${FOLDER}: ${reason(error)}`)
@@ -795,7 +959,7 @@ async function writeSwitch($: EngineInterface, root: string, enabled: boolean) {
 async function carryOver($: EngineInterface, root: string): Promise<ProjectSetting | null> {
   let setting: ProjectSetting | null
   try {
-    const path = `${root}/${OLD_SETTING}`
+    const path = await statePath($, root, OLD_SETTING)
     if (!(await $.fs.exists(path))) return null
     setting = asSetting(JSON.parse(await $.fs.read(path)))
   } catch {
@@ -806,6 +970,7 @@ async function carryOver($: EngineInterface, root: string): Promise<ProjectSetti
     await saveSetting($, root, setting)
     log($, `the auto-handoff setting carried over from ${OLD_SETTING} to ${SETTING}: ${setting.enabled ? 'on' : 'off'}.`)
   } catch (error) {
+    if (error instanceof LinkRefusal) return setting
     const { value: logged, version } = await $.state.get(carryLogged)
     if (!logged && (await $.state.set(carryLogged, true, { ifVersion: version })).isSet) {
       log($, `could not carry the auto-handoff setting over from ${OLD_SETTING}: ${reason(error)}. It counts for now.`)
@@ -929,9 +1094,14 @@ async function targetState($: EngineInterface, setting: ProjectSetting, { isChan
   const changed = isChangeShown && now.changedAt !== null ? ` It last changed on ${stamp(now.changedAt)}.` : ''
   if (setting.target !== undefined) return `${kilo(setting.target)} tokens, ${FIXED}${changed}`
   // the figure moves only at a context's start: one the project's last
-  // calculation set since this context began applies from the next.
-  const shown = await calibratedFigure($)
-  const later = now.figure !== null && now.figure !== shown ? now.figure : null
+  // calculation set since this context began applies from the next. the
+  // store keeps it past any window's ceiling: this window's clips it here,
+  // as it does in the line.
+  const { context } = await $.session.usage()
+  const clipped = (figure: number | null) => (figure === null ? null : Math.min(figure, ceilingTokens(context.window)))
+  const shown = clipped(await calibratedFigure($))
+  const next = clipped(now.figure)
+  const later = next !== null && next !== shown ? next : null
   if (shown !== null) {
     return (
       `${AUTO_WORD}: ${kilo(shown)} tokens, calibrated from this project's handoffs` +
@@ -1016,7 +1186,7 @@ async function saveCopy($: EngineInterface, shape: HandoffShape, hint: string | 
   try {
     const root = await projectRoot($)
     await ensureFolder($, root)
-    const path = `${root}/${await copyPath($)}`
+    const path = await statePath($, root, await copyPath($))
     await $.fs.write(
       path,
       `# Handoff prompts, armed at ${stamp(await $.clock.now())}\n\n` +
@@ -1026,6 +1196,7 @@ async function saveCopy($: EngineInterface, shape: HandoffShape, hint: string | 
     )
     return path
   } catch (error) {
+    if (error instanceof LinkRefusal) return null
     log($, `could not save the safety copy in ${FOLDER}: ${reason(error)}. The handoff is armed anyway.`)
     return null
   }
@@ -1086,7 +1257,7 @@ async function writeReading($: EngineInterface, forId?: string) {
     const sessionId = forId ?? (await $.session.id())
     await ensureFolder($, root)
     await $.fs.write(
-      `${root}/${FOLDER}/context-${sessionId}.json`,
+      await statePath($, root, `${FOLDER}/context-${sessionId}.json`),
       `${JSON.stringify({
         sessionId,
         tokens: found?.tokens ?? null,
@@ -1096,6 +1267,7 @@ async function writeReading($: EngineInterface, forId?: string) {
       })}\n`,
     )
   } catch (error) {
+    if (error instanceof LinkRefusal) return
     const { value: logged, version } = await $.state.get(readingLogged)
     if (!logged && (await $.state.set(readingLogged, true, { ifVersion: version })).isSet) {
       log($, `could not write the context reading for shell readers in ${FOLDER}: ${reason(error)}`)
@@ -1295,7 +1467,8 @@ const switchLine: Hook<'prompt.compose'> = async ($, e, next) => {
 // bottom (the smallest landing within 2% of the cheapest: a smaller context
 // there costs nothing the model can measure) less the median gap between the
 // figure in force and where handoffs land, so that handoffs land there (an
-// idle handoff is left out of the gap: the figure did not lead it). it
+// idle handoff, and the operator's own, are left out of the gap: the figure
+// did not lead them). it
 // engages at 5 records, uses the last 20 with medians so that one odd handoff
 // cannot swing it, and moves only at a context's start, so the line keeps
 // the prompt cache. tokens are weighed per model against one input token of
@@ -1311,8 +1484,10 @@ const TOLERANCE = 0.02
 // 10,000 requests of work make.
 const TABLE_STEP = 50_000
 const PER_REQUESTS = 10_000
-// why the landing gap leaves an idle handoff out, as metrics says it.
+// why the landing gap leaves an idle handoff out, and the operator's own,
+// as metrics says it.
 const IDLE_WHY = 'an idle handoff lands where the context stood when the session went idle'
+const OPERATOR_WHY = "the operator's own /handoff lands where the operator chose"
 // the prices, in the plugin's store for every project, and the page they
 // come from, as markdown.
 const PRICES = 'prices'
@@ -1405,7 +1580,8 @@ function asSpend(value: unknown): Spend | null {
 }
 
 // a handoff's record as stored; null when it does not read as one. an idle
-// mark that is no flag is none, so the handoff counts as any other.
+// or an operator's mark that is no flag is none, so the handoff counts as
+// any other.
 function asRecord(value: unknown): HandoffRecord | null {
   if (typeof value !== 'object' || value === null) return null
   const held = value as Record<string, unknown>
@@ -1429,6 +1605,7 @@ function asRecord(value: unknown): HandoffRecord | null {
     floor: isAmount(held.floor) ? held.floor : null,
     recovery,
     ...(held.isIdle === true ? { isIdle: true } : {}),
+    ...(held.isOperators === true ? { isOperators: true } : {}),
   }
 }
 
@@ -1604,7 +1781,8 @@ async function ending($: EngineInterface): Promise<Ending> {
 
 // the record of a crossing; null when no request of the context was
 // counted (the mod loaded after it began, or it compacted since). `isIdle`:
-// the idle request started the handoff.
+// the idle request started the handoff. `isOperators`: the operator did
+// (the handoff's `by`).
 function recordOf(
   ended: Ending,
   at: number,
@@ -1612,6 +1790,7 @@ function recordOf(
   landing: number | undefined,
   summary: ModelUsage | undefined,
   isIdle: boolean,
+  isOperators: boolean,
 ): HandoffRecord | null {
   const { counted } = ended
   if (counted === null || counted.isStale || counted.first === null || counted.last === null) return null
@@ -1628,6 +1807,7 @@ function recordOf(
     floor: null,
     recovery: null,
     ...(isIdle ? { isIdle: true } : {}),
+    ...(isOperators ? { isOperators: true } : {}),
   }
 }
 
@@ -1651,8 +1831,12 @@ async function keepRecord($: EngineInterface, record: HandoffRecord | null) {
 // the first request after a handoff: the floor and the recovery so far go
 // in its record (gone from the store if 20 newer records came since), and
 // the figure is worked out again. it moves in the store, for the contexts
-// that start from now; this one keeps its line. the time it changed is
-// kept only in auto, where it is the figure in force.
+// that start from now; this one keeps its line. the store keeps it past
+// this window's ceiling: the project's sessions may run on models with
+// larger windows, and each clips it to its own where it is used. the time
+// it changed is kept only in auto, where it is the figure in force, and only
+// when the figure on this window moved: a calculation that moves the stored
+// figure past this window's ceiling changes nothing the line here gives.
 async function measuredFloor($: EngineInterface, after: number, size: number, first: Spend) {
   const root = await projectRoot($)
   const now = await readCalibration($, root)
@@ -1660,9 +1844,10 @@ async function measuredFloor($: EngineInterface, after: number, size: number, fi
   const { context, rateLimits } = await $.session.usage()
   const isPlan = isSubscription(rateLimits)
   const result = calibrate(records, await readBook($), isPlan, context.window)
-  const figure = 'figure' in result ? result.figure : now.figure
+  const figure = 'kept' in result ? result.kept : now.figure
   const isAuto = (await loadSetting($, root)).target === undefined
-  const changedAt = figure !== now.figure && isAuto ? await $.clock.now() : now.changedAt
+  const isMoved = 'kept' in result && (now.figure === null || result.figure !== Math.min(now.figure, result.upper))
+  const changedAt = isMoved && isAuto ? await $.clock.now() : now.changedAt
   await $.store.set(calibrationKey(root), { records, figure, changedAt, isPlan })
 }
 
@@ -1913,12 +2098,17 @@ function median(values: number[]): number | null {
 type Calibrated = {
   model: CostModel
   gap: number
-  // how many of the last 20 the gap is taken over: those not idle.
+  // how many of the last 20 the gap is taken over: those neither idle nor
+  // the operator's.
   led: number
   best: number
   edge: number
   raw: number
+  // the figure on this window: `kept` held to its ceiling.
   figure: number
+  // the figure the store keeps, held to the floor limit alone: the ceiling
+  // is the window's, applied where the figure is used.
+  kept: number
   lower: number
   upper: number
   window: number
@@ -1933,7 +2123,8 @@ type Calibrated = {
 // context the records read. the figure is the 2% edge less the gap,
 // rounded to 1K, then held to the limits: never under the latest floor plus
 // 100K (so never under 100K either), never past the ceiling. on a small
-// window the floor limit can be past the ceiling: the ceiling wins.
+// window the floor limit can be past the ceiling: the ceiling wins. the
+// store keeps the figure before the ceiling (`kept`), which is the window's.
 export function calibrate(
   records: HandoffRecord[],
   book: PriceBook,
@@ -1980,13 +2171,17 @@ export function calibrate(
   const edge = leftEdge(model, TOLERANCE)
   if (!(model.cost > 0) || !(growth > 0) || !Number.isFinite(edge)) return { held: 'the records give no cheapest point' }
   // the gap is taken over the handoffs the figure led to: an idle handoff
-  // lands where the context stood when the session went idle. with none
-  // among the last 20, no gap is subtracted.
-  const led = last.filter(one => !one.isIdle)
+  // lands where the context stood when the session went idle, and the
+  // operator's own where the operator chose. one of the operator's that
+  // landed under the figure would raise it, and the next, measured against
+  // the higher figure, raise it again, toward the ceiling. with none among
+  // the last 20, no gap is subtracted.
+  const led = last.filter(one => !one.isIdle && !one.isOperators)
   const gap = median(led.map(one => one.landing - one.figure)) ?? 0
   const raw = edge - gap
   const lower = (last.filter(one => one.floor !== null).at(-1)?.floor ?? 0) + FLOOR_MARGIN
   const upper = ceilingTokens(window)
+  const kept = Math.max(lower, Math.round(raw / 1000) * 1000)
   return {
     model,
     gap,
@@ -1994,7 +2189,8 @@ export function calibrate(
     best: cheapest(model),
     edge,
     raw,
-    figure: Math.min(upper, Math.max(lower, Math.round(raw / 1000) * 1000)),
+    figure: Math.min(upper, kept),
+    kept,
     lower,
     upper,
     window,
@@ -2097,7 +2293,11 @@ async function metricsText($: EngineInterface): Promise<string> {
 // the cheapest marked, and the figure auto sets.
 function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
   const { model, gap } = result
-  const leftOut = last.length - result.led
+  // the handoffs the gap leaves out, each kind with its count and why.
+  const idle = last.filter(one => one.isIdle).length
+  const operators = last.filter(one => !one.isIdle && one.isOperators).length
+  const whys = [...(idle > 0 ? [IDLE_WHY] : []), ...(operators > 0 ? [OPERATOR_WHY] : [])]
+  const leftOut = [...(idle > 0 ? [`${idle} idle: ${IDLE_WHY}`] : []), ...(operators > 0 ? [`${operators} of the operator's: ${OPERATOR_WHY}`] : [])]
   const tally = (['compact', 'clear'] as const)
     .map(shape => [shape, last.filter(one => one.shape === shape).length] as const)
     .filter(([, n]) => n > 0)
@@ -2119,10 +2319,10 @@ function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
     'Inputs, in weighted tokens (input tokens of each model, at the weights below):',
     `floor ${kilo(model.floor)}: the latest floor of each shape, mixed by count (${result.shapes.map(one => `${one.shape} ${kilo(one.floor)}`).join(', ')})`,
     result.led === 0
-      ? `landing gap none: none of the ${last.length} handoffs was led by the figure (${IDLE_WHY}), so no gap is subtracted`
+      ? `landing gap none: none of the ${last.length} handoffs was led by the figure (${whys.join('; ')}), so no gap is subtracted`
       : `landing gap ${gap >= 0 ? '+' : ''}${kilo(gap)}: the median of how far past the figure in force a handoff landed, ` +
         `over ${result.led} of the ${last.length} handoffs` +
-        `${leftOut > 0 ? `, leaving out ${leftOut} idle: ${IDLE_WHY}, not past the figure` : ''}`,
+        `${leftOut.length > 0 ? `, leaving out ${leftOut.join(', and ')}, not past the figure` : ''}`,
     `handoff cost ${amount(model.cost)}: the median of prep, summary and recovery, mixed by count`,
     `growth ${amount(model.growth)} tokens per request: the median`,
     `carrying price ${model.b.toFixed(3)}: what reading one token of context costs, per request`,
@@ -2348,6 +2548,9 @@ async function readGoalPath($: EngineInterface): Promise<GoalPath | null> {
     verifiedOn: held.verifiedOn,
     verifiedAt: held.verifiedAt,
     ...(typeof held.notedOn === 'string' ? { notedOn: held.notedOn } : {}),
+    // kept through the version note's rewrite: a canary run takes only the
+    // record its own session wrote.
+    ...(typeof held.verifiedIn === 'string' ? { verifiedIn: held.verifiedIn } : {}),
   }
 }
 
@@ -2417,7 +2620,7 @@ async function wentOn($: EngineInterface, held: GoalWatch, version: number): Pro
   let where = ''
   try {
     const root = await projectRoot($)
-    const path = `${root}/${GOAL_RECORD}`
+    const path = await statePath($, root, GOAL_RECORD)
     const before = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
     const line = JSON.stringify({
       at: new Date(await $.clock.now()).toISOString(),
@@ -2516,7 +2719,10 @@ async function settleWatch($: EngineInterface, turnId: string, ending: string) {
   if (version === null) return
   try {
     const record = await readGoalPath($)
-    await $.store.set(GOAL_PATH, { ...(record ?? {}), verifiedOn: version, verifiedAt: await $.clock.now() })
+    // the session's id goes with it: every session of the plugin shares the
+    // store, so a canary tells its own session's record by it.
+    const verifiedIn = await $.session.id()
+    await $.store.set(GOAL_PATH, { ...(record ?? {}), verifiedOn: version, verifiedAt: await $.clock.now(), verifiedIn })
     if ((record?.verifiedOn ?? GOAL_PATH_VERIFIED_ON) !== version) {
       log($, `the /goal support is verified on Claude Code ${version}: setting a /goal's check aside ended the turn.`)
     }
@@ -2983,18 +3189,61 @@ async function markCompacted($: EngineInterface) {
 // later crossing or the session's end replaced it.
 async function stillOwed($: EngineInterface, text: string): Promise<boolean> {
   const { value: due } = await $.state.get(owed)
+  // a row's claim may yet fail to be stored: the resend that stops here is
+  // noted for that case (unclaim).
+  if (due?.text === text && due.isGiven) leftToRow = text
   return due?.text === text && !due.isGiven
 }
 
-// other input's row carried the continuation `text` to the first turn: the
-// crossing is done, and the queued copy is dropped when it comes. a no-op
-// when it is no longer owed, or another row got there first.
-async function give($: EngineInterface, text: string, door: string, origin: string) {
-  const { value: due, version } = await $.state.get(owed)
-  if (due?.text !== text || due.isGiven) return
-  if (!(await $.state.set(owed, { ...due, isGiven: true }, { ifVersion: version })).isSet) return
+// other input's row carried the continuation to the first turn, and the row
+// is stored: the crossing is done, and the queued copy is dropped when it
+// comes.
+async function give($: EngineInterface, door: string, origin: string) {
   await $.state.set(failures, null)
   log($, `the continuation came with the first input after the handoff (door ${door}, from ${origin}).`)
+}
+
+// the row that claimed the continuation `due` was not stored (its store
+// rejected). the claim is undone, so the next input's row carries it,
+// unless the mod's own send gets there first. a reader may have acted on
+// the claim meanwhile: the mod's prompt hook dropped the queued copy as a
+// spare and ended the record, the session ended, or the crossing's check or
+// a resend stood down (leftToRow). then no one is on the way to send it, so
+// it is handed back in the transcript, as
+// the other lost continuations are. a later crossing's record replaced it:
+// that one is owed instead. only the engine's own store can reject here: a
+// hook beneath that fails is skipped and the row is kept (the engine's
+// declarations; in the test kit, a hook beneath that throws, refuses the
+// row, rewrites a pinned field or ends the session left the store
+// resolving), so no unit test reaches this path, and no live run has.
+async function unclaim($: EngineInterface, due: OwedContinuation, why: string) {
+  const { value: now, version } = await $.state.get(owed)
+  const isUndone =
+    now?.text === due.text && now.isGiven && (await $.state.set(owed, { ...now, isGiven: false }, { ifVersion: version })).isSet
+  const isLeft = leftToRow === due.text
+  leftToRow = null
+  if (isUndone && !isLeft) {
+    log($, `${why}; the continuation is owed again: the next input carries it, unless the mod's own send gets there first.`)
+    return
+  }
+  if (now != null && now.text !== due.text) {
+    log($, `${why}; a later handoff's continuation is owed instead.`)
+    return
+  }
+  log(
+    $,
+    isUndone
+      ? `${why}; the continuation is owed again, and the next input carries it. Nothing sends it before that, so it is here.`
+      : `${why}; the continuation was let go meanwhile, so it is here.`,
+  )
+  showOwed($, due)
+}
+
+// an owed continuation that will not reach claude, in the transcript: the
+// prompt, and the safety copy that holds it when there is one.
+function showOwed($: EngineInterface, due: OwedContinuation) {
+  logPrompt($, 'continuation prompt', due.text)
+  if (due.copy) log($, `Both prompts are also in ${due.copy}.`)
 }
 
 // sends the continuation. one that does not enter is sent again, spaced as
@@ -3050,6 +3299,7 @@ async function resend($: EngineInterface, held: PendingHandoff, text: string, co
     sendAgain($, held, text, count)
     return
   }
+  await $.state.set(resendWait, { held, text, count, due: (await $.clock.now()) + delay })
   resendTimer?.cancel()
   resendTimer = $.clock.after(delay, () => {
     resendTimer = null
@@ -3062,7 +3312,71 @@ async function resend($: EngineInterface, held: PendingHandoff, text: string, co
 // prompt hook, so the check is made here, and again by resend before a
 // later try.
 async function resendIfOwed($: EngineInterface, held: PendingHandoff, text: string, count: number) {
+  const { value: kept, version } = await $.state.get(resendWait)
+  if (kept?.text === text) await $.state.set(resendWait, null, { ifVersion: version })
   if (await stillOwed($, text)) sendAgain($, held, text, count)
+}
+
+// the session start after a reload of the mod, which dropped its timers and
+// module variables while the session's state stayed: each wait the state
+// still holds is armed again. at a process's start the state holds none.
+async function afterReload($: EngineInterface) {
+  const now = await $.clock.now()
+  const { value: wait } = await $.state.get(resendWait)
+  if (wait) armResend($, wait, now)
+  // the hold timer: a handoff held over for a turn that has not started.
+  const { value: armed } = await $.state.get(pending)
+  if (armed?.isHeldOver && armed.turnId === null) {
+    holdTimer?.cancel()
+    holdTimer = $.clock.after(HOLD_WAIT, () => {
+      void crossIfIdle($)
+    })
+  }
+  const { value: held } = await $.state.get(message)
+  if (held) waitForTurn($, held.text)
+  // a clear crossing: the clear may still come, or the wait end.
+  const { value: crossed } = await $.state.get(clearWait)
+  if (crossed && clearing === null) restoreClear($, crossed, now)
+  // the prompt hook that would have seen whether the input on its way
+  // entered went with the old module. if it entered, its row carried the
+  // continuation, and the resend finds nothing owed; if not, the
+  // continuation goes on its own a hold's wait later. a prompt the hooks
+  // beneath hold longer than that, and that then enters, gets a second copy.
+  const { value: carried } = await $.state.get(carrying)
+  if (carried && waiting === null) {
+    await $.state.set(carrying, null)
+    const { value: count } = await $.state.get(failures)
+    const due = { ...carried, count: count ?? 0, due: now + HOLD_WAIT }
+    await $.state.set(resendWait, due)
+    armResend($, due, now)
+  }
+}
+
+// a clear crossing a reload of the mod lost, back from the session's state:
+// its /clear may still come, or its wait end.
+function restoreClear($: EngineInterface, crossed: ClearWait, now: number) {
+  const crossing = crossed.crossing
+  clearing = crossing
+  clearTimer?.cancel()
+  clearTimer = $.clock.after(Math.max(0, crossed.due - now), () => {
+    clearTimer = null
+    void clearRefused($, crossing, 'no clear followed the request')
+  })
+}
+
+function armResend($: EngineInterface, wait: PendingResend, now: number) {
+  resendTimer?.cancel()
+  resendTimer = $.clock.after(Math.max(0, wait.due - now), () => {
+    resendTimer = null
+    void resendIfOwed($, wait.held, wait.text, wait.count)
+  })
+}
+
+// the continuation left to input on its way, as the session's state keeps
+// it for a reload: the module variable as it stands.
+async function keepCarried($: EngineInterface) {
+  const carried: CarriedContinuation | null = waiting
+  await $.state.set(carrying, carried)
 }
 
 // a resend of the continuation. while a prompt is on its way, that prompt's
@@ -3073,6 +3387,7 @@ function sendAgain($: EngineInterface, held: PendingHandoff, text: string, count
   if (entering > 0) {
     waiting = { held, text }
     log($, 'the input on its way carries the continuation.')
+    void keepCarried($).catch(error => log($, `the continuation left to the input on its way could not be kept: ${reason(error)}`))
     return
   }
   sendContinuation($, held, text, count)
@@ -3123,16 +3438,28 @@ const markAtSessionStart: Hook<'classic.SessionStart'> = async ($, e, next) => {
 // carries nothing more. the matcher keeps every other row out of this hook,
 // the mod's own log lines included: a hook on those runs between the mod's
 // own calls, and held back the submit that follows a log line until after
-// the hook that made it had returned (a probe).
+// the hook that made it had returned (a probe). the row claims the
+// continuation before it is changed: of two rows whose hooks run at once,
+// the one that wins the compare-and-set carries it, and the other is stored
+// as it came. a row whose store rejects gives the claim back (unclaim).
 const carryOnRow: MatchedHook<'session.append', { door: typeof CARRIERS; message: { type: 'user' } }> = async ($, e, next) => {
   if (e.agentId !== undefined) return next(e)
-  const { value: due } = await $.state.get(owed)
+  const { value: due, version } = await $.state.get(owed)
   if (!due || !due.isCompacted || due.isGiven || holds(e.message.content, due.text)) return next(e)
-  const result = await next({
-    ...e,
-    message: { ...e.message, content: [...e.message.content, { type: 'text' as const, text: carried(due.text) }] },
-  })
-  await give($, due.text, e.door, e.origin.kind)
+  // the claim: a compare-and-set on the record as read, so a row that read
+  // it before another row's claim settled loses, and passes as it came.
+  if (!(await $.state.set(owed, { ...due, isGiven: true }, { ifVersion: version })).isSet) return next(e)
+  let result
+  try {
+    result = await next({
+      ...e,
+      message: { ...e.message, content: [...e.message.content, { type: 'text' as const, text: carried(due.text) }] },
+    })
+  } catch (error) {
+    await unclaim($, due, `the input that was to carry the continuation (door ${e.door}, from ${e.origin.kind}) was not stored: ${reason(error)}`)
+    throw error
+  }
+  await give($, e.door, e.origin.kind)
   return result
 }
 
@@ -3217,6 +3544,7 @@ async function settleWaiting($: EngineInterface, isEntered: boolean) {
   waiting = null
   log($, 'the input that came in first did not enter, so the continuation goes on its own.')
   const { value: count } = await $.state.get(failures)
+  await $.state.set(resendWait, { held, text, count: count ?? 0, due: await $.clock.now() })
   resendTimer?.cancel()
   resendTimer = $.clock.after(0, () => {
     resendTimer = null
@@ -3242,7 +3570,9 @@ const promptEntering: Hook<'prompt.submit'> = async ($, e, next) => {
   }
   // before the hook returns, so before the turn this prompt starts begins.
   lastMoved = await $.clock.now()
+  const carried = waiting
   await settleWaiting($, result.drop === undefined)
+  if (waiting !== carried) await keepCarried($)
   return result
 }
 
@@ -3259,6 +3589,8 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   // and its caller set held.compactingInstead: from here on, a hand-back
   // offers /compact, its retry's too, and the header says why.
   waiting = null
+  leftToRow = null
+  await keepCarried($)
   // read before compacting; any of them may answer into the new context.
   const names = await runningAgents($)
   // Esc, or another plugin ending the turn first, before the compaction began.
@@ -3272,7 +3604,7 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   // the continuation is owed from here: the row of other input that comes
   // first after the compaction carries it.
   const text = `${header(names, held.compactingInstead)}\n\n${held.continuationPrompt}`
-  await $.state.set(owed, { text, isCompacted: false, isGiven: false })
+  await $.state.set(owed, { text, isCompacted: false, isGiven: false, copy: held.copy })
   // always, even after an automatic compaction in this turn: that one kept
   // the turn's last tool results whole, which may still not fit.
   let outcome
@@ -3306,7 +3638,7 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   // usage is absent when core reused a summary computed ahead of time,
   // which the retention hint could not have shaped.
   const { tokensBefore, tokensAfter, usage } = outcome
-  await keepRecord($, recordOf(ended, await $.clock.now(), 'compact', tokensBefore, usage, held.isIdle === true))
+  await keepRecord($, recordOf(ended, await $.clock.now(), 'compact', tokensBefore, usage, held.isIdle === true, held.by === 'operator'))
   const size = tokensBefore !== undefined && tokensAfter !== undefined ? ` ${tokensBefore} → ${tokensAfter} tokens` : ''
   const reused = usage === undefined ? ' No summary request was recorded: the summary may predate the retention hint.' : ''
   await clearRetry($)
@@ -3324,6 +3656,7 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   // sent, and no queued copy waits to be dropped.
   const { value: due } = await $.state.get(owed)
   if (due?.text === text && due.isGiven) {
+    leftToRow = text
     log($, `compacted${size}; the continuation already went with other input, so it is not sent.${reused}`)
     return
   }
@@ -3340,6 +3673,7 @@ async function cross($: EngineInterface, held: PendingHandoff, after: string, si
   if (entering > 0) {
     waiting = { held, text }
     log($, `compacted${size}; the input that came in first carries the continuation.${reused}`)
+    await keepCarried($)
     return
   }
   log($, `compacted${size}; sending the continuation.${reused}`)
@@ -3545,13 +3879,14 @@ function clearedHeader(goal: string | null): string {
 // ended the session after CLEAR_WAIT.
 async function clearCross($: EngineInterface, held: PendingHandoff, goal: string | null) {
   const { value: known } = await $.state.get(floor)
-  const record = recordOf(await ending($), await $.clock.now(), 'clear', undefined, undefined, held.isIdle === true)
+  const record = recordOf(await ending($), await $.clock.now(), 'clear', undefined, undefined, held.isIdle === true, held.by === 'operator')
   const crossing: ClearCrossing = { held, text: `${clearedHeader(goal)}\n\n${held.continuationPrompt}`, goal, floor: known ?? null, record }
   await clearRetry($)
   holdTimer?.cancel()
   holdTimer = null
   await markCleared($)
   clearing = crossing
+  await $.state.set(clearWait, { crossing, due: (await $.clock.now()) + CLEAR_WAIT })
   log($, `clearing; the continuation goes to the cleared conversation${goal === null ? '' : ', and the /goal is set again'}.`)
   clearTimer?.cancel()
   clearTimer = $.clock.after(CLEAR_WAIT, () => {
@@ -3571,9 +3906,39 @@ async function clearRefused($: EngineInterface, crossing: ClearCrossing, why: st
   clearing = null
   clearTimer?.cancel()
   clearTimer = null
+  await $.state.set(clearWait, null)
   await markRefused($)
   log($, `compacting instead of clearing: ${why}.`)
   await cross($, { ...crossing.held, compactingInstead: why }, '')
+}
+
+// the engine queues the mod's /clear and runs it once the session is idle,
+// through every hook but the one that asked for it, this one included, with
+// the mod as its origin (measured live: on Claude Code 2.1.307 and 2.1.308,
+// a command hook of the plugin saw the /clear it queued from its own
+// turn-end hook; on 2.1.308 alone, one that answered without passing it on
+// stopped it, the request settling with its text). a clear crossing waits
+// for it; once the mod has compacted instead, the /clear would take away
+// the conversation the continuation went to, and the cleared one would get
+// nothing, so it stops here. the operator's /clear, and another plugin's,
+// go on.
+const lateClear: MatchedHook<'command.run', { command: 'clear' }> = async ($, e, next) => {
+  if (e.origin.kind !== 'plugin' || e.origin.name !== 'auto-handoff' || clearing !== null) return next(e)
+  // after a reload of the mod, this hook is live before the session start
+  // puts the crossing back from the session's state: a clear that comes in
+  // between, within the crossing's wait, is its own, so it is put back here
+  // first. one that comes past the wait would race the fallback's timer,
+  // due at once: it is stopped, and the session start puts the crossing
+  // back with no time left, so the handoff compacts instead.
+  const { value: crossed } = await $.state.get(clearWait)
+  const now = await $.clock.now()
+  if (crossed && crossed.due > now) {
+    restoreClear($, crossed, now)
+    return next(e)
+  }
+  const late = crossed ? PAST_WAIT_CLEAR : LATE_CLEAR
+  log($, late)
+  return { text: `auto-handoff: ${late}` }
 }
 
 // the /goal could not be set again after a clear: no turn would start, and
@@ -3605,7 +3970,8 @@ async function markCleared($: EngineInterface) {
 // read this one and removed it, and either is left as it is.
 async function markRefused($: EngineInterface) {
   try {
-    const mark = JSON.parse(await $.fs.read(`${await projectRoot($)}/${CLEARED_MARK}`)) as { sessionId?: unknown }
+    const root = await projectRoot($)
+    const mark = JSON.parse(await $.fs.read(await statePath($, root, CLEARED_MARK))) as { sessionId?: unknown }
     if (mark.sessionId !== (await $.session.id())) return
   } catch {
     // no mark (a read of a missing file rejects), one that cannot be read or
@@ -3621,8 +3987,9 @@ async function writeMark($: EngineInterface, time: 'at' | 'refusedAt') {
     const root = await projectRoot($)
     const mark = { [time]: await $.clock.now(), sessionId: await $.session.id(), root: await $.session.root() }
     await ensureFolder($, root)
-    await $.fs.write(`${root}/${CLEARED_MARK}`, `${JSON.stringify(mark)}\n`)
+    await $.fs.write(await statePath($, root, CLEARED_MARK), `${JSON.stringify(mark)}\n`)
   } catch (error) {
+    if (error instanceof LinkRefusal) return
     log($, `could not write the handoff's clear mark in ${FOLDER}: ${reason(error)}`)
   }
 }
@@ -3662,7 +4029,7 @@ async function afterClear(
     await keepRecord($, due.record)
     logPrompt($, due.goal === null ? 'cleared; the continuation prompt' : 'cleared; the /goal is set again; the continuation prompt', due.held.continuationPrompt)
     if (due.goal === null) {
-      await $.state.set(owed, { text: due.text, isCompacted: true, isGiven: false })
+      await $.state.set(owed, { text: due.text, isCompacted: true, isGiven: false, copy: due.held.copy })
       sendContinuation($, due.held, due.text, 0)
       // holds the hook until the engine takes the submit, as at a compaction.
       await $.clock.now()
@@ -3881,6 +4248,7 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
   })
   const { value: asked } = await $.state.get(retry)
   if (asked && asked.due !== null) armRetry($, asked, await $.clock.now())
+  await afterReload($)
   await checkVersion($)
   // the calibrated figure is taken at the context's first read, not here: a
   // reload of the mod starts the session again in the middle of a context.
@@ -3909,6 +4277,18 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   messageTimer = null
   clearTimer = null
   waiting = null
+  leftToRow = null
+  // a continuation still owed (its handoff compacted or cleared) that has
+  // not reached claude goes nowhere after this (an idle handoff's waits for
+  // the next input, and the operator is away), so it goes in the
+  // transcript, as a hand-back's prompts do. after the timers
+  // stop, so none fires while this waits; before any state is cleared,
+  // because the whole end shares one short time bound.
+  const { value: due } = await $.state.get(owed)
+  if (due && !due.isGiven) {
+    log($, `the session ended (${e.reason}) before the continuation prompt reached Claude.`)
+    showOwed($, due)
+  }
   await $.state.set(pending, null)
   await $.state.set(retry, null)
   await $.state.set(grant, null)
@@ -3928,6 +4308,9 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   await $.state.set(idle, null)
   await $.state.set(meter, null)
   await $.state.set(pinned, null)
+  await $.state.set(resendWait, null)
+  await $.state.set(carrying, null)
+  await $.state.set(clearWait, null)
   return next(e)
 }
 
@@ -3945,6 +4328,7 @@ export const register: Register = on => {
   on('prompt.submit', promptEntering)
   on('session.append', { door: CARRIERS, message: { type: 'user' } }, carryOnRow)
   on('command.run', { command: HANDOFF_COMMANDS }, grantFromCommand)
+  on('command.run', { command: 'clear' }, lateClear)
   on('turn.start', turnStarted)
   on('turn.step', meterRequest)
   on('command.run', { command: 'auto-handoff' }, switchCommand)

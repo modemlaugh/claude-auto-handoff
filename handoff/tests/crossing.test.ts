@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { OWN, HINT, NEXT, HEADER, SCOUT, WRITER, FINISHED, session, arm, begin, end, attempt, prompt, settle, drain, EARLIER, ESC_BEFORE_COMPACTION, ESC_DURING_COMPACTION, HOLD, flush, LIVE_COMPACT } from './harness'
+import { OWN, HINT, NEXT, HEADER, SCOUT, WRITER, FINISHED, session, arm, begin, end, attempt, prompt, settle, drain, EARLIER, ESC_BEFORE_COMPACTION, ESC_DURING_COMPACTION, HOLD, flush, LIVE_COMPACT, IN_FLIGHT, refuse } from './harness'
 describe('crossing', () => {
   test('a normal main turn end compacts with the hint, then submits the continuation once', async ($, on) => {
     const seen = await session($, on)
@@ -56,6 +56,26 @@ describe('crossing', () => {
     await begin($)
     await $.session.compact({ trigger: 'auto', instructions: 'the engine rules', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
     expect(seen.compacts).toEqual(['the engine rules'])
+  })
+
+  // the hint goes only to an automatic compaction in the turn that armed: an
+  // arm from a turn that never ended, or one held over between turns, gives
+  // none.
+  test('an automatic compaction outside the arming turn keeps its own instructions', { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await session($, on)
+    await begin($)
+    await arm($)
+    await begin($)
+    await $.session.compact({ trigger: 'auto', instructions: 'the engine rules', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    expect(seen.compacts).toEqual(['the engine rules'])
+    // held over: the arming turn's compaction was refused, and no turn runs.
+    await refuse($)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    await $.session.compact({ trigger: 'auto', instructions: 'the engine rules', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    expect(seen.compacts).toEqual(['the engine rules', 'the engine rules'])
   })
 
   test('the header names the subagents still running at the handoff', async ($, on) => {

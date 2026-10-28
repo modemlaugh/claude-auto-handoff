@@ -66,14 +66,22 @@ Run:
 
 ```
 readlink ~/.claude/skills/handoff
+realpath ~/.claude/skills/handoff
 claude plugin list
 ```
 
 - **A link install** is there when `readlink` prints a path that ends in
-  `/handoff`. Below, `<clone>` is that path without its last `/handoff`:
-  the clone. If `~/.claude/skills/handoff` exists but is not a link, or
-  links to a folder whose `.claude-plugin/plugin.json` does not name
-  `auto-handoff`, stop and ask the operator.
+  `/handoff`. Below, `<clone>` is the path `realpath` prints, without its
+  last `/handoff`: the clone. Do not take it from `readlink`: that prints
+  the link's text as it is stored, which can be relative (such as
+  `../../src/claude-auto-handoff/handoff`), and the later steps run from
+  this session's folder, where a relative path names another folder.
+  `<clone>` must be an absolute path, starting with `/`: if `realpath`
+  fails, or prints a path that does not start with `/` or does not end in
+  `/handoff`, stop and ask the operator. If `~/.claude/skills/handoff`
+  exists but is not a link, or links to a folder whose
+  `.claude-plugin/plugin.json` does not name `auto-handoff`, stop and ask
+  the operator.
 - **A marketplace install** is there when `claude plugin list` lists
   `auto-handoff@claude-auto-handoff`. Note its `Scope` line (`user`,
   `project` or `local`): below, `<scope>` is that scope.
@@ -84,7 +92,8 @@ claude plugin list
   go on; the Uninstall section removes the other.
 
 **Check:** you can say which of the four it is: nothing, a link install, a
-marketplace install, or both. Tell the operator.
+marketplace install, or both; and for a link install, `<clone>` is an
+absolute path. Tell the operator.
 
 ## Install
 

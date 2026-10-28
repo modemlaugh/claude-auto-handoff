@@ -21,6 +21,10 @@
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
+# git reads none of the host's config: a signing setup there fails (or
+# prompts at) the scratch project's commit. the identity is given here.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 WORK=$(mktemp -d) || exit 1
 trap 'rm -r "$WORK"' EXIT
 

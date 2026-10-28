@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, session, arm, begin, end, command, typed, prompt, switchLine, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF } from './harness'
+import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, session, arm, begin, end, command, typed, prompt, switchLine, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, NOT_OPERATOR } from './harness'
 
 // each write of the switch goes in the transcript. a test plugin's hooks run
 // apart from this file, so it spells its path out.
@@ -48,7 +48,7 @@ describe('auto-handoff on and off', () => {
 
   test('only the operator can flip it: other origins are refused', async ($, on) => {
     await session($, on)
-    for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'scheduled-trigger' }, { kind: 'sdk' }] as PromptOrigin[]) {
+    for (const origin of NOT_OPERATOR) {
       expect((await command($, 'off', origin)).text).toContain('Refused')
     }
     expect((await command($, 'status')).text).toBe('Auto-handoff is ON: Claude may hand off on its own at a clean seam. ' + IDLE_ON + ' ' + AUTO_TARGET)

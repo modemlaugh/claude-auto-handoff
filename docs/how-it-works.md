@@ -60,7 +60,16 @@ The module handles both orders:
 - If that input starts the first turn after the compaction, the row of that
   input carries the continuation as an added text block, with a lead that
   tells Claude to act on it. The module's own queued copy is then dropped
-  when it comes up, as a spare.
+  when it comes up, as a spare. The row claims the continuation before it
+  is changed, so of two rows stored at once only one carries it. If the
+  claiming row is not stored, the claim is undone, and the next input
+  carries the continuation unless the module's own send gets there first;
+  if something already acted on the claim (the queued copy was dropped,
+  the session ended, or the crossing or a resend stood down), the
+  continuation goes in the transcript instead. No test and no live run has
+  reached that path: by Claude Code's declarations, an input row's store
+  resolves once the row is kept, so the path is there for a failure of the
+  engine's own store, which they do not describe.
 - If the input starts a turn before the compaction could run, the
   compaction is rejected ("a turn is in flight"). The input is real and is
   not held back: the handoff waits for the end of that turn and crosses
@@ -172,7 +181,10 @@ the figure in the system-prompt line itself, per project:
   growth per request, the prep (from the first request of the arming turn
   that loaded the handoff skill or called the handoff tool; the whole turn
   for the operator's `/handoff`), the compaction's own usage, the shape,
-  and a mark when the idle request started the handoff.
+  a mark when the idle request started the handoff, and a mark when the
+  operator did: the operator's `/handoff` started the arming turn, or the
+  arming turn is the one the retry of the operator's failed handoff
+  started, or it re-armed in a turn that held the operator's handoff.
   The next context's first request adds the floor (its size) and starts the
   recovery, which runs until the first request that edits a file or
   commits. The store keeps the last 20 records.
@@ -181,15 +193,27 @@ the figure in the system-prompt line itself, per project:
   cost, b the carrying price of a cache read, F the floor, H a handoff's
   cost, g the growth per request), cheapest at F + √(2Hg/b). The figure is
   the smallest T within 2% of the cheapest, less the median gap between the
-  figure in force and where handoffs land, rounded to 1K and held between
-  the latest floor plus 100K and 65% of the window; where the floor plus
-  100K is past 65% of the window (a 200K window and a floor over 30K), 65%
-  of the window wins. F and H mix the shapes by how often the project uses
-  each. It engages at 5 records. The gap's median leaves out the idle
-  handoffs, which land where the context stood when the session went idle,
-  not past the figure; they count toward everything else. With no other
-  handoff among the last 20, no gap is subtracted. A record kept before
-  idle handoffs were marked has no mark, and counts toward the gap.
+  figure in force and where handoffs land, rounded to 1K and held to at
+  least the latest floor plus 100K. The store keeps that figure for the
+  project; 65% of the window holds it where it is used (the line, the
+  context tool, status and metrics), against the window of the session
+  that uses it, so a figure worked out in a session on a 200K window does
+  not hold a session on a 1M window to 130K. Where the floor plus 100K is
+  past 65% of the window (a 200K window and a floor over 30K), 65% of the
+  window wins. F and H mix the shapes by how often the project uses each.
+  It engages at 5 records. The gap's median leaves out the idle handoffs,
+  which land where the context stood when the session went idle, and the
+  operator's own, which land where the operator chose: neither lands past
+  the figure, and one of the operator's well under it would raise the
+  figure, and the next, measured against the higher figure, raise it
+  again, toward the ceiling. They count toward everything else. With no
+  other handoff among the last 20, no gap is subtracted. A record kept
+  before idle handoffs were marked has no idle mark, and one kept before
+  the operator's were marked has no operator's mark: each counts toward the
+  gap, as Claude's own does, since the store cannot tell them apart, and
+  the last 20 leave them behind as newer handoffs come. A figure stored
+  before this change was held to the ceiling of the window that worked it
+  out; the next calculation replaces it.
 - Each context takes the project's figure when it starts: at a compaction,
   or else at its first read (after a clear, and in a new session), before
   its first request. So the figure changes only when a new context starts:
@@ -245,10 +269,20 @@ change in Claude Code would show only in live use.
 | A prompt a plugin submits from a timer, or after its hook has returned, skips that plugin's own `prompt.submit` hook. | Keeps its submits inside the hook's dispatch (one more awaited call), and does not rely on its prompt hook for timer submits. | The unit tests, and the mutation gate's notes on the lines no test can reach |
 | `/clear`, `/resume` and `/branch` raise no `session.start`; they raise the classic SessionStart hooks, and `$.session.id()` names the old session until those hooks are done. At a process's start, the classic SessionStart hooks come before `session.start`. | Takes the session id from the hook's input, and writes the gauge's file for the new id at once. | The unit tests (`gauge.test.ts`) |
 | A requested `/clear` can end the session before the requesting hook's next line; the session's state resets at a clear, while module variables survive it. | Requests `/clear` as the hook's last act, and keeps the clear crossing in a module variable. | The unit tests (`clear.test.ts`) |
+| A line a plugin logs from its `session.end` hook reaches the ending session's transcript, as a notice row: for the operator's `/clear`, in the ended conversation's transcript, not the cleared one's; for `/exit`, in that session's. Measured live on Claude Code 2.1.307 and 2.1.308 with a probe plugin; a closed terminal, a resume and a logout were not measured. A crash runs no hook at all, so the safety copy is then the only trace. | Logs a continuation still owed at a session end (an idle handoff's waits for the next input), with the safety copy's path, before the session's state is cleared. | The unit tests (`idle.test.ts`, `clear.test.ts`) model the log; the transcript it lands in is live behavior only. |
+| A plugin's `$.command.run` of `/clear` is queued and runs once the session is idle, through every hook but the calling one (the declarations). Measured live with a probe plugin that made one request from its turn-end hook, the session idle at once: on Claude Code 2.1.307 and 2.1.308, that plugin's own `command.run` hook saw the `/clear`, with the plugin as its origin; on 2.1.308 alone, a hook that answered without passing it on stopped the clear, and the request settled with the hook's text. Not yet measured: a request from another hook, a session that stays busy, and that a `/clear` queued before a compaction the plugin then ran still runs after it. | Stops its own `/clear` when it comes after the 30-second wait in which the plugin compacted instead, so the late clear does not take away the conversation the continuation went to, and logs that it did. | The unit tests (`clear.test.ts`) model the queued clear. |
 | A background shell command and a Monitor survive a `/clear`; other kinds of running work may not. | Clears only when the running work is of those two kinds. | The unit tests (`clear-compact.test.ts`) |
 | A hook's `additionalContext` over the documented 10,000 characters arrived whole; the terminal draws only the first 2,000 characters of a logged row. | Keeps each context string under 9,000 characters, and logs long lines in rows of 2,000. | Not checked: both choices stay inside the documented or observed limits. |
 | A small summarizer model, given only the retention hint, answered the conversation's last request instead of writing the summary. | Starts each compaction's instructions with a line that tells the summarizer not to answer it. | The unit tests pin the line; the behavior was measured live (without the line it answered the request in 11 of 11 runs; with it, it wrote the summary in 3 of 3). |
 | Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
+
+Not measured live: whether a tool call a hook denies keeps the notes a plugin
+adds to its result (`context`). Claude Code's declarations give a deny no
+`context` field (`context?: undefined`), and say that the model receives the
+deny's text as an error result, or, for a deny returned after the tool
+answered without error, reads that a plugin withheld the result. The plugin puts no note on
+a denied result, so a reminder, a retry or a held message waits for the next result
+that is not denied; the unit tests (`gauge-guidance.test.ts`) pin that choice.
 
 ## Checks
 

@@ -1,5 +1,154 @@
 # Changelog
 
+## 0.2.3 - 2026-10-27
+
+- The handoff skill posts to GitHub only in a repository that the operator
+  owns. Its first two steps comment on the issues the work touched, edit
+  stale bodies, and stash the operator's open questions with a label; in a
+  clone of someone else's project, that put the session's state and the
+  operator's questions on that project's tracker, at a moment Claude chose.
+  Before those steps, Claude now compares the repository's owner
+  (`gh repo view`) with the logged-in account (`gh api user`). Only when
+  they are the same does it post; when they differ, or either cannot be
+  read, it posts nothing, and the continuation prompt carries that
+  bookkeeping. An organization's repository does not count as the
+  operator's own, even one the operator administers. The rule holds for a
+  handoff the operator types too. Skill evals under `handoff/evals/` check
+  it: they run the skill in a small repository, owned by another account
+  or by the operator, whose `gh` is a stand-in, and count the gh write
+  commands Claude runs. The fail-closed path and an organization's
+  repository are stated in the skill, not run by an eval.
+- The continuation rides on one input row only. After a compaction, the
+  row of the first input carried the continuation, and only then claimed
+  it, so two rows whose hooks ran at once both carried it (the claim
+  stopped only the second log line). The row now claims it first: the one
+  that wins carries it, and the other is stored as it came. A claiming row
+  whose store fails gives the claim back, with a log line, so the
+  continuation is owed again; when something already acted on the claim,
+  the continuation goes in the transcript. That path is checked by reading
+  only: Claude Code's declarations say an input row's store resolves once
+  the row is kept, and no test or live run has reached it. The line saying
+  which input carried it, and the reset of the failure count, come once
+  the row is stored.
+- The goal-path canary's store check takes only a record its own session
+  wrote. The plugin's store is shared by every session that loads the
+  plugin, so a live session that crossed a goal handoff during the run
+  could meet the check for a canary whose own copy wrote nothing. The
+  plugin's record of the verified version now names the session that
+  verified it (`verifiedIn`, the session's id), and the canary matches it
+  to its transcript's name; the plugin's version note, which rewrites the
+  record, keeps that field. `bin/test-canary-goal-path.sh` runs the canary
+  on stubs to cover the check.
+- INSTALL.md's step 2 takes the clone's path from `realpath` of the skills
+  link, not from `readlink`, and requires it to be absolute. `readlink`
+  prints a relative link's text as it is stored, and the update's
+  `git -C <clone>` and the uninstall's removal of the clone run from the
+  session's folder, where a relative path names another folder.
+- When the session ends after a handoff's compaction or clear, but before
+  its continuation reaches Claude, the plugin's session-end hook logs the
+  continuation, with the path of the safety copy of both prompts, before
+  the session's state is cleared. An
+  idle handoff's continuation waits for the operator's next input, and the
+  operator is away, so a session end first lost it with no line pointing
+  to the copy. For `/exit` the line lands in that session's transcript;
+  for the operator's `/clear`, in the ended conversation's transcript, not
+  the cleared one's. Where it lands for other ends (a closed terminal, a
+  restart, a resume, a logout) is not measured. A crash runs no hook, so
+  the safety copy is then the only trace. A continuation another input
+  already carried is not logged.
+- Tests: each operator-only command refuses every prompt origin Claude Code
+  declares other than the operator's three, checked against the declarations;
+  two tool results at once carry each note once, and two input rows at once
+  log the carried continuation once; and six
+  narrow guards get a test each (the automatic compaction's hint, the goal
+  record's sentinel, notes on a denied tool result, and the clear crossing's
+  guards against a late refusal and a resume), each with a mutation line.
+- `docs/how-it-works.md` names as not measured live whether a denied tool
+  call keeps the notes on its result.
+- Auto calibration leaves the operator's own handoffs out of the landing
+  gap, as it leaves out idle ones. A record now says when the operator
+  started the handoff (a typed `/handoff`, or the retry of one that
+  failed). Before, an operator who handed off well under the figure made
+  the gap negative, which raised the figure, and each such handoff after
+  it raised it again, toward the ceiling. A record kept before this change
+  has no such mark and counts toward the gap, as before; it leaves the last
+  20 as newer handoffs come. `/auto-handoff metrics` names how many of the
+  operator's handoffs the gap leaves out.
+- The calibrated figure the store keeps is no longer held to the ceiling
+  of the window of the session that worked it out. Each session holds it
+  to 65% of its own window where it is used: the system-prompt line, the
+  context tool, status and metrics. Before, in a project used with a 200K
+  model and a 1M model, a calculation in a 200K session stored 130K, and
+  the 1M sessions were told to hand off around 130K until one of them
+  worked the figure out again. The floor limit (the latest fresh context
+  plus 100K) still holds in the store, and the line still lifts the
+  figure to this session's floor plus 100K. A calculation now moves the
+  time status gives for the figure's last change only when it moved the
+  figure on the window of the session that ran it.
+- A clear-shaped handoff whose `/clear` had not come within 30 seconds
+  compacts instead, as before; if that queued `/clear` runs later, once the
+  session is idle, the plugin now stops it and says so in the log. Before,
+  such a late `/clear`, if Claude Code still runs it after the plugin's
+  compaction, would have emptied the compacted conversation, and the
+  cleared one would have got no continuation. That a hook's answer stops
+  the plugin's own queued `/clear` was seen live on Claude Code 2.1.308
+  only, and the late case itself is not measured live: the unit tests
+  model it.
+- A reload of the plugin's code in a running session (a link install picks
+  up an edit or an update about 30 seconds after it) no longer drops what
+  the plugin was waiting to send. The session's state now keeps a
+  continuation's resend, a clear crossing waiting for its `/clear`, and a
+  continuation left to a prompt on its way; the session start after the
+  reload arms them again, with the hold-over's and a held message's timers.
+- The canaries' stub suites (`bin/test-canary-permission-prompt.sh`,
+  `bin/test-canary-goal-path.sh`) run git with the host's global and system
+  config shut out, and give the scratch project's commit its own identity.
+  A host config that signs commits with a signer that fails made the
+  permission-prompt suite fail every case on correct code; a signer that
+  waits for input was not tried. The live canaries keep the operator's
+  config.
+- The plugin reads and writes nothing in its state folder through a
+  symbolic link. Git keeps links, so a cloned repository could commit
+  `.claude`, `.claude/state`, `.claude/state/auto-handoff` or a file in it
+  as one, and the plugin's writes would land where the repository chose: a
+  file of the user's overwritten with the switch, or the safety copy of
+  both prompts in a folder the repository can commit. Each read and write
+  there is checked first. Each folder on the way is looked up in its
+  parent's listing, under any spelling of its name, since macOS opens
+  `.Claude` for `.claude`, and the check goes on through the folder as the
+  listing spells it. The plugin refuses the folder when any of those is a
+  link, when any file in the folder is one (a folder holding a link is one
+  a repository planted), when a folder on the way, the project root among
+  them, cannot be listed (a `.claude` that is a plain file among them,
+  under which nothing could be written anyway), or when the folder does
+  not land under the project root's real path. It then goes on as it does
+  when that read or write fails, and the transcript says why once a
+  session: the line names a link only when the check saw one, and names a
+  link, or a folder that cannot be listed, as the listing spelled it. A
+  setting file it may not read counts as missing, so the backup in the
+  plugin's store decides. The check makes no call that fails for a missing
+  part. On a case-sensitive file system, where `.claude` and `.Claude` are
+  two folders and the writes go only to the plugin's own spelling, a
+  spelling that is a link still refuses, beside a real `.claude` too; and
+  where the plugin's own spelling is missing at any level of the path, a
+  differently spelled folder there is checked in its place, as the
+  plugin's own spelling would be, so a link on the way or in the folder,
+  or a folder that cannot be listed or is a plain file, refuses there too,
+  though the writes would make the plugin's own spelling afresh beside it.
+  New tests cover a linked folder and a linked file across a session
+  start, a prompt, an arm and a turn end; a folder that lands outside the
+  project or cannot be listed; a project root that does not resolve; a
+  folder on the way that cannot be listed; a link under another spelling,
+  beside a real `.claude` too; differently spelled real folders; and the
+  ordinary steps on a fresh project. Mutation-list lines remove each check
+  and name its test.
+- The state folder's `.gitignore` reads `*` after the plugin writes there,
+  whatever it held before. A repository could commit one that ignores
+  nothing, and the safety copy, with both prompts, then showed to
+  `git add`. An ignore file that is a link is not written through. The test
+  that held the old behavior now asserts the new one, and a mutation-list
+  line names it.
+
 ## 0.2.2 - 2026-10-21
 
 - INSTALL.md is one procedure for installing, updating and uninstalling

@@ -1,6 +1,6 @@
 // input queued at the crossing: a prompt on its way carries the continuation.
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Plugin } from 'claude-code/testing'
 import { isInFlight } from '../hooks/register'
 import type { Seen } from './harness'
 import { NEXT, SESSION_ID, session, arm, begin, end, flush, OPERATOR, prompt, settle, drain, QUEUE, refuse, release } from './harness'
@@ -127,6 +127,73 @@ describe('input queued at the crossing', () => {
     expect(seen.logs).toContain(
       'queue: the continuation did not enter: auto-handoff removed a spare copy of the continuation; the continuation was delivered once, as intended',
     )
+    expect(seen.submits).toEqual([])
+  })
+
+  // two rows that come at once after the compaction: the transcript says
+  // once that the continuation came. each row claims the continuation before
+  // its rewrite, and only the one that wins the claim carries it (the test
+  // after this one); this test pins the line.
+  test('two inputs at once after the compaction: the transcript says once that the continuation came', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    await Promise.all([prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>'), prompt($, OPERATOR, 'a typed prompt')])
+    expect(seen.logs.filter(line => line.startsWith('the continuation came with the first input after the handoff'))).toHaveLength(1)
+    await release($)
+    await flush($)
+  })
+
+  // the same two rows: the continuation rides on one of them, whichever wins
+  // the claim, and the other is stored as it came.
+  test('two inputs at once after the compaction: one row holds the continuation', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    await Promise.all([prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>'), prompt($, OPERATOR, 'a typed prompt')])
+    expect(seen.rows.filter(row => row.startsWith('<task-notification>') || row.startsWith('a typed prompt'))).toHaveLength(2)
+    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
+    await release($)
+    await flush($)
+    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
+    expect(seen.submits).toEqual([])
+  })
+
+  // a hook beneath the mod that throws on the row of a prompt it marks. the
+  // engine skips a hook that fails and runs the hooks beneath it and its own
+  // store in its place, so the mod's own call to store the row still
+  // resolves: the row is kept, with the continuation the mod added.
+  const BREAKS_ROW: Plugin = {
+    name: 'breaks-row',
+    tier: 'append',
+    register(on) {
+      on('session.append', (_$, e, next) => {
+        if (e.message.content.some(block => typeof block.text === 'string' && block.text.startsWith('BREAK:'))) throw new Error('the row failed in the test')
+        return next(e)
+      })
+    },
+  }
+
+  test('a hook beneath that fails on the row that carries the continuation is skipped: the row keeps it, and the next row carries nothing', { plugins: [QUEUE, BREAKS_ROW] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    await prompt($, OPERATOR, 'BREAK: a typed prompt')
+    expect(seen.rows.filter(row => row.startsWith('BREAK: a typed prompt'))).toHaveLength(1)
+    expect(seen.rows.find(row => row.startsWith('BREAK: a typed prompt'))).toContain(NEXT)
+    expect(seen.logs.filter(line => line.startsWith('the continuation came with the first input after the handoff'))).toHaveLength(1)
+    expect(seen.logs.some(line => line.includes('was not stored'))).toBe(false)
+    await prompt($, OPERATOR, 'a later prompt')
+    expect(seen.rows.find(row => row.startsWith('a later prompt'))).not.toContain(NEXT)
+    await release($)
+    await flush($)
+    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
     expect(seen.submits).toEqual([])
   })
 
