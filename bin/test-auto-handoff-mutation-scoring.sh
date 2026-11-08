@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests for how bin/test-auto-handoff-mutations.sh scores a mutated copy
-# and how it runs its copies. hermetic: a fixture mod with two
-# test files, a fixture mutation list (AUTO_HANDOFF_MUTATIONS) and a stub
+# and how it runs its copies. hermetic: a fixture mod with two files in
+# hooks/ and two test files, a fixture mutation list
+# (AUTO_HANDOFF_MUTATIONS) and a stub
 # `claude` first on PATH, all under one mktemp dir; the real mod and `claude
 # plugin test` are never run. each fixture mutation writes a mark into the
 # copy, and the stub prints, for each test file the copy holds, the results
@@ -17,7 +18,7 @@ MUTS="${MUTS:-bin/test-auto-handoff-mutations.sh}"
 # the gate's own settings are what these cases test: each case sets the
 # ones it needs, so a caller's are cleared, or the "no list named" case
 # would run the caller's list.
-unset AUTO_HANDOFF_MUTATIONS AUTO_HANDOFF_MOD MUTATION_TMP MUTATION_JOBS MUTATION_TIMEOUT MUTATION_CAP MUTATION_GROUP_CAP
+unset AUTO_HANDOFF_MUTATIONS AUTO_HANDOFF_MOD MUTATION_TMP MUTATION_JOBS MUTATION_TIMEOUT MUTATION_CAP MUTATION_GROUP_CAP MUTATION_TSC
 WORK=$(mktemp -d) || exit 1
 trap 'rm -r "$WORK"' EXIT
 fails=0
@@ -27,13 +28,22 @@ mkdir -p "$WORK/mod/hooks" "$WORK/mod/tests" "$WORK/stub"
 # for a pattern that matches twice.
 mark() { printf "const MARK = '%s'\nconst SEEN = 1\n" "$1" >"$WORK/mod/hooks/register.ts"; }
 mark none
+# the module's second file: OTHER, the mark a line applied to this file sets
+# (the stub reads it when it is not 'idle'); SPARE, a second 'idle', for a
+# pattern that matches twice in this file alone; and COUNT, whose " = 1"
+# register.ts's SEEN holds too, for a pattern that matches once in each file.
+# it holds no "const " and no "none", so a pattern of the other cases matches
+# as many times in the module as it does in register.ts.
+printf "let OTHER = 'idle'\nlet SPARE = 'idle'\nlet COUNT = 1\n" >"$WORK/mod/hooks/other.ts"
 : >"$WORK/mod/tests/a.test.ts"
 : >"$WORK/mod/tests/b.test.ts"
 : >"$WORK/mod/tests/harness.ts"
 
-# the stub: `claude plugin test <dir>`. a.test.ts holds "suite > guard one"
-# to "guard six" and "dup > same"; b.test.ts holds "other > elsewhere" and
-# "dup > same". a mark that stands for a load failure prints the load line
+# the stub: `claude plugin test <dir>`. its mark is register.ts's MARK, or
+# other.ts's OTHER once a line has changed that from 'idle'. a.test.ts holds
+# "suite > guard one" to "guard six" and "dup > same"; b.test.ts holds
+# "other > elsewhere" and "dup > same". a mark that stands for a load
+# failure prints the load line
 # after each test it fails, the named one included where it fails. the
 # timeout line is the real runner's text. "worker-dies" kills the parent of
 # the stub's parent (the gate's guard of the run): in the gate's design that
@@ -74,6 +84,8 @@ cat >"$WORK/stub/claude" <<'EOF'
 #!/usr/bin/env bash
 dir=$3
 mark=$(sed -n "s/^const MARK = '\(.*\)'$/\1/p" "$dir/hooks/register.ts")
+other=$(sed -n "s/^let OTHER = '\(.*\)'$/\1/p" "$dir/hooks/other.ts" 2>/dev/null)
+[ -z "$other" ] || [ "$other" = idle ] || mark=$other
 files=$(cd "$dir" && find . -name '*.test.ts' |sed 's|^\./||' |sort)
 nfiles=$(printf '%s\n' "$files" |grep -c .)
 mkdir -p "$STUB_STATE/running"
@@ -190,6 +202,26 @@ if [ "$mark" = dfork-normal ]; then dfork; sleep 0.3; fi
 exit "$any"
 EOF
 chmod +x "$WORK/stub/claude"
+# a cp that logs each call's arguments, a line each, to $STUB_STATE/cp.log,
+# and then copies: --apply-only removes the copies it made, so the log is how
+# a case tells whether the gate made a copy at all.
+cat >"$WORK/stub/cp" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${STUB_STATE:-}" ] && printf '%s\n' "$*" >>"$STUB_STATE/cp.log"
+exec /bin/cp "$@"
+EOF
+chmod +x "$WORK/stub/cp"
+# on macOS, mktemp -d and mktemp -d -t tmp ignore TMPDIR and use the user's
+# default temp folder (measured on macOS 26, 2026-10-31). an explicit
+# template keeps default work folders here.
+cat >"$WORK/stub/mktemp" <<'EOF'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = -d ] && [ -n "${TMPDIR:-}" ]; then
+  exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+EOF
+chmod +x "$WORK/stub/mktemp"
 
 # score <name> <mutation lines> [<argument>...] — runs the script on the
 # fixture, with MUTATION_JOBS=$JOBS when JOBS is set; output in
@@ -199,11 +231,16 @@ chmod +x "$WORK/stub/claude"
 JOBS=
 score() {
   local name=$1 lines=$2
+  local work_env=("MUTATION_TMP=$WORK/$name.work")
+  if [ "${OWN_WORK:-0}" = 1 ]; then
+    mkdir -p "$WORK/$name.tmp"
+    work_env=(-u MUTATION_TMP "TMPDIR=$WORK/$name.tmp")
+  fi
   shift 2
   if [ -z "$lines" ]; then : >"$WORK/$name.list"; else printf '%s\n' "$lines" >"$WORK/$name.list"; fi
   mkdir -p "$WORK/$name.stub"
-  timeout 60 env ${JOBS:+"MUTATION_JOBS=$JOBS"} PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/$name.stub" \
-    STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" MUTATION_TMP="$WORK/$name.work" \
+  timeout 60 env "${work_env[@]}" ${JOBS:+"MUTATION_JOBS=$JOBS"} PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/$name.stub" \
+    STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" \
     AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" bash "$MUTS" "$@" >"$WORK/$name.out" 2>&1
   code=$?
 }
@@ -217,6 +254,22 @@ ran_none() {
   local outs
   outs=$(find "$WORK/$2.work" -maxdepth 1 -name '*.out' 2>/dev/null)
   if [ -n "$outs" ]; then fail "$1" "a suite ran: $(printf '%s' "$outs" |tr '\n' ' ')"; else pass "$1"; fi
+}
+
+# no_copies <case> <name> — the last score left no mutated copy of the mod
+# in its work folder
+no_copies() {
+  local left
+  left=$(find "$WORK/$2.work" -mindepth 1 -maxdepth 1 -type d -name 'm[0-9]*' 2>/dev/null)
+  if [ -n "$left" ]; then fail "$1" "copies left: $(printf '%s' "$left" |tr '\n' ' ')"; else pass "$1"; fi
+}
+
+# copied <case> <name> <copy> yes|no — whether the last score made that copy
+# of the mod (a cp call whose last argument is it), removed since or not
+copied() {
+  local made=no
+  if awk -v c="$WORK/$2.work/$3" '$NF == c { found = 1 } END { exit !found }' "$WORK/$2.stub/cp.log" 2>/dev/null; then made=yes; fi
+  if [ "$made" = "$4" ]; then pass "$1"; else fail "$1" "copy $3 made: $made, want $4"; fi
 }
 
 # expect <case> <file> <line prefix> — the output holds a line starting so
@@ -499,7 +552,7 @@ expect "with no list named, the mod's tests/mutations.txt runs" default "mutatio
 exits "with no list named, the mod's list passes" 0
 
 # --apply-only prepares each copy and runs no suite: a line that no longer
-# changes the file is an error, a line that does is counted.
+# changes the file is an error; a line that applies and parses is counted.
 score apply "caught alone|suite > guard one|s/'none'/'caught'/
 drifted|suite > guard two|s/'gone'/'caught'/
 survives|suite > guard four|s/'none'/'pass'/" --apply-only
@@ -507,8 +560,69 @@ expect "apply-only names a line that no longer applies" apply "ERROR     drifted
 expect "apply-only counts the lines" apply "checked: 3; not applying: 1"
 exits "apply-only with a line that does not apply exits 1" 1
 ran_none "apply-only runs no suite, not even on a copy that would survive" apply
+no_copies "apply-only leaves no mutated copy, the one that did not apply included" apply
 score applied "caught alone|suite > guard one|s/'none'/'caught'/" --apply-only
 exits "apply-only with every line applying exits 0" 0
+no_copies "apply-only with every line applying leaves no mutated copy" applied
+# the replacement applies but leaves the MARK string unterminated.
+score parsebroken "does not parse|suite > guard one|s/'none'/'broken/" --apply-only
+expect "apply-only names a copy that does not parse" parsebroken "ERROR     does not parse: the mutated copy does not parse:"
+expect "apply-only counts a parse failure" parsebroken "checked: 1; not applying: 1"
+exits "apply-only with a syntax error exits 1" 1
+ran_none "a parse failure runs no suite" parsebroken
+no_copies "a parse failure leaves no mutated copy" parsebroken
+
+# default work folders disappear on success, mutation failure and setup failure.
+# the mktemp stub keeps each default folder inside this suite's trapped WORK,
+# even against a leaky baseline.
+for owned_case in pass fail setup; do
+  owned_lines="applies|suite > guard one|s/'none'/'caught'/"
+  owned_status=0
+  case "$owned_case" in
+    fail) owned_lines="drifted|suite > guard one|s/'gone'/'caught'/"; owned_status=1 ;;
+    setup) owned_lines=""; owned_status=2 ;;
+  esac
+  OWN_WORK=1 score "owned-$owned_case" "$owned_lines" --apply-only
+  exits "default work cleanup preserves $owned_case status" "$owned_status"
+  if [ -z "$(find "$WORK/owned-$owned_case.tmp" -mindepth 1 -print)" ]; then
+    pass "apply-only removes its default work folder on $owned_case"
+  else
+    fail "apply-only removes its default work folder on $owned_case" "TMPDIR is not empty"
+  fi
+done
+for kept_case in applied apply parsebroken; do
+  if [ -d "$WORK/$kept_case.work/snapshot" ]; then
+    pass "apply-only keeps caller work folder for $kept_case"
+  else
+    fail "apply-only keeps caller work folder for $kept_case" "snapshot is gone"
+  fi
+done
+
+# a compiler failure without a TS diagnostic must survive removal of its log.
+cat >"$WORK/stub/failed-tsc" <<'EOF'
+#!/bin/sh
+echo 'fixture compiler could not start'
+exit 1
+EOF
+chmod +x "$WORK/stub/failed-tsc"
+OWN_WORK=1 MUTATION_TSC="$WORK/stub/failed-tsc" score owned-parse "parse|suite > guard one|s/'none'/'caught'/" --apply-only
+exits "default work parse failure exits 1" 1
+expect "removed parse log leaves an inline compiler diagnostic" owned-parse "ERROR     parse: the mutated copy does not parse: fixture compiler could not start"
+expect "default work summary says removed" owned-parse "checked: 1; not applying: 1 (apply only: no suite ran; work dir removed:"
+if [ -z "$(find "$WORK/owned-parse.tmp" -mindepth 1 -print)" ]; then
+  pass "parse failure removes its default work folder"
+else
+  fail "parse failure removes its default work folder" "TMPDIR is not empty"
+fi
+
+# a nonexistent compiler command preserves PATH for every other gate tool.
+MUTATION_TSC="$WORK/no-such-tsc" score notsc "caught alone|suite > guard one|s/'none'/'caught'/" --apply-only
+exits "apply-only without tsc exits with setup status 2" 2
+expect "apply-only without tsc names the missing compiler" notsc "tsc is not installed"
+ran_none "apply-only without tsc runs no suite" notsc
+copied "apply-only without tsc makes no mutated copy" notsc m1 no
+no_copies "apply-only without tsc leaves no mutated copy" notsc
+
 score wrong "caught alone|suite > guard one|s/'none'/'caught'/" --check
 exits "an option the gate does not know is a setup error" 2
 
@@ -578,6 +692,217 @@ exits "it exits 1" 1
 score partnonerun "two parts|suite > guard one|s/'none'/'caught'/; s/no such text/x/"
 expect "a line part of which matches nothing is an error in a full run, not a catch" partnonerun "ERROR     two parts: one of its substitutions matches nothing"
 never_ran "a line part of which matches nothing runs no suite" partnonerun m1
+
+# a module of more than one file. a line names no file: the gate counts each
+# of its substitutions in every file of hooks/, and applies the line to the
+# one file they match. a line whose substitutions match in more than one
+# file is refused, as a pattern that matches twice is: which site it means
+# is not the gate's to guess. "[first of <n>]" counts the matches in that
+# one file. the fixture's second file is hooks/other.ts.
+mark none
+score otherfile "in the other file|suite > guard one|s/OTHER = 'idle'/OTHER = 'caught'/" --apply-only
+expect "a line that matches only in the second file applies there" otherfile "checked: 1; not applying: 0"
+exits "  it exits 0" 0
+score otherrun "in the other file|suite > guard one|s/OTHER = 'idle'/OTHER = 'caught'/"
+expect "a line that matches only in the second file is caught by its test" otherrun "caught    in the other file"
+mark_was "  its copy holds the change, in the second file" otherrun m1 caught
+score otherparse "breaks the other file|suite > guard one|s/OTHER = 'idle'/OTHER = 'broken/" --apply-only
+expect "apply-only parses the file the line changed: a second file that no longer parses is named" otherparse "ERROR     breaks the other file: the mutated copy does not parse:"
+exits "  it exits 1" 1
+score bothfiles "in both files|suite > guard one|s/ = 1/ = 2/" --apply-only
+expect "a line whose pattern matches in two files is refused, and both are named" bothfiles "ERROR     in both files: its patterns match in more than one file of the module (other.ts, register.ts)"
+exits "  it exits 1" 1
+copied "  no copy is made" bothfiles m1 no
+score bothrun "caught alone|suite > guard one|s/'none'/'caught'/
+in both files|suite > guard two|s/ = 1/ = 2/"
+expect "a line that matches in two files is an error in a full run" bothrun "ERROR     in both files: its patterns match in more than one file of the module"
+expect "  it counts against the gate" bothrun "mutations: 2; not caught by their own test: 1;"
+expect "  the other lines still run" bothrun "caught    caught alone"
+never_ran "  it runs no suite" bothrun m2
+score spread "two files|suite > guard one|s/'none'/'caught'/; s/OTHER = 'idle'/OTHER = 'pass'/" --apply-only
+expect "a line whose two substitutions match in two files, one each, is refused" spread "ERROR     two files: its patterns match in more than one file of the module (other.ts, register.ts)"
+exits "  it exits 1" 1
+score otherfirst "[first of 2] twice there|suite > guard one|s/'idle'/'caught'/" --apply-only
+exits "a line marked [first of 2] whose pattern matches twice in the second file applies" 0
+score otherfirstrun "[first of 2] twice there|suite > guard one|s/'idle'/'caught'/"
+expect "  it is applied at its first match there, and caught" otherfirstrun "caught    twice there"
+score othertwice "twice there|suite > guard one|s/'idle'/'caught'/" --apply-only
+expect "a line whose pattern matches twice in the second file, with no marker, is refused" othertwice "ERROR     twice there: its pattern matches 2 times in the unmutated file"
+exits "  it exits 1" 1
+score firstspread "[first of 2] once in each|suite > guard one|s/ = 1/ = 2/" --apply-only
+expect "a marker counts within one file: one match in each of two files is refused, not taken as two" firstspread "ERROR     once in each: its patterns match in more than one file of the module"
+exits "  it exits 1" 1
+# a line that matches in no file reads as it did with one file: one
+# substitution does not apply (the drift cases above), and a line of several
+# has one that matches nothing.
+score nowhere "nowhere|suite > guard one|s/no such text/x/; s/nor this/y/" --apply-only
+expect "a line of two substitutions that match in no file is refused as one that matches nothing in part" nowhere "ERROR     nowhere: one of its substitutions matches nothing in the unmutated file"
+exits "  it exits 1" 1
+
+# a link in the module. cp -R keeps a link a link, so a module that holds
+# one would let a list line read or write a file outside the module, and a
+# link to a named pipe or a device would hang the gate. the gate refuses a
+# module that holds a link or a special file (exit 2) before it counts any
+# line, and names it; the applier reads and writes only a plain file.
+mark none
+mkdir -p "$WORK/outside"
+printf 'line one\nCANARYWORD\n' >"$WORK/outside/target.txt"
+ln -s "$WORK/outside/target.txt" "$WORK/mod/hooks/victim.ts"
+score linkwrite 'through a link|suite > guard one|s/CANARYWORD/CANARYWORD planted/' --apply-only
+if [ "$(cat "$WORK/outside/target.txt")" = "$(printf 'line one\nCANARYWORD')" ]; then
+  pass "a list line never writes through a link in the module"
+else
+  fail "a list line never writes through a link in the module" "the target now holds: $(tr '\n' '|' <"$WORK/outside/target.txt")"
+fi
+exits "  a module holding a link is a setup error" 2
+expect "  the gate names the link" linkwrite "the module holds a link or a special file, which the gate does not follow: hooks/victim.ts"
+copied "  no copy is made" linkwrite m1 no
+rm -f "$WORK/mod/hooks/victim.ts"
+mkfifo "$WORK/outside/fifo"
+ln -s "$WORK/outside/fifo" "$WORK/mod/hooks/pipe.ts"
+score linkfifo 'reads a fifo|suite > guard one|s/none/caught/' --apply-only
+exits "a link to a named pipe in the module is refused, not read (the gate does not hang)" 2
+expect "  and named" linkfifo "the module holds a link or a special file, which the gate does not follow: hooks/pipe.ts"
+rm -f "$WORK/mod/hooks/pipe.ts"
+printf 'KEY=7\n' >"$WORK/outside/secret.txt"
+ln -s "$WORK/outside/secret.txt" "$WORK/mod/hooks/secret.ts"
+score linkread 'guess|suite > guard one|s/KEY=7/x/' --apply-only
+exits "a link to a readable file is refused before any line is counted" 2
+if grep -q '^ERROR     guess' "$WORK/linkread.out"; then
+  fail "no line verdict depends on a linked file" "$(tr '\n' '|' <"$WORK/linkread.out")"
+else
+  pass "no line verdict depends on a linked file"
+fi
+rm -f "$WORK/mod/hooks/secret.ts"
+mv "$WORK/mod/hooks" "$WORK/outside/hooks"
+ln -s "$WORK/outside/hooks" "$WORK/mod/hooks"
+score linkdir "caught alone|suite > guard one|s/'none'/'caught'/" --apply-only
+if grep -q "'none'" "$WORK/outside/hooks/register.ts"; then
+  pass "a list line never writes into a linked hooks folder"
+else
+  fail "a list line never writes into a linked hooks folder" "register.ts there now holds: $(tr '\n' '|' <"$WORK/outside/hooks/register.ts")"
+fi
+exits "  a module whose hooks folder is a link is a setup error" 2
+expect "  the gate names the folder" linkdir "the module holds a link or a special file, which the gate does not follow: hooks"
+rm "$WORK/mod/hooks"
+mv "$WORK/outside/hooks" "$WORK/mod/hooks"
+# the module's own list, read when no list is named, is a file of the module
+# too: a link there is refused before the gate reads anything through it.
+mv "$WORK/mod/tests/mutations.txt" "$WORK/outside/list.saved"
+: >"$WORK/outside/empty.list"
+ln -s "$WORK/outside/empty.list" "$WORK/mod/tests/mutations.txt"
+mkdir -p "$WORK/linklist.stub"
+timeout 60 env PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/linklist.stub" STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" \
+  MUTATION_TMP="$WORK/linklist.work" bash "$MUTS" --apply-only >"$WORK/linklist.out" 2>&1
+code=$?
+exits "a module whose own list is a link is a setup error" 2
+expect "  the gate names the list, and reads nothing through it" linklist "the module holds a link or a special file, which the gate does not follow: tests/mutations.txt"
+rm "$WORK/mod/tests/mutations.txt"
+mv "$WORK/outside/list.saved" "$WORK/mod/tests/mutations.txt"
+mark none
+# the applier alone, as defense in depth: it reads and writes a plain file
+# only, so a link handed to it is refused and its target left as it was, and
+# its write replaces the file by a new one, keeping the file's mode.
+ln -s "$WORK/outside/target.txt" "$WORK/outside/link.ts"
+for how in count apply; do
+  out=$(E='s/CANARYWORD/planted/' perl bin/mutation-apply.pl "$how" "$WORK/outside/link.ts" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ] && grep -q 'not a plain file' <<<"$out" && [ "$(cat "$WORK/outside/target.txt")" = "$(printf 'line one\nCANARYWORD')" ]; then
+    pass "the applier's $how refuses a link and leaves its target as it was"
+  else
+    fail "the applier's $how refuses a link and leaves its target as it was" "exit $rc: $out; target: $(tr '\n' '|' <"$WORK/outside/target.txt")"
+  fi
+done
+# a named pipe handed to it is refused before it is opened, so the applier
+# does not wait on it.
+mkfifo "$WORK/outside/pipe.ts"
+out=$(E='s/A/B/' timeout 10 perl bin/mutation-apply.pl count "$WORK/outside/pipe.ts" 2>&1)
+rc=$?
+if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] && grep -q 'not a plain file' <<<"$out"; then
+  pass "the applier refuses a named pipe handed to it, and does not wait on it"
+else
+  fail "the applier refuses a named pipe handed to it, and does not wait on it" "exit $rc: $out"
+fi
+printf 'const A = 1\n' >"$WORK/outside/plain.ts"
+chmod 640 "$WORK/outside/plain.ts"
+if E='s/A = 1/A = 2/' perl bin/mutation-apply.pl apply "$WORK/outside/plain.ts" && [ "$(cat "$WORK/outside/plain.ts")" = 'const A = 2' ] &&
+  [ -f "$WORK/outside/plain.ts" ] && [ -n "$(find "$WORK/outside/plain.ts" -perm 0640)" ] && [ -z "$(find "$WORK/outside" -name 'plain.ts.*')" ]; then
+  pass "the applier writes a plain file with its mode kept and no temporary file left"
+else
+  fail "the applier writes a plain file with its mode kept and no temporary file left" "$(cat "$WORK/outside/plain.ts"); mode $(perl -e 'printf "%o", (stat shift)[2] & 07777' "$WORK/outside/plain.ts"); files: $(find "$WORK/outside" -name 'plain.ts*' | tr '\n' '|')"
+fi
+rm -r "$WORK/outside"
+
+# each line's substitution field is read as data: one or more plain
+# substitutions, s<d>pattern<d>replacement<d>, <d> being / or #, with no
+# modifier or s, joined by "; ". a replacement holds literal text, $<n> or
+# ${<n>} groups, \n, \t, and a backslash before any other sign, which stands
+# for that sign. the gate never runs a field as code: one outside that grammar
+# is refused before any copy of the mod is made (the cp log shows each copy,
+# though --apply-only removes them), the shapes perl would run as code among
+# them: each such case below has an inert body, and is checked for its refusal
+# alone.
+mark none
+# shellcheck disable=SC2016 # the lines and the marks are the list's text, not the shell's
+{
+score groups 'groups|suite > guard one|s/(n)(o)ne/${1}$2 \$1 \@ \& \{\} \/ x/'
+mark_was "a replacement's groups and escapes give what perl's substitution gives" groups m1 'no $1 @ & {} / x'
+score hash 'hash|suite > guard one|s#(n)one#${1}\#caught#s'
+mark_was "a # delimiter, its escape and the s modifier" hash m1 'n#caught'
+score newline "newline|suite > guard one|s/'none'/'caught'\\nconst NEXT = 1/"
+mark_was "a \\n in a replacement is a new line" newline m1 caught
+score nogroup 'no group|suite > guard one|s/(x)?none/[$1]/'
+mark_was "a group that took no part in the match is empty" nogroup m1 '[]'
+score hashx 'hash comment|suite > guard one|s#(?x) none \# a comment#caught#'
+mark_was "the backslash before a # delimiter is dropped, as perl does: under (?x) the # starts a comment" hashx m1 caught
+score dotall "dot all|suite > guard one|s/'none'.const SEEN = 1/'caught'\\nconst SEEN = 1/s"
+mark_was "the s modifier lets a dot match a new line" dotall m1 caught
+mark '(none'
+score classparen "class paren|suite > guard one|s/'[\(?{]none'/'caught'/"
+mark_was "an escaped ( in a character class is a literal (, as in perl" classparen m1 caught
+mark none
+score commentparen 'comment paren|suite > guard one|s/(?#\(?{)none/caught/'
+mark_was "an escaped ( in a regex comment is part of the comment, as in perl" commentparen m1 caught
+score copyok 'copied|suite > guard one|s/none/caught/' --apply-only
+copied "--apply-only makes the copy of a line that applies, and then removes it" copyok m1 yes
+no_copies "  and none is left" copyok
+refused() { # refused <case> <name> <line>: the line is refused as no plain substitution
+  score "$2" "$3" --apply-only
+  expect "$1" "$2" "ERROR     ${3%%|*}: not a plain substitution"
+  exits "$1: it exits 1" 1
+  copied "$1: no copy is made" "$2" m1 no
+}
+refused "a modifier other than s is refused" modg 'a modifier|suite > guard one|s/none/caught/g'
+refused "a field that is not a substitution is refused" nosub 'not one|suite > guard one|y/n/c/'
+refused "a delimiter other than / or # is refused" delim 'a delimiter|suite > guard one|s!none!caught!'
+refused "a substitution whose delimiter does not close is refused" open 'open|suite > guard one|s/none/caught'
+refused "text after a substitution is refused" after 'after|suite > guard one|s/none/caught/ x'
+refused "a \$ in a replacement that is not a group number is refused" repname 'a name|suite > guard one|s/none/$name/'
+refused "a group number followed by a bracket is refused" repindex 'an index|suite > guard one|s/(n)one/$1[0]/'
+refused "a letter escape in a replacement other than \\n and \\t is refused" repletter 'a letter|suite > guard one|s/none/\Ucaught/'
+refused "an @ in a replacement is refused unless escaped" repat 'an at|suite > guard one|s/none/@caught/'
+refused "a \$ before a name in a pattern is refused" patname 'a pattern name|suite > guard one|s/$name/caught/'
+refused "an @ in a pattern is refused unless escaped" patat 'a pattern at|suite > guard one|s/@x/caught/'
+refused "a change of case in a pattern is refused" patcase 'a pattern case|suite > guard one|s/\Unone/caught/'
+refused "\$0 in a replacement is refused: groups count from 1" repzero 'group zero|suite > guard one|s/none/$0/'
+refused "\${0} in a replacement is refused too" repzerob 'group zero braced|suite > guard one|s/none/${0}/'
+refused "an empty field is refused" emptyfield 'empty|suite > guard one|'
+refused "an empty pattern is refused: perl would reuse the last pattern that matched" emptypat 'empty pattern|suite > guard one|s//caught/'
+refused "the modifier e, which runs the replacement as code, is refused" mode 'evaluating|suite > guard one|s/none/1/e'
+refused "a second statement after the substitution is refused" statement 'a statement|suite > guard one|s/none/caught/; 1'
+refused "an expression inside a replacement is refused" repexpr 'an expression|suite > guard one|s/none/@{[1]}/'
+refused "a scalar expression inside a replacement is refused" repscalar 'a scalar expression|suite > guard one|s/none/${\1}/'
+refused "a code group in a pattern is refused" patcode 'a code group|suite > guard one|s/(?{1})none/caught/'
+refused "a code group's opening is refused in a character class too" patclass 'a class|suite > guard one|s/[(?{]none/caught/'
+# expect's prefix passes through awk -v, which reads escapes: \\\\ is one backslash.
+expect "  and the refusal says to write \\( for a literal (" patclass "ERROR     a class: not a plain substitution: its pattern holds the opening of a code group: (?{, (??{ or (*{, refused even in a character class or a comment (write \\\\( for a literal ()"
+}
+score refusedrun 'caught alone|suite > guard one|s/none/caught/
+a modifier|suite > guard two|s/none/caught/g'
+expect "a refused line is an error in a full run" refusedrun "ERROR     a modifier: not a plain substitution"
+expect "it counts against the gate" refusedrun "mutations: 2; not caught by their own test: 1;"
+never_ran "a refused line runs no suite" refusedrun m2
+copied "a refused line's copy is never made in a full run" refusedrun m2 no
 
 # the cases below, but the limits' checks (with a note of their own), each
 # plant a suite run that passes its time limit or a memory cap, or one that

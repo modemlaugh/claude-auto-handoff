@@ -8,9 +8,12 @@
 #   - every row before the last is whole JSON (a last row still being
 #     written is skipped);
 #   - every goal record has a shape the mod knows (GOAL_SHAPES);
+#   - every row that names the goal_status type is a goal record: one that
+#     names it elsewhere means the format moved (the mod skips a row that
+#     holds it nested, and reads any other as a shape it does not know; a
+#     canary run should hold neither);
 #   - at each goal record, the mod's script, run on the transcript up to that
-#     row, prints that row and exits 0 (exit 4 means a row names the
-#     goal_status type outside the record shape: the format moved);
+#     row, and read as the mod reads its rows, gives that row;
 #   - the goal <achieved> was set and then met with that exact condition, and
 #     the goal <cleared> was set and then cleared;
 #   - at the end, the mod reads no live goal;
@@ -49,7 +52,6 @@ def const(source, name):
 
 source = open(source_path, encoding='utf-8').read()
 script = const(source, 'LAST_GOAL_RECORD')
-record_row = const(source, 'GOAL_RECORD_ROW')
 goal_type = const(source, 'GOAL_TYPE')
 block = re.search(r'const GOAL_SHAPES[^\n]*\n((?:.*\n)*?)\]\)', source)
 if block is None:
@@ -63,10 +65,31 @@ def check(name, ok, detail=''):
     checks.append((name, ok, detail))
 
 
+def is_record(row):
+    # a goal record: an attachment of the goal_status type, at the row's top.
+    held = row.get('attachment')
+    return isinstance(held, dict) and held.get('type') == 'goal_status'
+
+
+def is_nested(text):
+    # the mod's isNestedRow: no attachment at the row's top, by its type or
+    # by an attachment object; a row that does not read is not skipped.
+    try:
+        row = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(row, dict):
+        return False
+    return row.get('type') != 'attachment' and not isinstance(row.get('attachment'), dict)
+
+
 def latest(path):
-    # the mod's own read: /bin/sh -c <script> sh <row pattern> <file> <type pattern>.
-    done = subprocess.run(['/bin/sh', '-c', script, 'sh', record_row, path, goal_type], capture_output=True, text=True)
-    return done.returncode, done.stdout.strip()
+    # the mod's own read: /bin/sh -c <script> sh <file> <type pattern>, which
+    # prints the last rows that name the type; then, as the mod's liveGoal,
+    # the newest row that is not nested. '' for none.
+    done = subprocess.run(['/bin/sh', '-c', script, 'sh', path, goal_type], capture_output=True, text=True)
+    rows = [line for line in done.stdout.split('\n') if line.strip()]
+    return done.returncode, next((line for line in reversed(rows) if not is_nested(line)), '')
 
 
 def reading(row):
@@ -94,8 +117,10 @@ else:
     read, broken = transcript_rows.read(transcript)
     check('every row before the last is whole JSON', not broken, 'rows ' + ', '.join(map(str, broken)))
     rows = [text for _, text, _ in read]
-    records = [i for i, row in enumerate(rows) if record_row in row]
+    records = [i for i, (_, _, row) in enumerate(read) if is_record(row)]
     check('the transcript holds goal records', len(records) > 0)
+    moved = [str(n) for n, text, row in read if goal_type in text and not is_record(row)]
+    check('every row naming the goal_status type is a goal record', not moved, 'rows ' + ', '.join(moved))
     held = []
     with tempfile.TemporaryDirectory() as work:
         for i in records:

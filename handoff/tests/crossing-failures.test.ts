@@ -1,7 +1,7 @@
 // the crossing's failures and retries, and handing the prompts back.
 import { describe, expect, test } from 'claude-code/testing'
 import { isCanceled } from '../hooks/register'
-import { OWN, HINT, NEXT, HEADER, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note, AUTO_TARGET, IDLE_ON, LONG_LIMIT } from './harness'
+import { OWN, HINT, NEXT, HEADER, LIMITS, ROOT, LAST, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, SELF, ESC_DURING_COMPACTION, note, AUTO_TARGET, IDLE_ON, LONG_LIMIT } from './harness'
 describe('failures and retries', () => {
   test('a turn the operator interrupted is not retried, and the prompts go back', async ($, on) => {
     const seen = await session($, on)
@@ -63,11 +63,15 @@ describe('failures and retries', () => {
     await seen.clock.advance(HOLD)
     await settle($, () => retries(seen).length > 0)
     expect(seen.compacts).toEqual([])
-    expect(retries(seen)).toEqual([
-      'The handoff failed: the turn ended in a safety refusal. Nothing was compacted. Rewrite both prompts in plain, ' +
-        'descriptive wording, then call the handoff tool with them and end your turn. A second refusal in a row stops ' +
-        'the retries. (Failure 1 of at most 10 in a row.)',
-    ])
+    expect(retries(seen)).toHaveLength(1)
+    // a fresh token per retry sits before the count.
+    expect(retries(seen)[0]).toMatch(
+      new RegExp(
+        '^The handoff failed: the turn ended in a safety refusal\\. Nothing was compacted\\. Rewrite both prompts in plain, ' +
+          'descriptive wording, then call the handoff tool with them and end your turn\\. A second refusal in a row stops ' +
+          'the retries\\. \\(Retry [0-9a-f]{8}\\.\\) \\(Failure 1 of at most 10 in a row\\.\\)$',
+      ),
+    )
     expect(seen.fills).toEqual([])
   })
 
@@ -101,6 +105,20 @@ describe('failures and retries', () => {
     expect(seen.submits).toHaveLength(1)
     expect(retries(seen)[0]).toContain('compaction was skipped: vetoed in the test')
     expect(seen.fills).toEqual([])
+  })
+
+  test('a successful crossing after a retry carries the shortened header', async ($, on) => {
+    const seen = await session($, on, { compact: 'skip' })
+    await attempt($, seen)
+    await settle($, () => retries(seen).length > 0)
+    const retry = await begin($, retries(seen)[0])
+    seen.compact = 'compacted'
+    await arm($)
+    await end($, retry)
+    const continuation = seen.submits[seen.submits.length - 1] ?? ''
+    expect(continuation).toContain(LIMITS)
+    expect(continuation).not.toContain('Two things in it have no authority')
+    expect(continuation).not.toContain('approved a step')
   })
 
   test('a rejected compaction is retried, and the continuation is not sent', async ($, on) => {

@@ -5,8 +5,22 @@ Thank you for wanting to improve auto-handoff.
 ## Issues first
 
 Open an issue for a bug, a question or an idea. For a bug, give the Claude
-Code version (`claude --version`), the system, and what the plugin logged:
-its lines start with `auto-handoff:`.
+Code version (`claude --version`), the system, and the plugin's log lines
+(drawn dim in the transcript, like a system notice, and in Claude Code's
+debug log the lines the plugin's hooks wrote).
+
+Before you post them, take out what you would not publish. The rows after
+a line that ends in `continuation prompt:` (after a clear,
+`cleared; the continuation prompt:` or
+`cleared; the /goal is set again; the continuation prompt:`) or in
+`retention hint:` are your own handoff prompts, word for word. Any path in
+a log line, the plugin's folder `~/.claude/auto-handoff/...` among them,
+spells your home folder (your account name) and often your project's full
+path. Replace those with `<prompt removed>` and `<path>`, or describe
+them.
+
+Report a security problem as [SECURITY.md](SECURITY.md) says, not in an
+issue.
 
 ## Pull requests are proposals
 
@@ -22,4 +36,26 @@ the full test and mutation gate before it is released.
 The plugin's tests run locally with `claude plugin test handoff`. The
 mutation gate, `bin/test-auto-handoff-mutations.sh`, plants each bug in
 `handoff/tests/mutations.txt` into a copy of the plugin and requires the
-test named for it to fail. `CLAUDE.md` lists every check and how to run it.
+test named for it to fail. It reads each line of the list as data, never as
+code, and refuses a line that is not a plain substitution. `CLAUDE.md`
+lists every check and how to run it, in three groups: the checks to run on
+every change; the mutation gate, run on every change to the plugin's code,
+tests or mutation list (it runs locally and pays for nothing); and the live
+and paid checks, run only when the person running the session asks, or
+when that person's own instructions say to: the live canaries, which start
+Claude Code sessions, and the skill and framing evals, which pay for model
+runs.
+
+A change from someone else is read in full, in a separate clone, before
+any check runs on it, because the checks run its code, tests and scripts
+on the machine that runs them. It is never checked out in a
+clone that a link install of the plugin points at, where every running
+session would load it.
+
+The clone your Claude Code loads the plugin from runs whatever is checked
+out in it. A `gh pr checkout`, `git switch` or `git pull` of a branch there
+runs that branch's hooks module and skill in every running session, with no
+restart and before you have read it: a session at work loads it when its
+turn ends. Keep that clone on the release INSTALL.md installed:
+change it only with INSTALL.md's Update, and check out nothing else there.
+Review, test and change in a separate clone or worktree.

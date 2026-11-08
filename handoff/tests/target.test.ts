@@ -44,6 +44,16 @@ const COMMAND_SPEC: Plugin = {
   },
 }
 
+// a store that cannot keep the project's setting. a test plugin's hooks run
+// apart from this file, so it spells its key out.
+const NO_BACKUP_WRITES: Plugin = {
+  name: 'no-backup-writes',
+  tier: 'prepend',
+  register(on) {
+    on('store.set', async (_$, e, next) => (e.key === 'setting:/projects/demo' ? { deny: 'store read-only' } : next(e)))
+  },
+}
+
 function saved(seen: Seen): unknown {
   const text = seen.files.get(SETTING)
   return text === undefined ? undefined : JSON.parse(text)
@@ -174,7 +184,7 @@ describe('the context target', () => {
         "Refused: a context target under 100K tokens leaves little or no room for work after a fresh context's own start-up content.",
       )
     }
-    expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(BACKUP)).toBe(false)
     expect((await command($, 'context-target 100K')).text).toBe(`Auto-handoff's context target for this project is now 100K tokens, ${FIXED}`)
   })
 
@@ -186,7 +196,7 @@ describe('the context target', () => {
         `Not a size: "${size}". Give the target in tokens, such as 300K or 300000, or "auto".`,
       )
     }
-    expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(BACKUP)).toBe(false)
   })
 
   test('only the operator can set it, auto included; anyone may see it', async ($, on) => {
@@ -196,7 +206,7 @@ describe('the context target', () => {
       expect((await command($, 'context-target auto', origin)).text).toBe('Refused: only the operator can set the context target.')
       expect((await command($, 'context-target', origin)).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
     }
-    expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(BACKUP)).toBe(false)
     expect(seen.store.has(CALIBRATION)).toBe(false)
     expect((await command($, 'context-target 300K', { kind: 'bridge' })).text).toBe(SET_300)
     await command($, 'context-target 400K')
@@ -253,15 +263,27 @@ describe('the context target', () => {
     expect(await switchLine($)).toContain('Around 210K tokens of context')
   })
 
-  test('a target in the file that is not a size is ignored, and the switch still reads', async ($, on) => {
+  // the setting file only mirrors the setting for status lines: only the
+  // operator's command sets the target, which the plugin's store keeps, and
+  // nothing in the file decides, its switch included.
+  test('a target in the setting file is never read, whatever it holds, nor its switch', async ($, on) => {
     const seen = await session($, on)
-    for (const target of ['"lots"', '50000', '-1', '300000.5', 'null']) {
+    for (const target of ['"lots"', '50000', '-1', '300000.5', 'null', '300000']) {
       seen.files.set(SETTING, `{"enabled":false,"target":${target}}\n`)
-      expect((await command($, 'status')).text).toBe(`${OFF} ${AUTO_TARGET}`)
+      expect((await command($, 'status')).text).toBe(`${ON} ${AUTO_TARGET}`)
       expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
     }
     seen.files.set(SETTING, '{"enabled":true,"target":300000}\n')
-    expect(await switchLine($)).toContain('Around 300K tokens of context')
+    expect(await switchLine($)).toContain('Around 400K tokens of context')
+  })
+
+  test('a target in the store that is not a size is ignored, and the switch still reads', async ($, on) => {
+    const seen = await session($, on)
+    for (const target of ['lots', 50_000, -1, 300_000.5, null]) {
+      seen.store.set(BACKUP, { enabled: false, target })
+      expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
+      expect(await switchLine($)).toContain('Auto-handoff is OFF')
+    }
   })
 
   test('setting the target tells claude the new line', async ($, on) => {
@@ -274,26 +296,48 @@ describe('the context target', () => {
     expect(back.context?.[0]).toContain('Around 400K tokens of context')
   })
 
-  test('a target that cannot be saved is reported', async ($, on) => {
-    await session($, on, { readOnly: true })
+  // the plugin's store holds the target, and is written first.
+  test('a target that cannot be saved is reported', { plugins: [NO_BACKUP_WRITES] }, async ($, on) => {
+    await session($, on)
     expect((await command($, 'context-target 300K')).text).toMatch(
-      /^Could not save the setting in \.claude\/state\/auto-handoff\/setting\.json: .+\. It may not have changed; \/auto-handoff status shows the state\.$/,
+      /^Could not save the setting in the plugin's store: .+\. It has not changed; \/auto-handoff status shows the state\.$/,
     )
+    expect((await command($, 'context-target')).text).toBe(`Auto-handoff's context target for this project is ${AUTO}`)
+  })
+
+  test("a target the mod's folder cannot hold is kept in the plugin's store, and the answer says so", async ($, on) => {
+    const seen = await session($, on, { readOnly: true })
+    expect((await command($, 'context-target 300K')).text).toMatch(
+      /^Auto-handoff's context target for this project is now 300K tokens, .+ The setting file for status lines could not be written \(.+\); the plugin's store holds the setting\.$/,
+    )
+    expect(seen.store.get(BACKUP)).toEqual({ enabled: true, target: 300_000 })
+    expect(await switchLine($)).toContain('Around 300K tokens of context')
+  })
+
+  test("auto in a folder that cannot hold the setting file is kept in the plugin's store, and the answer says so", async ($, on) => {
+    const seen = await session($, on, { readOnly: true })
+    await command($, 'context-target 300K')
+    expect((await command($, 'context-target auto')).text).toMatch(
+      /^Auto-handoff's context target for this project is now auto: 400K tokens, or half the window if that is smaller, until 5 handoffs are recorded here \(0 so far\)\. The setting file for status lines could not be written \(.+\); the plugin's store holds the setting\.$/,
+    )
+    expect(seen.store.get(BACKUP)).toEqual({ enabled: true })
   })
 
   test('the usage names the context target and the metrics', async ($, on) => {
     await session($, on)
     expect((await command($, 'maybe')).text).toBe(
       'Usage: /auto-handoff on|off|status, /auto-handoff idle on|off, /auto-handoff context-target <size>|auto, ' +
-        'or /auto-handoff metrics [refresh], the size in tokens such as 300K.',
+        '/auto-handoff default on|off, or /auto-handoff metrics [refresh], the size in tokens such as 300K.',
     )
   })
 
   test("the command's hint and description name the context target and the metrics", { plugins: [COMMAND_SPEC] }, async ($, on) => {
     const seen = await session($, on)
-    expect(seen.logs).toContain('hint: [on|off|status|idle [on|off]|context-target [size|auto]|metrics [refresh]]')
+    expect(seen.logs).toContain('hint: [on|off|status|idle [on|off]|context-target [size|auto]|default [on|off]|metrics [refresh]]')
     const description = seen.logs.find(line => line.startsWith('description: '))
     expect(description).toContain('set the context size it hands off around or let it calibrate')
     expect(description).toContain("show the calibration's metrics")
+    expect(description).toContain('set the default for projects with no setting')
+    expect(description).not.toContain("GitHub")
   })
 })

@@ -7,7 +7,7 @@ import type { PromptOrigin } from 'claude-code'
 import { session, command } from './harness'
 import { CALIBRATION, SEEDED, counts, seeded, liveRecord, stored, twenty } from './calibrate-shared'
 import type { Rec, Spend } from './calibrate-shared'
-import { SNAPSHOT, amount, calibrate, weight } from '../hooks/register'
+import { SNAPSHOT, amount, calibrate, weight } from '../hooks/calibration'
 
 // the four seeded records and the live one, all five complete.
 const FIVE = [...SEEDED, liveRecord(500_000)]
@@ -43,8 +43,17 @@ function operatorsNewest(k: number): Rec[] {
   return twenty().map((one, i) => (i >= 20 - k ? { ...one, landing: 150_000, isOperators: true } : one))
 }
 
+// twenty(), its newest k records claude's own handoffs that landed at 150K
+// under the 400K figure, all else kept.
+function claudesNewest(k: number): Rec[] {
+  return twenty().map((one, i) => (i >= 20 - k ? { ...one, landing: 150_000 } : one))
+}
+
 // why metrics leaves the operator's own handoff out of the landing gap.
 const OPERATOR_WHY = "the operator's own /handoff lands where the operator chose"
+
+// why metrics leaves out a handoff that landed far under the figure.
+const FAR_WHY = 'a handoff that landed more than 100K under the figure in force was not led by it'
 
 describe('/auto-handoff metrics', () => {
   test('with fewer than 5 handoffs, it says how many so far, and the figure stays at 400K', async ($, on) => {
@@ -137,9 +146,11 @@ describe('/auto-handoff metrics', () => {
   })
 
   test('it says when a limit clipped the figure: the ceiling', async ($, on) => {
-    await session($, on, { store: seeded(FIVE.map((one, i) => (i < 4 ? { ...one, figure: one.landing + 500_000 } : one))) })
+    // four landed 100K under the figure, the most the gap still counts.
+    const seen = await session($, on, { store: seeded(FIVE.map((one, i) => (i < 4 ? { ...one, figure: one.landing + 100_000 } : one))) })
+    seen.usage = { window: 500_000 }
     expect(await metrics($)).toContain(
-      'The 2% edge less the gap comes to 753K, past the ceiling, 65% of the window (650K), so the figure is 650K.',
+      'The 2% edge less the gap comes to 353K, past the ceiling, 65% of the window (325K), so the figure is 325K.',
     )
   })
 
@@ -229,6 +240,23 @@ describe('/auto-handoff metrics', () => {
       'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
         `leaving out 5 idle: ${IDLE_WHY}, and 5 of the operator's: ${OPERATOR_WHY}, not past the figure`,
     )
+  })
+
+  test("it names how many of claude's own handoffs that landed far under the figure it leaves out of the gap", async ($, on) => {
+    const seen = await session($, on, { store: seeded(claudesNewest(10)) })
+    expect((await metrics($)).split('\n')).toContain(
+      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
+        `leaving out 10 that landed far under it: ${FAR_WHY}, not past the figure`,
+    )
+    // with every kind left out, each is named with its count, and with none led, why none is subtracted.
+    const mixed = claudesNewest(10).map((one, i) => (i >= 17 ? { ...one, isIdle: true } : i >= 14 ? { ...one, isOperators: true } : one))
+    seen.store.set(CALIBRATION, { records: mixed, figure: null, changedAt: null })
+    expect((await metrics($)).split('\n')).toContain(
+      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
+        `leaving out 3 idle: ${IDLE_WHY}, and 3 of the operator's: ${OPERATOR_WHY}, and 4 that landed far under it: ${FAR_WHY}, not past the figure`,
+    )
+    seen.store.set(CALIBRATION, { records: FIVE.map(one => ({ ...one, landing: one.figure - 100_001 })), figure: null, changedAt: null })
+    expect((await metrics($)).split('\n')).toContain(`landing gap none: none of the 5 handoffs was led by the figure (${FAR_WHY}), so no gap is subtracted`)
   })
 
   test("with only the operator's own handoffs among the last 20, it says that no gap is subtracted, and why", async ($, on) => {
@@ -607,6 +635,23 @@ describe("the calculation's own numbers, against figures worked out independentl
       if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
       expect({ k, gap: result.gap, figure: result.figure }).toEqual({ k, gap: 40_000, figure: 220_000 })
     }
+  })
+
+  // claude's own handoff can land well under the figure too: at an early
+  // seam, or told to by text it read. one that lands more than 100K under
+  // the figure in force was not led by it, so it is left out of the gap as
+  // the operator's are; the same counts that raised the figure to 366K and
+  // 510K above move it no more.
+  test("claude's own handoffs landing more than 100K under the figure do not raise it", () => {
+    for (const k of [0, 1, 4, 8, 10, 11, 12, 15]) {
+      const result = calibrate(claudesNewest(k), BOOK, false, 1_000_000)
+      if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
+      expect({ k, gap: result.gap, figure: result.figure }).toEqual({ k, gap: 40_000, figure: 220_000 })
+    }
+    // one that lands just 100K under the figure is in the gap.
+    const near = calibrate(twenty().map((one, i) => (i >= 10 ? { ...one, landing: one.figure - 100_000 } : one)), BOOK, false, 1_000_000)
+    if (!('model' in near)) throw new Error(`no figure: ${JSON.stringify(near)}`)
+    expect(near.led).toBe(20)
   })
 
   test('with no handoff among the last 20 that the figure led to, no gap is subtracted', () => {

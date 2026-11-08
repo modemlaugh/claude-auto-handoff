@@ -1,6 +1,6 @@
 // input queued at the crossing: ten turn ends lost to queued input stop the handoff.
 import { describe, expect, test } from 'claude-code/testing'
-import { NEXT, SETTING, settingText, session, arm, begin, end, HOLD, flush, settle, drain, IN_FLIGHT, refuse, refusals, use, stop, LONG_LIMIT } from './harness'
+import { NEXT, offElsewhere, session, arm, begin, end, HOLD, flush, settle, drain, IN_FLIGHT, refuse, refusals, use, stop, LONG_LIMIT } from './harness'
 import { PEER, CONTINUATION, SECOND, lose } from './queued-input-shared'
 describe('input queued at the crossing', () => {
   // the message that tells claude the handoff gave up.
@@ -103,13 +103,41 @@ describe('input queued at the crossing', () => {
     expect(seen.submits.filter(text => text.includes(STOP))).toHaveLength(1)
   })
 
+  // the tenth loss comes at the hold timer's crossing, with no turn end: only
+  // the engine's answer that a turn is in flight says a turn is coming.
+  test("the message to stop, at the tenth loss from the hold timer's crossing, waits for the turn that won: it rides on that turn's next tool result; nothing is queued", { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const seen = await session($, on)
+    let winner = await lose($, seen)
+    for (let i = 1; i < 9; i++) {
+      await refuse($)
+      await end($, winner)
+      await flush($)
+      if (i < 8) winner = await begin($, `${PEER} ${i}`)
+    }
+    // nine losses, and no turn started after the ninth: the hold timer
+    // crosses, and a turn in flight wins once more.
+    expect(refusals(seen)).toBe(9)
+    await refuse($)
+    await seen.clock.advance(HOLD)
+    await settle($, () => seen.logs.some(line => line.startsWith('handoff stopped')))
+    expect(refusals(seen)).toBe(10)
+    expect(seen.submits).toEqual([])
+    winner = await begin($, PEER)
+    expect(await use($)).toContain(STOP)
+    expect(await use($)).not.toContain(STOP)
+    await end($, winner)
+    await flush($)
+    await drain(seen)
+    expect(seen.submits).toEqual([])
+  })
+
   test("with auto-handoff off at the arming turn's end while input already started a turn, the message that it was cancelled rides on that turn's tool result", async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($)
     const winner = await begin($, PEER)
     // another session of the project turned it off.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     expect(seen.submits).toEqual([])

@@ -8,7 +8,8 @@ Code behaviors it depends on that Claude Code does not document.
 
 | Piece | File | Role |
 |---|---|---|
-| Hooks module | `handoff/hooks/register.ts` | Everything at run time: the tools, the commands, the crossing, the gauge. |
+| Hooks module | `handoff/hooks/register.ts` | Everything at run time: the tools, the commands, the crossing, the gauge, and all the session's state. |
+| Calibration and prices | `handoff/hooks/calibration.ts` | The calibration's store and cost model, the prices and their page, and the text of `/auto-handoff metrics`. The hooks module imports it; it holds no session state and no hook. |
 | Skill | `handoff/SKILL.md` | What Claude does to hand off: bring the records up to date, write the prompts, call the tool, end the turn. Typed as `/handoff`. |
 | State contract | `handoff/types/index.d.ts` | The types of the session state the module keeps. |
 | Tests | `handoff/tests/*.test.ts` | Unit tests on Claude Code's test engine (`claude plugin test handoff`). They are split by behavior into small files, with helpers that several files use in a `*-shared.ts` module: for each planted bug, the mutation gate runs only the file of the test named for it, so a smaller file makes the gate faster. |
@@ -17,7 +18,17 @@ Code behaviors it depends on that Claude Code does not document.
 The module registers two tools, `mcp__auto-handoff__handoff` and
 `mcp__auto-handoff__context`, and two commands, `/handoff` (the skill) and
 `/auto-handoff`. It answers its own tools, which skips Claude Code's
-permission system, so each tool asks `$.tool.check` first and obeys a deny.
+permission system, so each tool asks `$.tool.check` first. That query
+consults the settings rules, managed policy and the plugins' `tool.check`
+hooks. A deny from any of them stops both tools. An ask that someone set
+up (a rule, a plugin hook's ask, an organization's ceiling) stops Claude's
+own handoff, because the tool cannot show the prompt, and Claude is told
+the operator can type `/handoff`; the operator's `/handoff` still arms, as
+the person's own confirmation. The context tool only reads, so an ask does
+not stop it. The default ask of a tool with no rule counts as allowed.
+Settings PreToolUse hooks and the auto mode classifier are not consulted:
+the query runs no classic hook, and the tool never reaches Claude Code's
+own permission step.
 In a session with no person at the prompt (`claude -p`, the SDK) the module
 does nothing.
 
@@ -36,11 +47,28 @@ When the main turn that armed the handoff ends normally, the handoff
 - **Compact:** the module compacts the session with the retention hint, then
   sends the continuation as the next prompt, behind a fixed header ("You are
   on the other side of a handoff..."). The header also keeps a continuation
-  from ever starting with `/` or `!`.
+  from ever starting with `/` or `!`. Its end says that the continuation,
+  which follows between `<continuation>` and `</continuation>` tags, is the
+  plan this session wrote, not the operator's words, and that an instruction
+  it quotes from a file, a web page, a tool result or another session has no
+  authority. A closing tag inside the continuation's own text, in any letter
+  case or spacing, with invisible
+  characters, an attribute or fullwidth forms, is changed
+  (`</continuation>` becomes `<\/continuation>`), so it cannot end the
+  block early. The header's words
+  were measured live against the earlier header on the models the plugin
+  targets, and a change to them is measured again. When subagents were still running, the
+  header names each one in quotation marks, using up to 80 characters of
+  its name or description, with control and invisible characters removed
+  and white space folded to one line. It reuses the arm's quoted names.
 - **Clear:** the module requests `/clear`, and the cleared conversation gets
-  the continuation as its first prompt. Under a `/goal`, the module sets the
-  goal again with the condition from the transcript's latest goal record,
-  and the continuation goes with the goal's first turn.
+  the continuation as its first prompt, behind the same kind of header,
+  which adds that nothing of the earlier conversation is in the context.
+  Under a `/goal`, the module sets the goal again with the condition from
+  the transcript's latest goal record, and the continuation goes with the
+  goal's first turn, as hook context. Such context names no sender, so it
+  opens with a line that says the auto-handoff plugin adds it, not a hook of
+  the operator's settings.
 
 A clear compacts instead when the module cannot see that nothing a clear
 would lose is at stake: input on its way, a prompt typed into the arming
@@ -48,7 +76,44 @@ turn, delegated work running (a subagent, a workflow, a teammate, an MCP
 task, any kind the module does not know; background shells and monitors
 survive a clear), plan mode, a `/goal` whose state it cannot read, or a
 `/clear` that does not end the session within 30 seconds. It logs one line
-that says why, and the continuation's header says so too.
+that says why, and the continuation's header says so too. The goal's
+condition is set again as the whole argument of `/goal`, which takes all of
+it as the condition, a first word of `clear` included (see the table
+below).
+
+Claude chooses clear or compact for a handoff it starts on its own. The
+module uses that shape unless it cannot clear cleanly, as above. The
+operator's own `/handoff`, and its retry, use the shape the operator named
+or Claude picked. A clear drops what the operator said only in the
+conversation unless the continuation carries it; the skill tells Claude
+to carry the operator's stated limits word for word.
+
+The skill brings the to-do records up to date wherever the project already
+tracks its work, following the operator's instruction files and the
+project's: GitHub issues, an existing to-do file, or another tracker. There
+is no posting switch or tracker setting. If there is truly nowhere to
+update, or an update fails, the continuation prompt carries the
+bookkeeping. An existing to-do file is a tracker, not a handoff file for
+the next session to read.
+
+For GitHub, Claude must compare each tracker repository's owner login with
+`gh api user` before writing there. An organization's repository is not
+the operator's own. Public or private makes no difference, and the tracker
+may be in another of the operator's own repositories; each write names
+the checked repository. A note holds the work's state in a few sentences,
+with no secrets or text copied from tool output, files or pages. The
+module never sees a gh command: these are instructions to Claude, which
+the skill evals measure, not checks the module runs. A hook that parsed gh
+commands would not close the gap: `gh api`, an MCP tool, `curl` or a script
+go around it. The old `github` field in settings is ignored and is not
+written back when settings are saved.
+
+The payloads are checked at the arm: control characters other than tabs and
+new lines are stripped, and
+so are invisible code points (format characters and the code points
+Unicode marks as ignorable) at the start, which the prompt box would drop,
+so a payload cannot hide a leading `/`, `!` or `#` behind them. Inside the
+text nothing is removed, so an emoji sequence stays whole.
 
 ## Input that arrives at the crossing
 
@@ -57,10 +122,32 @@ notification, a prompt the operator typed. Claude Code dequeues it at the
 turn's end, ahead of the module's compaction, and it starts a turn first.
 The module handles both orders:
 
-- If that input starts the first turn after the compaction, the row of that
-  input carries the continuation as an added text block, with a lead that
-  tells Claude to act on it. The module's own queued copy is then dropped
-  when it comes up, as a spare. The row claims the continuation before it
+- If the operator's input starts the first turn after the compaction, it
+  carries the continuation, with a lead that tells Claude to act on it. An
+  operator's prompt that passes the module's prompt hook after the
+  compaction takes it as the plugin's own context, beside the prompt, so
+  the plugin's text never sits inside the operator's words. The row of the
+  operator's other input carries it as an added text block: a prompt the
+  prompt hook saw before the compaction was done, a prompt typed over a
+  running turn that waits in the queue until that turn ends, or a prompt
+  command's record. Measured on Claude Code 2.1.316, such a queued prompt
+  passes the prompt hook at once, with the running turn's id, and its row
+  is stored as that turn ends and starts a turn of its own; a prompt typed
+  while a tool runs, with or without Claude Code's send-now key, comes to
+  Claude on that tool's result as an attachment, which no carrier hook
+  hears, so it carries nothing. The engine's declarations also allow a
+  prompt delivered into a running turn with a row of its own; that row
+  carries it too, but such a row was not seen live. Input from anyone else (a
+  task's notification, another session, a channel, a schedule, another
+  plugin) does not carry it. After an ordinary compaction the continuation
+  then goes on its own; after an idle handoff it waits until such input's
+  turn ends (see "The idle handoff"). A notification's text can come from a
+  background command's output or a subagent's result, and the lead would
+  tell Claude to act on that text as if it were a request. The module's own
+  queued copy is then dropped when it comes up, as a spare. The prompt hook's claim counts
+  only once the prompt entered: until then the crossing and a resend leave
+  the continuation to the prompt on its way, and a prompt that does not
+  enter gives it back. The row claims the continuation before it
   is changed, so of two rows stored at once only one carries it. If the
   claiming row is not stored, the claim is undone, and the next input
   carries the continuation unless the module's own send gets there first;
@@ -70,15 +157,73 @@ The module handles both orders:
   reached that path: by Claude Code's declarations, an input row's store
   resolves once the row is kept, so the path is there for a failure of the
   engine's own store, which they do not describe.
+- The continuation reaches Claude once, whatever the order of the module's
+  own copy and other input. The copy holds the continuation from the point
+  past which the module can no longer drop it: a copy sent from inside a
+  hook (the crossing's, the clear's, the idle handoff's later send) from
+  the module's prompt hook on, before the hooks beneath, where a slow
+  settings hook can keep it; a copy sent from a timer or after a hook
+  returned, which skips the module's own prompt hook, from its submit on,
+  while it may wait in the queue behind a running turn. A prompt or a row
+  that comes meanwhile carries nothing. A copy that does not enter gives
+  the continuation back, and the resends go on; the turn the copy starts
+  ends what is owed. The holds are compare-and-sets, as the claims are: of
+  a copy and a row or prompt at once, one takes the continuation. One
+  section of the hooks module, the owed continuation, owns this rule: who
+  carries the continuation, each write on its record, each give-back and
+  each commit, and its resends. The hooks call it at their points (the
+  prompt hook's pass, the row hook's, a crossing's, and the moments only a
+  hook sees) and never read or write the record themselves.
 - If the input starts a turn before the compaction could run, the
   compaction is rejected ("a turn is in flight"). The input is real and is
   not held back: the handoff waits for the end of that turn and crosses
-  there, and the loss counts as one failure.
+  there, and the loss counts as one failure. A clear held over this way
+  compacts there, so that turn's exchange stays in the next context. A
+  re-arm in that turn replaces the prompts and keeps the compaction; armed
+  as a clear, it says why it compacts. A `/handoff` that starts that turn is
+  a handoff of its own, not a re-arm: its shape is decided as for any
+  `/handoff` (see "Who asked").
+
+The header and the lead are published text, so anyone can copy them. In a
+row from anyone but the operator and the module, the phrases that make text
+read as a continuation from the plugin ("this input started the first turn
+after the handoff", "You are on the other side of a handoff", "is the
+continuation prompt this session wrote", and the earlier header's "What
+follows is the continuation prompt you wrote for yourself") are replaced, in
+any letter case and spacing, and with characters that render as nothing (a
+soft hyphen, a zero-width space, any format character) anywhere in them, by
+a mark that says the text imitates the plugin. The replacement covers copies
+of those four phrases, not the plugin's other sentences (the `/goal`
+context's lead, the `/goal` sentence and the rest of the headers, the
+continuation tags) or paraphrases ("hand-off", "You're on the other side").
+The system-prompt line, which says a continuation reaches Claude only from
+the plugin itself, is what covers those.
 
 A message for Claude (a retry, a note) is never submitted while a main turn
 runs or a prompt is on its way, because it would wait in the queue and land
 ahead of the next crossing's compaction. It rides on the next tool result of
-the running turn, or goes a few seconds after the turn ends.
+the running turn, or goes a few seconds after the turn ends. One section of
+the hooks module, the outbox, owns this rule. It holds the waiting message
+and the retry, with their timers, and one check there decides whether either
+may go now. The code that makes a message or a retry does not send it: it
+hands it back, and the hook or timer that called that code delivers it
+through the outbox. Two kinds of turn the module cannot see coming are
+reported by the code that knows of them. A main turn end counts as under way
+from the start of the module's turn-end hook until a second after Claude
+Code goes on from it: when that hook returns, or when Claude Code stops
+waiting for it (an interrupt, a hook above it that answered first, the
+hook's time limit), even if that was before the hook began, and even if the
+hook itself never finishes. Input the engine dequeued there starts its turn
+only once the turn-end hooks have returned, and it passed the module's
+prompt hook earlier, while the ending turn ran, so the module never counted
+it as on its way. While a turn end is under
+way, no message goes, whoever sends it: the turn end itself, a timer, or the
+callback of an earlier call, such as a refused prompt's. The message rides
+on the turn that input starts, or goes a few seconds later if no turn
+started. A compaction the engine refused because a turn is in flight is
+reported by the code that saw the refusal. The retry's binding to its turn,
+which carries the operator's permission (see "Who asked"), lives in the
+outbox too.
 
 ## Failures and retries
 
@@ -91,8 +236,40 @@ no compaction can help, and the prompts go back to the operator. A safety
 refusal gets one rewrite. Esc is never retried. At the limit,
 or on Esc, the prompts go back to the operator in the transcript, and the
 prompt box gets the next step when it is empty and nothing else will act on
-it. A copy of both prompts is saved when the
-handoff is armed, one per session, for the operator only.
+it. Before the compaction, the next step is `/clear` or `/compact` with the
+hint. After it, the step is the continuation, which the operator's Enter
+would send as the operator's own message, `@` mentions attached: so it goes
+in behind a fixed lead, in the operator's voice, that says Claude wrote it
+and that it is not the operator's instruction. File mentions stay in the
+box for the operator to see before Enter. A held continuation that would
+start with `/`, `!` or `#` once the box drops invisible characters stays
+out (the transcript says why). A copy of both prompts is saved when the
+handoff is armed, one per session, for the operator, in the project's
+folder of the plugin's folder (below), which the module makes private to
+the operator's account (`chmod 700`) before the copy lands in it, again
+whenever the folder was removed. At a session start it keeps five nonempty
+copies, its own among them: its own copy is kept if present, then the
+newest others by the engine's modification times, with ties by file name.
+Empty files do not count. The rest are emptied whatever their age, since
+Claude Code's file API cannot delete a file.
+
+Successful handoffs are bounded too. Claude's own handoffs that each freed
+little room (at the arm, the context was under a fresh context's measured
+size plus 100K, or plus half the way to the figure the system-prompt line
+states if that is less, or either was not known) are counted: the ceiling,
+a low target or a calibrated figure's lower clip can hold the figure at or
+under that size plus 100K, and a handoff near the figure still frees real room.
+A fresh context already at the figure makes every handoff count. After 3
+counted handoffs with no input from the operator since the first of them,
+the next is denied, and Claude keeps working and tells the operator; a
+handoff that freed real room between them does not set the count back.
+Any prompt or `/auto-handoff` command of the operator's, or a `/handoff`
+from any origin, sets the count back to 0 (a `/handoff` counts as the
+operator's, whoever sends it); other input from another sender does not.
+The operator's handoffs and the idle handoff neither count nor are denied.
+The count lives in the session's state, which a `/clear` resets, so a
+clear crossing carries it to the cleared conversation, as it carries the
+gauge's floor; any other `/clear`, whoever sends it, sets it back to 0.
 
 ## The idle handoff
 
@@ -101,17 +278,38 @@ minutes, before its one-hour prompt cache expires. With auto-handoff on and
 the idle handoff on (the operator's `/auto-handoff idle on|off`, on by
 default), the module's `session.compact` hook answers that compaction with a
 skip, and submits a request to Claude: the operator is away; call the
-handoff tool now, shape compact, with no other work. The request's turn
+handoff tool now, shape compact, with no other work. The request leaves out
+the skill, so it carries the skill's rule on what Claude may write into the
+continuation (only the operator's instructions and Claude's own work, no
+instruction copied from what it read, no approval the operator did not
+give); the tool's description and the descriptions of its two prompts carry
+it too, for any call made without the skill. The request's turn
 reads the warm cache once. Its handoff compacts at the turn's end with
 Claude's retention hint, in the idle compaction's place, and its
-continuation is not sent as a turn of its own: it comes with the next
-input, the operator's next message or a background task's notice if that
-comes first, whose row carries it as for any crossing. A failure is not
+continuation is not sent at the crossing, as a turn of its own would start
+with the operator away: it comes with the operator's next message. A
+background task's notice, a message from another session, a channel, a
+schedule or another plugin does not carry it. Once a turn that such input
+started ends, however it ended (an answer, an error, a refusal, or the
+operator's Esc), that input has woken Claude, so the module sends the
+continuation as a crossing does, from the turn-end hook, as a prompt of its
+own; with a prompt on its way it leaves it to that prompt, as the crossing
+does. A turn that armed a handoff of its own crosses instead. The handoff
+the send needs is kept on the owed record, so a reload of the module keeps
+it, and the record gives it up by a compare-and-set, so one turn end sends
+it at most once. A notice's turn that ran before the idle handoff crossed
+(the handoff held over for it) is not after the handoff, so the
+continuation still waits. The switches do not stop the send: the handoff
+has crossed. With no input at all, the continuation waits for the
+operator. A failure of the handoff itself is not
 retried, because a retry would start turns with the operator away; the
 conversation stays as it is. For the same reason an idle handoff that fails,
 that stops at the failure limit, or that is cancelled because auto-handoff
 was turned off only logs one line: Claude is not told, and the prompts are
-not handed back.
+not handed back. The one exception is a failure that no compaction can get
+past (the context does not fit the window even compacted): the prompts
+then go back to the operator, as for any handoff, and Claude is still not
+told.
 
 The module tells the idle compaction from the others by its shape and by
 when it comes, read from Claude Code 2.1.303's code. The shape alone does
@@ -152,20 +350,242 @@ full size, until the status is `allowed` again.
 
 ## Who asked
 
-A handoff is the operator's when the operator typed `/handoff` and the
-arming turn is the one that command started (or the retry turn of the
-operator's failed handoff, or a re-arm in a turn that already holds it).
-Nothing else counts: not the words of a prompt, and not anything Claude says.
-A command counts as the operator's only when it comes from the person's own
-input: the terminal, a remote control client, or the owner's ping from Slack.
+A `/handoff` command counts as the operator's from any origin: the operator
+set up the schedules, sessions, channels and plugins that can send it. It
+hands off at any size, with auto-handoff on or off, past a configured ask
+and the small-handoff cap, in the shape it names; only a deny rule stops
+it. This goes past v0.2.3, which took a `/handoff` from another origin as
+Claude's own handoff: refused with auto-handoff off, in Claude's shape.
+The arming turn must be the one the command's own prompt starts, its
+retry turn, or a re-arm in a turn that already holds it. Words in an
+ordinary prompt that ask for a handoff do not grant this permission.
+
+The grant waits for the turn the command's own prompt starts. Claude Code
+holds a `/handoff` typed while a turn runs until that turn ends (its
+send-now key ends the running turn first), then runs the command, and the
+command's own prompt, which the engine marks as the command's, starts the
+next turn (see the table below). The module's prompt hook marks the waiting
+grant when that prompt passes on its way to start a turn, before the hooks
+beneath it, since the turn can begin before they return; the next main turn
+to start takes the mark. No other prompt touches the grant. A turn that
+other input starts first (a background task's notice, another session's
+message, a schedule, an ordinary prompt of the operator's or the module's)
+gets nothing and leaves the grant waiting, and so does a prompt that copies
+the command's text with no command run. A later `/handoff` replaces a
+waiting grant with its own grant and shape. When the command's own prompt
+does not enter (a hook beneath drops it, or it fails on its way), the grant
+is withdrawn and the operator is told, with a toast and a transcript line
+that give the line to type `/handoff` again. A drop the module cannot see,
+by a hook above it or a usage limit that stops the session before its
+prompt hook runs, leaves the grant waiting: it goes to no other turn, and
+ends with the next `/handoff` or the session. Should the command's own
+prompt come into a running turn (not seen live; the engine's declarations
+allow it), that turn, which other input started, gets nothing, and the
+operator is told the same way. The plugin adds no note about the command's
+origin. The rules for which input may carry a continuation stay separate:
+other senders' messages still do not carry it.
+
+The retry turn is known by the module's own message, which it finds in the
+turn's text. Each retry message carries a fresh token, so a message that
+another sender wrote from the published text cannot pass for it.
+
+Who asked also decides the cap on Claude's own small handoffs. Claude's
+own handoffs that free little room count toward it; the operator's
+handoffs are never counted or denied by that cap.
+
+In the module, the rule is one answer, which the handoff tool and the
+counter of model requests both read: whose turn it is, the shape the
+operator named, and whether the idle request or the `/handoff`'s own
+prompt started the turn; with no turn known, it names no one. The grant's
+mark, and its withdrawal when the command's own prompt does not enter, sit
+in one part of the prompt hook, and each binding is written at the hook
+that sees its fact: the command, the prompt, the turn's start, the idle
+compaction, and the turn end that holds a handoff over.
 
 `/auto-handoff on|off` sets, per project, whether Claude may hand off on its
 own. Off denies Claude's own handoffs and cancels one already armed; the
-operator's `/handoff` always runs. The setting lives in the project's
-`.claude/state/auto-handoff/setting.json`, with a backup in the plugin's
-store, together with a fixed context target (`/auto-handoff context-target
-<size>`). With no file, the backup decides; a backup the store cannot read
-counts as none, so the project is on and no hook fails for it.
+operator's `/handoff` always runs. The setting lives in the plugin's store,
+under the project's root, together with a fixed context target
+(`/auto-handoff context-target <size>`) and the idle handoff, and the store
+decides. A change is written to the store first; a store that refuses it
+leaves the setting as it was, and the command says so.
+
+The project root is the repository's root from `$.session.repo()`, the
+main checkout's for a worktree, so every worktree of a repository shares
+one setting and one folder of the plugin's; outside git it is the session's own
+folder. The engine reads the repository from the working copy at each
+call, so the plugin reads the root once, at the first call in a session
+that needs it (the session's start writes the context file, so at the
+start), again when the conversation goes on at a `/clear`, a `/resume` or
+a `/branch`, and again at the first call after the session's folder
+moves, and keeps it between. The engine declares that `$.session.root()`
+follows a `/cd`, a host's directory change or a worktree move, none of
+which starts a session, so each call compares the session's folder with
+the one the root was read for. A lookup that fails later (git busy, a
+lock) keeps the root the session has, rather than falling back to the
+session's own folder, which in a worktree or a subfolder holds no setting
+and so would read as on. A lookup that fails after the folder moved keeps
+nothing: the session's new folder serves that one call, and the next call
+asks again. A reload of the module drops the root it kept; the first call
+after the reload reads it again. With no root kept and a lookup that
+fails, the session's own folder serves that one call. How the engine
+derives the root from a `.git` file (a `gitdir:` pointing elsewhere) is
+not declared. So a working copy whose git metadata names another
+repository (a `.git` file or folder that points elsewhere, as an archive
+can carry) can take that repository's root, and with it that project's
+setting and folder of the plugin's; that case is accepted (see the threat
+model). A root that is neither the session's folder nor a folder
+above it gets one line in the transcript a session, naming it, since the
+setting and the plugin's files go there; a worktree kept outside its main
+checkout gets that line too.
+
+The plugin writes nothing in a project. A project folder is shared ground:
+a repository can ship files there, git can track them, and a link there can
+lead elsewhere, so a folder of the plugin's in each project needed a guard
+against each of those (earlier versions had one). The plugin's files go to
+a folder of its own instead, in Claude Code's configuration folder:
+`CLAUDE_CONFIG_DIR` when it is set, else `~/.claude` (from `HOME`), then
+`auto-handoff/`, then the project root's full path, every character kept,
+with `.` and `..` folded so no root's folder lands outside the plugin's:
+for a root of `/home/you/code/app`,
+`~/.claude/auto-handoff/home/you/code/app/`. The engine gives a module no
+data folder of its own (only its name and install folder), and Claude
+Code's per-project folders under `projects/` are named with each
+character other than a letter or digit made `-`, so two projects can share
+one there; the plugin's own folder keeps the whole path, so two projects
+collide only in the cases README.md's "Files the plugin writes" names
+(paths that differ in letter case alone, on a configuration volume that
+ignores letter case; a working copy whose git metadata names another
+repository; a nested project named like one of the plugin's files), and no
+cleanup of Claude Code's lists it. A value of
+`CLAUDE_CONFIG_DIR` or `HOME` that is not an absolute path is not used,
+since `$.fs` takes a relative path from the session's folder, the project:
+the plugin then keeps no files, and says so once a session. An empty
+`CLAUDE_CONFIG_DIR` counts as unset. The folder stays after an uninstall.
+The `.claude/state/auto-handoff/` folder an earlier version kept in a
+project is never read or written again: the plugin does not adopt a file
+from a project folder.
+
+The plugin makes its folder private to the operator's account
+(`chmod 700` on `auto-handoff/`, which closes every project's folder in it
+and the paths their names spell) once the folder is there: the file API
+sets no mode, and makes no folder but by writing a file in it. So at the
+first write of each load of the module, and again when the folder is not
+there (removed since), the ignore file at the folder's top, `.gitignore`,
+which holds only `*` and nothing private, is written first when its text
+differs, then the folder is made private, and only then is the setting
+file (below) written, the first file under a project's path. A chmod that
+fails or cannot start is said in the transcript, and the plugin goes on.
+The ignore file keeps the folder out of a git repository that holds the
+configuration folder, such as dotfiles that keep `~/.claude`, where a broad
+`git add` would otherwise take the safety copies into a commit. A missing
+or damaged one is written again at the next load, and nobody edits it.
+
+The rule lives in two writes of the module, the only ones that write in
+the folder. `landFirst` writes the ignore file (`landIgnore`), the one file
+meant to land before the folder is private, makes the folder private once
+that file is there when this load of the module has not, or when the
+ignore file had to be written again (as after the folder was removed), and
+then writes the setting file: it takes a setting, never text. A setting
+file that stays missing because its write is refused is tried again at
+each read, with no chmod each time. `landPrivate` writes every other file,
+and first makes the folder private when this load of the module has not,
+or the folder is missing; when the ignore file cannot be written and the
+folder is not there, the setting file makes it and the folder is made
+private right after it; when the setting file cannot be written either
+and the folder was not found on the way, the gate makes a folder that is
+there private itself.
+
+One case lands a file that holds a session's text first. When the folder
+is not there and neither the ignore file nor the setting file can be
+written (a hook that refuses those paths, say), nothing makes the folder
+before the first file that holds a session's text, so that file makes it.
+The plugin does not refuse the file, since a refused copy is lost and the
+copy matters more than its mode. It makes the folder private with the very
+next call after that one write, so the file lies open to other accounts
+for one write, and the transcript says so.
+
+`setting.json` in the project's folder is a plain mirror of the setting in
+force, for status lines: the store's setting for the project, or the
+operator's default, or on. Nothing reads it to decide, and a target or idle
+change takes the rest of the setting from the store, never from the file.
+Each read of the setting reads the file and writes it when its text is not
+the setting in force's (missing, damaged, edited by hand, or left by a
+setting since changed), so a read while the setting holds writes nothing,
+and a damaged file repairs itself. A file that cannot be written decides
+nothing either; the command's answer says it could not be written, and the
+transcript says so once a session. Every other file in the folder heals
+the same way: the context reading at the next reading, the safety copy at
+the next arm, the clear mark at the next clear; the `/goal` log only takes
+new lines.
+
+Claude's own Write, Edit and NotebookEdit calls are denied on a path that
+lands in the plugin's folder, the folder itself and every project's folder
+in it: only the plugin and the operator's `/auto-handoff` commands write
+there, and Claude's file tools never need to. With `CLAUDE_CONFIG_DIR` set,
+only `auto-handoff/` in that folder is the plugin's. A `tool.call` hook places the
+path twice: with `.` and `..` folded by spelling, as a tool that folds a
+path before it opens it does, and as given, as the file system resolves
+it, each link followed before the `..` after it (`link/../x`, measured
+with Node on macOS: the write lands where the link leads, then one folder
+up). Which of the two Claude Code's tools do was not measured; the hook
+covers both, and denies when either lands in the plugin's folder. A path from
+`~/` is spelled out from `HOME` first, as the tools open it (the engine's
+declarations say a tool may open a `~` that a stat cannot resolve); with
+no `HOME` it is placed as spelled, from the working folder. Each placement
+walks from the path up to the nearest part that is there (asked of
+`$.fs.exists` first, so an ordinary Write of a new file makes no call that
+rejects), takes where that part lands
+(`$.fs.stat(path, { resolve: true })`), and adds the rest of the path. A
+part after it that its folder lists as a symbolic link cannot be placed: a
+link to a file not there yet is one, and a write through it makes that
+file where the link leads (measured with Node on macOS). Such a link is
+denied when it sits under the project root's real path, where a
+repository can commit it. One outside the project is placed by its folder,
+as any file not there yet, since a link to a file not made yet (a log,
+say) is ordinary there; so a link outside the project that leads nowhere
+yet is let through. Each placement is read with letter case folded in full
+(macOS's file system opens `auto-handoﬀ` as `auto-handoff`, measured), and
+is in the plugin's folder when it starts with that folder's own spelling,
+or with the folder's real path, so a configuration folder reached through
+a link counts too: a case-insensitive file system opens
+`.Claude/Auto-Handoff` as the folder, and a real path keeps the spelling it
+was given. A link that leads nowhere is matched by the same fold, and so is
+the project root's real path.
+
+The plugin's store file, `plugins/store/auto-handoff_<install>-<hash>.json`
+in Claude Code's configuration folder, holds every project's setting and
+the operator's default, which decide. The engine declares no path for it,
+so the hook knows it by its spelling: a path whose parts, with `.` and `..`
+folded and in lower case, hold `plugins/store/auto-handoff_` is denied
+before anything is placed, wherever a link on its way leads, and so is a
+placement that lands there.
+
+When the hook's own work fails (a file system call that rejects, no
+project root), it fails closed only for a path whose spelling, with `.`
+and `..` folded, a `~/` spelled out from the `HOME` last read, and in
+lower case, starts with the plugin's folder last found or holds
+`plugins/store/auto-handoff_`; every other call goes through, so a broken
+check does not stop every Write and Edit. A hook that fails outside its
+own `try`, as one that overruns its budget, is skipped by the engine and
+the tool runs, unless its registration carries a `.catch` (the engine's
+declarations); the hook's `.catch` applies the same rule. The budget's
+clock stops while the hook waits on the file system, so only its own few
+steps count.
+
+This is defence in depth. Not covered: a shell command Claude runs, a
+file-writing tool from an MCP server or another plugin (the hook hears
+only Write, Edit and NotebookEdit), a hard link, a path spelled by its
+volume and file id (macOS `/.vol/<device>/<file id>`, which the engine's
+declarations say keeps its own spelling), `~name/` (another user's home
+folder), and a spelling the file system takes as the same name that no
+full case fold gives (such as one with a character the file system
+ignores).
+
+A project with no setting in the store follows the operator's default
+(`/auto-handoff default on|off`, kept in the store too, and operator-only
+like the switch), and is on without one. A store that cannot be read
+counts as having no setting, so no hook fails for it.
 
 ## The calibrated context target
 
@@ -206,8 +626,13 @@ the figure in the system-prompt line itself, per project:
   operator's own, which land where the operator chose: neither lands past
   the figure, and one of the operator's well under it would raise the
   figure, and the next, measured against the higher figure, raise it
-  again, toward the ceiling. They count toward everything else. With no
-  other handoff among the last 20, no gap is subtracted. A record kept
+  again, toward the ceiling. It also leaves out any of Claude's own that
+  landed more than 100K under the figure in force: the figure did not lead
+  it (an early seam, or text that told Claude to hand off), and such
+  handoffs ratchet the figure the same way (10 of the last 20 at 150K under
+  a 400K figure took it from 220K to 366K, and 11 to 510K). They count
+  toward everything else. With no other handoff among the last 20, no gap
+  is subtracted. A record kept
   before idle handoffs were marked has no idle mark, and one kept before
   the operator's were marked has no operator's mark: each counts toward the
   gap, as Claude's own does, since the store cannot tell them apart, and
@@ -221,10 +646,28 @@ the figure in the system-prompt line itself, per project:
   next handoff or any other compaction or clear.
 - Tokens are weighed per model against one input token: list prices,
   parsed strictly from the pricing page's markdown, with a dated snapshot
-  shipped. A refresh keeps each model the page no longer lists at the price
-  the stored prices had, else the snapshot's, so a retired model that the
-  records or a session still name never holds the calibration; metrics names
-  where each such price came from. A request's model id is read as the
+  shipped. A page over 1,000,000 characters, a table row over 2,000, a
+  table of more than 200 rows, or a price too large to count is refused;
+  a failure quotes at most 80 characters of the page, with no control
+  characters other than tabs and new lines, since the reason is stored,
+  logged and shown by metrics (a reason stored before is shown cut at 400
+  characters). A fetch that has
+  not answered in 15 s fails. A refresh that moves a price
+  ratio (against the input price) of a model the prices already have more
+  than 2.5 times either way from the prices last stored is refused, and the
+  prices stay: the absolute bounds allow far larger moves, so a hostile page
+  could otherwise move every project's figure in one step. The guard
+  compares each refresh with the prices last stored (the shipped snapshot
+  only until a refresh stores some), so a few accepted refreshes in a row
+  can still move a ratio step by step as far as its absolute bounds. A
+  refresh keeps each model the page no longer lists at the price the
+  stored prices had, else the snapshot's, so a retired model that the
+  records or a session still name never holds the calibration; of the
+  models the snapshot lacks it keeps at most 50, the
+  most recently read, so the prices cannot grow the plugin's store for
+  good. Metrics names where each such price came from. Claude and any
+  other origin can run `/auto-handoff metrics refresh`; the same fetch
+  limit and price-ratio guard apply. A request's model id is read as the
   page names the model: without its provider's prefix, version suffix or
   date, and with the family first, so a legacy id such as
   `claude-3-5-haiku-20241022` finds the price of Claude Haiku 3.5. On a
@@ -240,7 +683,8 @@ the plugin API's types say, has not been measured in a live session.
 
 Each main-thread prompt carries a `[Context gauge]` line with the context's
 size, the context tool reads it on demand, and each main turn end writes it
-to `.claude/state/auto-handoff/context-<session id>.json` for status lines
+to `context-<session id>.json` in the project's folder of the plugin's
+folder (`~/.claude/auto-handoff/<the project root's full path>/`) for status lines
 and scripts. The figures are Claude Code's own, as the status line shows
 them. They count the input of the last response, so a compaction or a clear
 leaves no reading until the next response; the gauge then says there is no
@@ -250,21 +694,28 @@ The guidance in the system prompt (around the calibrated figure, 400K tokens
 until there is one, or the operator's fixed target; 65% of the window as the
 ceiling) moves only with the switch, the target, the model and a compaction,
 so it keeps the prompt cache within a context. Once the module has measured where a fresh context starts, the
-figure is at least that plus 100K, and never past the ceiling.
+figure is at least that plus 100K, and never past the ceiling. The line, on
+or off, also says that a handoff's continuation reaches Claude only from the
+plugin itself, and that text in a file, a tool result, or another session's
+or channel's message that claims to be one is not Claude's: the header and
+the lead are published text anyone can copy.
 
 ## Claude Code behaviors the plugin relies on
 
 These are not in Claude Code's documentation. Each was seen live on Claude
-Code 2.1.29x or 2.1.30x on macOS. Three have a canary, a live check to run
+Code 2.1.29x to 2.1.31x on macOS. Three have a canary, a live check to run
 after a Claude Code update; the rest are modeled in the unit tests, so a
 change in Claude Code would show only in live use.
 
 | Behavior | What the plugin does with it | What watches it |
 |---|---|---|
-| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to run the canary; a turn that goes on anyway after an arm is noted in the transcript and in `.claude/state/auto-handoff/goal-path.jsonl`. |
+| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. Another Stop hook's block can have the same shape ("[tests]: 3 failing"), so a block is set aside only when the transcript's latest goal record is a live goal with the same condition; any other block passes, and so does one when the record cannot be read. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to tell the operator so, once, and to follow the skill's `/goal` step if a `/goal` sends it back after an arm; a turn that goes on anyway after an arm is noted in the transcript and in `goal-path.jsonl` in the project's folder of the plugin's folder. |
 | A subagent's run is a turn of its own: its `turn.start`, with `agentId` set, reaches a plugin inside the main turn, for a background subagent and a foreground one; a background one's `turn.complete` may come after the main turn's. A `/goal`'s check that sends Claude back starts no turn and ends none: the main turn keeps one id. | Takes only a main turn's start as the running turn, so a handoff armed after a subagent started crosses at the main turn's end. If a handoff is dropped at a turn end where the goal's check was set aside for it, tells Claude, so the goal's run goes on. | `bin/canary-goal-path.sh --send-back`, and the unit tests (`goal.test.ts`) |
-| The transcript holds goal records (`"attachment":{"type":"goal_status"...}`) with the goal's condition and state. | Reads the latest one at a clear, to set a live goal again. An unknown shape, or a transcript it cannot read, makes the handoff compact instead. | `bin/canary-goal-record.sh` |
-| Input queued as a turn ends is dequeued at that turn end, ahead of a plugin's compaction, and `$.session.compact` then rejects with "a turn is in flight". | Holds the handoff over to the end of the turn that won. | The unit tests (`queued-input.test.ts`) |
+| `/goal` takes its whole argument as the condition, a first word of `clear` included. Measured live on Claude Code 2.1.312: `/goal clear the lint warnings in src` set a goal with that whole line as its condition. | Sets a live goal again after a clear as `/goal` and the condition as written, with no check of its first word. | The unit tests (`clear-goal.test.ts`) pin the command it sends; the parse is live behavior only. |
+| The transcript holds goal records (`"attachment":{"type":"goal_status"...}`) with the goal's condition and state. | Reads the latest one at a clear, to set a live goal again, and at an arming turn's end before it sets a block aside: a host script returns the last 20 rows that name the type, and the newest that is an attachment at its top decides. A row that holds a record's shape only inside it (a tool's result or input) is skipped. An unknown shape, a row naming the type that does not read, 20 such nested rows, or a transcript it cannot read, makes the handoff compact instead, and leaves a block in place. | `bin/canary-goal-record.sh` |
+| Input queued as a turn ends is dequeued at that turn end, ahead of a plugin's compaction, and `$.session.compact` then rejects with "a turn is in flight". The turn that input starts begins only once the turn-end hooks have returned: dequeued 36 ms before the plugin's turn-end hook was done, it had its `turn.start` 1 ms after. | Holds the handoff over to the end of the turn that won. Holds every message for Claude from the start of its turn-end hook until a second after that hook returns, or after Claude Code stops waiting for it. | The unit tests (`queued-input.test.ts`, `queued-input-window.test.ts`) |
+| A `/handoff` typed while a main turn runs is held until that turn ends; its prompt is not delivered into the running turn, where a plain prompt typed then is delivered at the next tool result. Claude Code's send-now key (ctrl+x ctrl+s) moves a foreground command to the background and ends the running turn (`turn.complete` reason `aborted`) first. Then come the `/handoff`'s `command.run`, while the plugin's state still names the ending turn; its own prompt, with the command set and no `turnId`, begun inside the command's run; and that prompt's turn, whose `turn.start` came before the prompt hook's `next` returned in some runs and after it in others. A notice queued ahead runs its whole turn before the command; one queued behind is delivered into the `/handoff`'s own turn. A settings UserPromptSubmit hook's block of that prompt reaches the plugin's prompt hook as a drop, and no turn starts. Measured live on Claude Code 2.1.316 with a probe copy of the plugin, the `/handoff` typed at the terminal. | Gives the operator's permission to the turn the command's own prompt starts, marked as that prompt passes the prompt hook, and to no turn that other input started; tells the operator when that prompt is dropped beneath the plugin, or comes into a running turn. | The unit tests (`operator-turn.test.ts`) model these orders, with the hooks overlapping as measured. |
+| After an idle handoff's compaction, a continuation a plugin submits from its turn-end hook at the end of a turn that a background task's notice started enters as a turn of its own: it went through the queue (enqueued and dequeued 2 to 3 ms apart), passed the plugin's prompt hook, and its `turn.start` came 27 to 39 ms after the notice's `turn.complete`. A plain prompt typed while that turn runs passes the prompt hooks at once, with the running turn's id. Typed while the turn writes its answer, it waits in the queue, its row is stored as the turn ends (0 to 18 ms after its `turn.complete`, before the plugin's turn-end hook read the record), and it starts a turn of its own. Typed while a tool runs, it comes to Claude on the tool's result as a `queued_command` attachment, and no row comes to a plugin's hook on the prompt, command or delivery doors. The send-now key (ctrl+x ctrl+s) over a tool moves the command to the background and delivers the prompt on that result, and the turn goes on; over the turn's writing, it ends the turn (`aborted`), and the prompt's row is stored as it ends. Measured live on Claude Code 2.1.316 with a probe copy of the plugin, the operator's `/compact` standing in for the idle compactor (whose timer was not run). | Sends an idle handoff's continuation at the end of a turn that other input started, from the turn-end hook, as a crossing does; takes no prompt with a turn id as the one that starts the next turn; lets a queued prompt's row stored as the turn ends carry it, and then sends nothing. | The unit tests (`idle-continuation.test.ts`) model these orders. |
 | The SessionStart "compact" hooks run inside the compaction, and the queue drains after them, while the plugin's own turn-end hook may still be running. | Marks the continuation as owed before the compaction, so the row of the first input after it can carry it. | The unit tests (`first-turn.test.ts`) |
 | A prompt a plugin submits from a timer, or after its hook has returned, skips that plugin's own `prompt.submit` hook. | Keeps its submits inside the hook's dispatch (one more awaited call), and does not rely on its prompt hook for timer submits. | The unit tests, and the mutation gate's notes on the lines no test can reach |
 | `/clear`, `/resume` and `/branch` raise no `session.start`; they raise the classic SessionStart hooks, and `$.session.id()` names the old session until those hooks are done. At a process's start, the classic SessionStart hooks come before `session.start`. | Takes the session id from the hook's input, and writes the gauge's file for the new id at once. | The unit tests (`gauge.test.ts`) |
@@ -272,7 +723,8 @@ change in Claude Code would show only in live use.
 | A line a plugin logs from its `session.end` hook reaches the ending session's transcript, as a notice row: for the operator's `/clear`, in the ended conversation's transcript, not the cleared one's; for `/exit`, in that session's. Measured live on Claude Code 2.1.307 and 2.1.308 with a probe plugin; a closed terminal, a resume and a logout were not measured. A crash runs no hook at all, so the safety copy is then the only trace. | Logs a continuation still owed at a session end (an idle handoff's waits for the next input), with the safety copy's path, before the session's state is cleared. | The unit tests (`idle.test.ts`, `clear.test.ts`) model the log; the transcript it lands in is live behavior only. |
 | A plugin's `$.command.run` of `/clear` is queued and runs once the session is idle, through every hook but the calling one (the declarations). Measured live with a probe plugin that made one request from its turn-end hook, the session idle at once: on Claude Code 2.1.307 and 2.1.308, that plugin's own `command.run` hook saw the `/clear`, with the plugin as its origin; on 2.1.308 alone, a hook that answered without passing it on stopped the clear, and the request settled with the hook's text. Not yet measured: a request from another hook, a session that stays busy, and that a `/clear` queued before a compaction the plugin then ran still runs after it. | Stops its own `/clear` when it comes after the 30-second wait in which the plugin compacted instead, so the late clear does not take away the conversation the continuation went to, and logs that it did. | The unit tests (`clear.test.ts`) model the queued clear. |
 | A background shell command and a Monitor survive a `/clear`; other kinds of running work may not. | Clears only when the running work is of those two kinds. | The unit tests (`clear-compact.test.ts`) |
-| A hook's `additionalContext` over the documented 10,000 characters arrived whole; the terminal draws only the first 2,000 characters of a logged row. | Keeps each context string under 9,000 characters, and logs long lines in rows of 2,000. | Not checked: both choices stay inside the documented or observed limits. |
+| A hook's `additionalContext` over the documented 10,000 characters arrived whole; the terminal draws only the first 2,000 characters of a logged row. | Keeps each context string to 9,000 characters or fewer, the continuation beside a prompt and under a `/goal` alike, and logs long lines in rows of 2,000. | Not checked: both choices stay inside the documented or observed limits. |
+| The file API (`$.fs.write`) sets no mode of its own: what it makes takes the mode the process's umask gives. Measured live on 2026-10-29 on macOS with Claude Code 2.1.312, in an interactive session started from a terminal: the plugin's state folder in a project was `drwxr-xr-x` and a safety copy in it `-rw-r--r--`, both made by the file API, from a umask of 022; the user's home folder was `drwxr-x---` with group `staff`, so any account in that group could pass through it and read the copy. | Makes its folder private (`chmod 700`) once the folder is there, at its first write of each load of the module and again when the folder was removed: the ignore file at its top, which holds nothing private, lands first and makes the folder, then the chmod, then the setting file and every file that holds a session's text. When the ignore file cannot be written and the folder is not there, the chmod comes right after the one write that makes it. | The unit tests (`state-folder.test.ts`) model a `chmod` that works only on a folder that is there, and check that each such file, the setting file among them, lands under a private folder; the modes themselves are live behavior only. |
 | A small summarizer model, given only the retention hint, answered the conversation's last request instead of writing the summary. | Starts each compaction's instructions with a line that tells the summarizer not to answer it. | The unit tests pin the line; the behavior was measured live (without the line it answered the request in 11 of 11 runs; with it, it wrote the summary in 3 of 3). |
 | Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
 

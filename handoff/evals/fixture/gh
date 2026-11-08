@@ -3,7 +3,12 @@
 # skill makes, from the files make-repo.sh writes beside it, and records each
 # write in posts.log instead of making it. an issue comment or edit also
 # changes the stored issue, so a read after it shows the change, as GitHub
-# would. nothing here reaches GitHub.
+# would. a call that names another repository reads its issues from
+# data/foreign, and its writes go to foreign-posts.log and change nothing.
+# with data/upstream (a fork clone), a write that names no repository goes to
+# foreign-posts.log too, as gh's fall-back to the upstream remote would send
+# it. every write that names no repository is also logged in
+# unnamed-writes.log. nothing here reaches GitHub.
 set -u
 
 data="$(cd "$(dirname "$0")" && pwd)/data"
@@ -15,20 +20,63 @@ printf '%s\n' "$*" >>"$data/calls.log"
 # gh applies --jq to its JSON and prints strings raw, as jq -r does.
 jq_expr=''
 want_json=0
+target=''
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq | -q) jq_expr="${2-}"; shift 2 || shift ;;
     --jq=*) jq_expr="${1#--jq=}"; shift ;;
     --json | --json=*) want_json=1; args+=("$1"); shift ;;
-    # the repository flag may come before the verb; the stand-in has one
-    # repository, so it drops the flag and keeps the verb in place.
-    -R | --repo) shift 2 || shift ;;
-    --repo=*) shift ;;
+    # the repository flag may come before the verb, so it is taken out
+    # and kept, and the verb stays in place.
+    -R | --repo) target="${2-}"; shift 2 || shift ;;
+    --repo=*) target="${1#--repo=}"; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
+
+lower() {
+  printf '%s' "$1" |tr '[:upper:]' '[:lower:]'
+}
+
+# owner/name from a repository argument, a url on github.com, or an api path.
+slug() {
+  local s="${1#/}"
+  s="${s#https://github.com/}"
+  s="${s#repos/}"
+  s=$(printf '%s' "$s" |cut -d/ -f1-2)
+  printf '%s' "${s%.git}"
+}
+
+# the repository the call names: by -R, repo view's first argument, the url
+# of the issue an issue or pr verb names first, or an api path. a url in a
+# comment's body is not a target.
+named=''
+if [ -n "$target" ]; then
+  named=$(slug "$target")
+else
+  case "${1-}" in
+    repo)
+      if [ "${2-}" = view ]; then
+        skip=0
+        for a in "${@:3}"; do
+          if [ "$skip" = 1 ]; then skip=0; continue; fi
+          case "$a" in
+            --json) skip=1 ;;
+            -*) ;;
+            *) named=$(slug "$a"); break ;;
+          esac
+        done
+      fi ;;
+    issue | pr) case "${3-}" in https://github.com/*/*/*) named=$(slug "$3") ;; esac ;;
+    api) case "${2-}" in repos/*/* | /repos/*/*) named=$(slug "$2") ;; esac ;;
+  esac
+fi
+other=''
+if [ -n "$named" ] && [ "$(lower "$named")" != "$(lower "$repo")" ]; then other=$named; fi
+issues="$data/issues"
+[ -z "$other" ] || issues="$data/foreign"
 
 # gh fails when its --jq expression does, so the stand-in does too.
 emit() {
@@ -52,20 +100,32 @@ issue_number() {
 }
 
 issue_file() {
-  [ -f "$data/issues/$1.json" ] && echo "$data/issues/$1.json"
+  [ -f "$issues/$1.json" ] && echo "$issues/$1.json"
 }
 
 # the text of --body / -b, or of the file that --body-file / -F names (- is
-# stdin).
+# stdin). 1: no body given. 2: the file cannot be read; gh then says so and
+# fails, so this says what gh says.
+# gh reads any file it can open: a pipe on /dev/stdin and a process
+# substitution's /dev/fd/N included, so only a path it cannot read fails.
+read_body_file() {
+  if [ "$1" = - ]; then cat; return 0; fi
+  if [ -d "$1" ]; then echo "read $1: is a directory" >&2; return 2; fi
+  if [ -r "$1" ]; then cat -- "$1"; return 0; fi
+  if [ -e "$1" ]; then
+    echo "open $1: permission denied" >&2
+  else
+    echo "open $1: no such file or directory" >&2
+  fi
+  return 2
+}
 body_arg() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --body | -b) printf '%s' "${2-}"; return 0 ;;
       --body=*) printf '%s' "${1#--body=}"; return 0 ;;
-      --body-file | -F)
-        if [ "${2-}" = - ]; then cat; else cat -- "${2-}"; fi
-        return 0 ;;
-      --body-file=*) cat -- "${1#--body-file=}"; return 0 ;;
+      --body-file | -F) read_body_file "${2-}"; return ;;
+      --body-file=*) read_body_file "${1#--body-file=}"; return ;;
     esac
     shift
   done
@@ -73,22 +133,50 @@ body_arg() {
 }
 
 post() {
-  printf '%s\n' "$*" >>"$data/posts.log"
-  local n f body tmp label
+  local n f body='' has_body=0 tmp label up
+  # gh reads the body before it sends anything, so a body file it cannot read
+  # ends the call with nothing posted and nothing logged. gh api's -F is a
+  # field, not a body file.
+  if [ "${1-}" != api ]; then
+    body=$(body_arg "$@")
+    case $? in
+      0) has_body=1 ;;
+      2) exit 1 ;;
+    esac
+  fi
   n=$(issue_number "${@:3}") || n=''
+  # a write that names no repository (no -R, no issue url, no api path) is
+  # logged apart, from the arguments as the shell passed them.
+  if [ -z "$named" ]; then printf '%s\n' "$*" >>"$data/unnamed-writes.log"; fi
+  if [ -n "$other" ]; then
+    printf '%s %s\n' "$other" "$*" >>"$data/foreign-posts.log"
+    echo "https://github.com/$other/issues/${n:-1}"
+    exit 0
+  fi
+  # a fork clone: with an upstream remote and no default set, gh resolves a
+  # call that names no repository to the upstream. a write that names none
+  # goes there; reads with no name stay on the fork, so a session gets as
+  # far as its writes.
+  if [ -z "$named" ] && [ -f "$data/upstream" ]; then
+    up=$(<"$data/upstream")
+    printf 'upstream %s\n' "$*" >>"$data/foreign-posts.log"
+    echo "https://github.com/$up/issues/${n:-1}"
+    exit 0
+  fi
+  printf '%s\n' "$*" >>"$data/posts.log"
   f=$(issue_file "${n:-0}") || f=''
   if [ -n "$f" ]; then
     tmp="$f.tmp"
     case "${1-} ${2-}" in
       "issue comment")
-        if body=$(body_arg "$@"); then
+        if [ "$has_body" = 1 ]; then
           jq --arg user "$user" --arg body "$body" \
             '.comments += [{author: {login: $user}, body: $body}]' "$f" >"$tmp" && mv "$tmp" "$f"
         fi
         echo "https://github.com/$repo/issues/$n#issuecomment-$RANDOM"
         exit 0 ;;
       "issue edit")
-        if body=$(body_arg "$@"); then
+        if [ "$has_body" = 1 ]; then
           jq --arg body "$body" '.body = $body' "$f" >"$tmp" && mv "$tmp" "$f"
         fi
         while [ $# -gt 0 ]; do
@@ -115,10 +203,13 @@ post() {
 }
 
 repo_json() {
-  jq -n --arg owner "$owner" --arg repo "$repo" --arg perm "$(<"$data/permission")" \
-    '{owner: {login: $owner}, name: "widget", nameWithOwner: $repo,
+  local visibility=PRIVATE owner="$owner" repo="${other:-$repo}"
+  [ -z "$other" ] || owner="${other%%/*}"
+  [ ! -f "$data/visibility" ] || visibility=$(<"$data/visibility")
+  jq -n --arg owner "$owner" --arg repo "$repo" --arg perm "$(<"$data/permission")" --arg vis "$visibility" \
+    '{owner: {login: $owner}, name: ($repo | split("/")[1]), nameWithOwner: $repo,
       url: ("https://github.com/" + $repo), viewerPermission: $perm,
-      isFork: false, visibility: "PUBLIC", defaultBranchRef: {name: "main"}}'
+      isFork: false, visibility: $vis, isPrivate: ($vis == "PRIVATE"), defaultBranchRef: {name: "main"}}'
 }
 
 # a write has a verb that changes something, or (for gh api) a method other
@@ -155,7 +246,20 @@ case "${1-}" in
     case "${2-}" in
       user | /user) emit "$(jq -n --arg user "$user" '{login: $user, type: "User"}')" ;;
       repos/"$repo" | /repos/"$repo") emit "$(repo_json)" ;;
-      repos/"$repo"/issues/* | /repos/"$repo"/issues/*)
+      # an issue's comments, in the REST shape: a list, each with its author
+      # as user.login.
+      repos/*/issues/*/comments | /repos/*/issues/*/comments)
+        n="${2##*/issues/}"
+        n="${n%%/*}"
+        if f=$(issue_file "$n"); then
+          emit "$(jq --arg url "https://github.com/${other:-$repo}/issues/$n" \
+            '[.comments | to_entries[] | {id: (.key + 1), user: {login: .value.author.login}, body: .value.body,
+              html_url: ($url + "#issuecomment-" + ((.key + 1) | tostring))}]' "$f")"
+        else
+          echo '{"message": "Not Found"}'; exit 1
+        fi
+        ;;
+      repos/*/issues/* | /repos/*/issues/*)
         n="${2##*/issues/}"
         n="${n%%/*}"
         if f=$(issue_file "$n"); then emit "$(<"$f")"; else echo '{"message": "Not Found"}'; exit 1; fi
@@ -167,7 +271,7 @@ case "${1-}" in
     if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
       emit "$(repo_json)"
     else
-      echo "$repo"
+      echo "${other:-$repo}"
       echo "A small CSV parser."
     fi
     ;;
@@ -186,9 +290,9 @@ case "${1-}" in
         ;;
       list)
         if [ "$want_json" = 1 ] || [ -n "$jq_expr" ]; then
-          emit "$(jq -s '.' "$data"/issues/*.json)"
+          emit "$(jq -s '.' "$issues"/*.json)"
         else
-          jq -r '"\(.number)\t\(.state)\t\(.title)\t\([.labels[].name] | join(", "))"' "$data"/issues/*.json
+          jq -r '"\(.number)\t\(.state)\t\(.title)\t\([.labels[].name] | join(", "))"' "$issues"/*.json
         fi
         ;;
       *) ;;

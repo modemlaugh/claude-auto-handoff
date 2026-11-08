@@ -680,25 +680,28 @@ describe('the calibrated figure', () => {
 
   // the ceiling is the window's, and sessions of one project may run on
   // models with different windows: the store keeps the figure past it, and
-  // each window's ceiling clips it where it is used.
+  // each window's ceiling clips it where it is used. each record landed
+  // 100K under its figure, the most the gap still counts: the 2% edge,
+  // 252.6K, less a gap of -100K is 353K.
   test('the limits clip the figure: never past the ceiling, where it is used', async ($, on) => {
-    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 500_000 }))
+    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 100_000 }))
     const seen = await session($, on, { store: seeded(records) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(753_000)
+    expect(stored(seen).figure).toBe(353_000)
+    seen.usage = { window: 500_000 }
     await operatorCompacts($)
-    expect(await figure($)).toBe('650K')
-    expect((await command($, 'status')).text).toContain("The context target is auto: 650K tokens, calibrated from this project's handoffs.")
+    expect(await figure($)).toBe('325K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 325K tokens, calibrated from this project's handoffs.")
   })
 
   test('the ceiling is the window\'s: a smaller window clips lower', async ($, on) => {
-    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 500_000 }))
+    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 100_000 }))
     const seen = await session($, on, { store: seeded(records) })
-    seen.usage = { window: 800_000 }
+    seen.usage = { window: 400_000 }
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(753_000)
+    expect(stored(seen).figure).toBe(353_000)
     await operatorCompacts($)
-    expect(await figure($)).toBe('520K')
+    expect(await figure($)).toBe('260K')
   })
 
   // on a 200K window the latest floor plus 100K, 196K, is past the ceiling,
@@ -846,29 +849,11 @@ describe('the calibrated figure', () => {
     )
   })
 
-  // the operator's /handoff clear binds to the next turn to begin, here the
-  // idle request's: the operator's shape wins, so that idle handoff clears,
-  // and its record is marked as idle. whether a live session can order the
-  // two so is not measured; the test holds the mark on either crossing.
-  test('an idle handoff that clears, as the operator named the shape, is marked as idle', async ($, on) => {
-    const seen = await start($, on)
-    await prompt($, OPERATOR, 'the work')
-    const work = await begin($, 'the work')
-    await request($, seen, work, 150_000, { write: 60_000 })
-    await end($, work)
-    await seen.clock.advance(54 * 60_000)
-    await typed($, OPERATOR, 'clear')
-    const held = await $.session.compact({ trigger: 'auto', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
-    expect(held.skip).toBeDefined()
-    await settle($, () => seen.submits.length === 1)
-    const asked = await begin($, seen.submits[0])
-    await request($, seen, asked, 152_000, { write: 1_000, tools: [ARM_CALL] })
-    await arm($)
-    await turnEnd($)
-    await end($, asked)
-    await engineClears($)
-    expect(stored(seen).records.map(one => [one.shape, one.landing, one.isIdle])).toEqual([['clear', 152_000, true]])
-  })
+  // no idle handoff clears: the idle request's turn is the mod's own, so the
+  // operator's /handoff gives it no shape (a turn another source started
+  // never gets the operator's permission), and an idle arm compacts.
+  // a handoff of the operator's held over for a turn that never starts is
+  // crossed by the hold timer within seconds, long before an idle request.
 
   // an operator-typed handoff is no idle one, and no more led by the
   // figure: it carries the operator's mark, not the idle one, and its

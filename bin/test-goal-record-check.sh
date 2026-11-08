@@ -69,7 +69,19 @@ expect "a run with no check record passes" 0 "$WORK/nocheck.jsonl"
 expect "a record of an unknown shape fails" 1 "$WORK/odd.jsonl" "a shape the mod knows"
 
 { cat "$good"; printf '%s\n' '{"type":"system","goal":{"type":"goal_status","met":true}}'; } >"$WORK/moved.jsonl"
-expect "a row naming the goal_status type outside the record shape fails" 1 "$WORK/moved.jsonl" "the script exits 0 (exit 4)"
+expect "a row naming the goal_status type outside the record shape fails" 1 "$WORK/moved.jsonl" "every row naming the goal_status type is a goal record (rows 8)"
+{ cat "$good"; printf '%s\n' '{"type":"attachment","attachment":{"type":"goal_progress","goal":{"type":"goal_status","met":true}}}'; } >"$WORK/moved-top.jsonl"
+expect "an attachment of another type that names the goal_status type fails" 1 "$WORK/moved-top.jsonl" "every row naming the goal_status type is a goal record (rows 8)"
+# the mod's own script: a nested row after the latest record does not hide it.
+{ cat "$good"; printf '%s\n' '{"type":"user","toolUseResult":{"attachment":{"type":"goal_status","met":false,"condition":"x"}}}'; } >"$WORK/nested.jsonl"
+expect "a nested record is no record: the latest record still reads, and the row fails the format check alone" 1 "$WORK/nested.jsonl" "every row naming the goal_status type is a goal record (rows 8)"
+# alone: a nested row read as the latest record would fail the record checks too.
+if [ "$(grep -c '^FAIL  ' "$WORK/out")" -ne 1 ]; then
+  echo "FAIL: a nested record fails no check but the format check: $(tr '\n' '|' <"$WORK/out")"
+  fails=$((fails + 1))
+else
+  echo "PASS: a nested record fails no check but the format check"
+fi
 
 { user hi; row set "$A"; row check "$A"; row set "$B"; row cleared "$B"; } >"$WORK/unmet.jsonl"
 expect "no achieved record for the first goal fails" 1 "$WORK/unmet.jsonl" "then it was met"

@@ -2,60 +2,24 @@
 // hands off instead, with a retention hint of its own.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import type { On } from 'claude-code'
-import type { Options, Seen } from './harness'
+import type { PromptOrigin } from 'claude-code'
+import type { Seen } from './harness'
 import {
-  EARLIER, HOLD, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, IN_FLIGHT, LAST, NEXT, OPERATOR, OWN, PRESENTATION, SESSION_ID, SETTING, session, arm, begin, end,
-  command, drain, flush, prompt, refuse, refusals, retries, settingText, settle, subagentBegins, NOT_OPERATOR,
+  EARLIER, HOLD, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, IN_FLIGHT, LAST, NEXT, OPERATOR, OWN, PRESENTATION, ROOT, SESSION_ID, SETTING, session, arm, begin, end,
+  command, drain, flush, prompt, refuse, refusals, retries, offElsewhere, settle, subagentBegins, NOT_OPERATOR, FROM_WHOM,
 } from './harness'
+import { ASK, IDLE_AFTER, asked, asks, idleCompact, idleSession } from './idle-shared'
 
-// the request the mod sends claude in place of the idle compaction.
-const ASK = 'auto-handoff: this session has been idle long enough that Claude Code was about to compact it'
+// what the arm in the asked turn says (register.ts IDLE_ARMED).
+const IDLE_ARMED = "This idle handoff compacts. Your continuation prompt goes with the next input: the operator's, or on its own after a turn that other input started ends."
+
 const IDLE_OFF = "Idle handoff is OFF: Claude Code's idle compaction runs on its own, with its own summary."
 const ON = 'Auto-handoff is ON: Claude may hand off on its own at a clean seam.'
 const OFF = 'Auto-handoff is OFF: Claude hands off only when you type /handoff.'
 
-// Claude Code's idle compaction, as its code dispatches it (2.1.303; the
-// line that drops the empty string reads the same in 2.1.301 and 2.1.302):
-// the main conversation, between turns, trigger auto with no instructions.
-// its idle compactor asks for empty ones, and the compaction it runs on hands
-// the plugins none: an empty string becomes no instructions. in
-// the mode that compacts on return, a summary computed ahead of time
-// (precompute), with no instructions either.
-function idleCompact($: Engine, trigger: 'auto' | 'precompute' = 'auto') {
-  return $.session.compact({ trigger, messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
-}
-
-// when the idle compactor fires: at the last activity plus 0.9 of the time
-// until the prompt cache expires, its default (Claude Code 2.1.303's code),
-// read as the last request plus 0.9 of an hour.
-const IDLE_AFTER = 54 * 60_000
-
-// the operator's prompt starts a turn, and it ends; then the session sits
-// idle until Claude Code's idle compactor fires.
-async function idleSession($: Engine, on: On, options: Options = {}): Promise<Seen> {
-  const seen = await session($, on, options)
-  await prompt($, OPERATOR, 'the work')
-  await end($, await begin($, 'the work'))
-  await seen.clock.advance(IDLE_AFTER)
-  return seen
-}
-
-function asks(seen: Seen): string[] {
-  return seen.submits.filter(text => text.startsWith(ASK))
-}
-
 function saved(seen: Seen): unknown {
   const text = seen.files.get(SETTING)
   return text === undefined ? undefined : JSON.parse(text)
-}
-
-// the idle compaction is held back, and its request comes in as a turn.
-async function asked($: Engine, seen: Seen): Promise<string> {
-  const result = await idleCompact($)
-  expect(result.skip).toBeDefined()
-  await settle($, () => asks(seen).length === 1)
-  return begin($, asks(seen)[0])
 }
 
 // the engine's queue, above the mod: the idle request waits here until the
@@ -97,6 +61,15 @@ describe('the idle handoff', () => {
     expect(asks(seen)).toHaveLength(1)
     expect(seen.submits).toHaveLength(1)
     expect(seen.logs.some(line => line.startsWith("held back Claude Code's idle compaction"))).toBe(true)
+  })
+
+  test('the idle request, which skips the skill, says what claude may write into the continuation, before the turn ends', async ($, on) => {
+    const seen = await idleSession($, on)
+    await idleCompact($)
+    await settle($, () => asks(seen).length === 1)
+    const ask = asks(seen)[0] ?? ''
+    expect(ask).toContain(FROM_WHOM)
+    expect(ask.endsWith(`${FROM_WHOM} Then end your turn.`)).toBe(true)
   })
 
   test('an idle summary computed ahead of time is held back the same way', async ($, on) => {
@@ -305,12 +278,26 @@ describe('the idle handoff', () => {
     expect(seen.submits).toEqual([])
   })
 
+  test("with the operator's idle off in the store, a copy that leaves idle out does not bring the idle handoff back", async ($, on) => {
+    const seen = await idleSession($, on, { files: { [SETTING]: '{"enabled":true}\n' }, store: { [`setting:${ROOT}`]: { enabled: true, idle: false } } })
+    await idleCompact($)
+    await flush($)
+    expect(seen.compacts).toEqual([undefined])
+    expect(seen.submits).toEqual([])
+  })
+
   test('the asked turn hands off by a compaction with the hint, and the continuation waits for the next input', async ($, on) => {
     const seen = await idleSession($, on)
     const turnId = await asked($, seen)
+    // the request says when the continuation runs: with the operator's next
+    // input, or on its own after a turn that other input started ends, so
+    // with the operator away.
+    expect(asks(seen)[0]).not.toContain("waits for the operator's next input")
+    expect(asks(seen)[0]).toContain('may run with the operator still away')
     // claude asks for a clear; the idle handoff compacts.
     const armed = await arm($, { shape: 'clear' })
-    expect(String(armed.result)).toContain("This idle handoff compacts, and your continuation prompt waits for the operator's next input.")
+    expect(String(armed.result)).toContain(IDLE_ARMED)
+    expect(String(armed.result)).not.toContain("waits for the operator's next input")
     expect(String(armed.result)).toContain('When the turn ends, the session compacts with your retention hint.')
     await end($, turnId)
     await flush($)
@@ -323,9 +310,26 @@ describe('the idle handoff', () => {
     expect(seen.submits).toHaveLength(1)
     expect(seen.logs).toContain('compacted 700000 → 90000 tokens; the continuation waits for the next input.')
     await prompt($, OPERATOR, 'back again')
-    expect(seen.rows.find(row => row.startsWith('back again'))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
+    expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
     expect(seen.submits).toHaveLength(1)
   })
+
+  for (const origin of [{ kind: 'peer' }, { kind: 'channel', server: 'slack' }, { kind: 'scheduled-trigger' }, { kind: 'plugin', name: 'other' }] as PromptOrigin[]) {
+    test(`after an idle handoff, input from ${origin.kind} does not carry the continuation: the operator's next input does`, async ($, on) => {
+      const seen = await idleSession($, on)
+      const turnId = await asked($, seen)
+      await arm($)
+      await end($, turnId)
+      await flush($)
+      await prompt($, origin, 'hello')
+      expect(seen.rows.at(-1)).toBe('hello')
+      expect(seen.contexts.at(-1)?.join('\n') ?? '').not.toContain(NEXT)
+      await prompt($, OPERATOR, 'back again')
+      expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
+      expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
+    })
+  }
 
   // live, a subagent's run start reaches the mod inside the main turn.
   test("a subagent's start in the asked turn leaves it the idle request's turn: the handoff is idle, and the continuation waits for the next input", async ($, on) => {
@@ -333,7 +337,7 @@ describe('the idle handoff', () => {
     const turnId = await asked($, seen)
     await subagentBegins($)
     const armed = await arm($)
-    expect(String(armed.result)).toContain("This idle handoff compacts, and your continuation prompt waits for the operator's next input.")
+    expect(String(armed.result)).toContain(IDLE_ARMED)
     await end($, turnId)
     await flush($)
     expect(seen.compacts).toEqual([OWN])
@@ -342,7 +346,8 @@ describe('the idle handoff', () => {
     expect(seen.submits).toHaveLength(1)
     expect(seen.logs).toContain('compacted 700000 → 90000 tokens; the continuation waits for the next input.')
     await prompt($, OPERATOR, 'back again')
-    expect(seen.rows.find(row => row.startsWith('back again'))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
+    expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
   })
 
   test('a clear with no hint in the asked turn is refused: an idle handoff compacts, which needs one', async ($, on) => {
@@ -397,7 +402,8 @@ describe('the idle handoff', () => {
     await end($, turnId)
     await flush($)
     await prompt($, OPERATOR, 'back again')
-    expect(seen.rows.find(row => row.startsWith('back again'))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
+    expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
     const before = seen.logs.length
     await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
     expect(seen.logs.slice(before).some(line => line.includes(NEXT) || line.startsWith('the session ended'))).toBe(false)
@@ -490,7 +496,7 @@ describe('the idle handoff', () => {
     const turnId = await asked($, seen)
     await arm($)
     // another session of the project turns auto-handoff off.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await drain(seen)
     await flush($)
@@ -507,7 +513,7 @@ describe('the idle handoff', () => {
     await end($, turnId)
     await flush($)
     expect(refusals(seen)).toBe(1)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await drain(seen)
     await flush($)
     expect(seen.compacts).toEqual([])
@@ -529,7 +535,8 @@ describe('the idle handoff', () => {
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits.filter(text => !text.startsWith(ASK))).toEqual([])
     await prompt($, OPERATOR, 'back again')
-    expect(seen.rows.find(row => row.startsWith('back again'))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
+    expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
   })
 
   test('an idle handoff held over until the failure limit stops, and claude is not told to keep working', { plugins: [IN_FLIGHT] }, async ($, on) => {
@@ -552,7 +559,7 @@ describe('/auto-handoff idle', () => {
     const seen = await session($, on)
     expect((await command($, 'idle')).text).toBe(IDLE_ON)
     expect((await command($, 'status')).text).toBe(`${ON} ${IDLE_ON} ${AUTO_TARGET}`)
-    expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(`setting:${ROOT}`)).toBe(false)
   })
 
   test('off and on are saved with the switch, and shown', async ($, on) => {
@@ -584,7 +591,7 @@ describe('/auto-handoff idle', () => {
       expect((await command($, 'idle on', origin)).text).toBe('Refused: only the operator can turn idle handoff on or off.')
       expect((await command($, 'idle', origin)).text).toBe(IDLE_ON)
     }
-    expect(seen.files.has(SETTING)).toBe(false)
+    expect(seen.store.has(`setting:${ROOT}`)).toBe(false)
     await command($, 'idle off', { kind: 'bridge' })
     expect(saved(seen)).toEqual({ enabled: true, idle: false })
   })
@@ -606,11 +613,12 @@ describe('/auto-handoff idle', () => {
     expect((await command($, 'idle')).text).toBe(IDLE_OFF)
   })
 
-  test('an idle value in the file that is not false counts as on', async ($, on) => {
+  test('an idle value in the store that is not false counts as on', async ($, on) => {
     const seen = await session($, on)
-    for (const value of ['true', '"no"', '0', 'null']) {
-      seen.files.set(SETTING, `{"enabled":true,"idle":${value}}\n`)
+    for (const value of [true, 'no', 0, null]) {
+      seen.store.set(`setting:${ROOT}`, { enabled: true, idle: value })
       expect((await command($, 'idle')).text).toBe(IDLE_ON)
+      expect(saved(seen)).toEqual({ enabled: true })
     }
   })
 
@@ -618,7 +626,7 @@ describe('/auto-handoff idle', () => {
     await session($, on)
     expect((await command($, 'idle maybe')).text).toBe(
       'Usage: /auto-handoff on|off|status, /auto-handoff idle on|off, /auto-handoff context-target <size>|auto, ' +
-        'or /auto-handoff metrics [refresh], ' +
+        '/auto-handoff default on|off, or /auto-handoff metrics [refresh], ' +
         'the size in tokens such as 300K.',
     )
   })

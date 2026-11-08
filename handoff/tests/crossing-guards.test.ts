@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { Seen } from './harness'
-import { OWN, HINT, NEXT, HEADER, TELL, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, EARLIER, note } from './harness'
+import { OWN, HINT, NEXT, HEADER, TELL, SESSION_ID, offElsewhere, session, arm, begin, end, attempt, HOLD, flush, command, typed, prompt, settle, retries, drain, EARLIER, note } from './harness'
 describe('guards at the crossing and on failure', () => {
   const CANCELLED =
     'Your handoff was cancelled: auto-handoff is off for this project. Keep working; once the context reaches ' +
@@ -59,7 +59,7 @@ describe('guards at the crossing and on failure', () => {
     const turnId = await begin($)
     await arm($)
     // another session of the project turns it off; this one's command never runs.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await seen.clock.advance(HOLD)
     await settle($, () => seen.submits.length > 0)
@@ -73,7 +73,7 @@ describe('guards at the crossing and on failure', () => {
     await typed($)
     const turnId = await begin($)
     await arm($)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits).toHaveLength(1)

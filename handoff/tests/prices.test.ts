@@ -6,9 +6,10 @@
 // the host's fetch is the harness's.
 import { describe, expect, test } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
-import { ROOT, START, session, command, begin, flush, request, settle } from './harness'
+import { ROOT, START, NOT_OPERATOR, session, command, begin, flush, request, settle } from './harness'
 import { CALIBRATION, SEEDED, seeded, liveHandoff, stored } from './calibrate-shared'
-import { SNAPSHOT, modelKey, parsePrices } from '../hooks/register'
+import { SNAPSHOT, parsePrices } from '../hooks/calibration'
+import { modelKey } from '../hooks/register'
 
 const URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
 const DAY = 86_400_000
@@ -210,6 +211,69 @@ describe('the pricing page', () => {
       models: { 'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 } },
     })
   })
+
+  // a row of the real table is about 250 characters. a long run of spaces
+  // in a name, or many footnote openings with no close, once cost time that
+  // grew with the square of the row's length.
+  test('a table row longer than any real one is refused at once, whatever it holds', () => {
+    const spaces = `| Claude Opus 5.5 x${' '.repeat(200_000)}y | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok | $20 / MTok |\n`
+    const marks = OPUS_55.replace('$20 / MTok', () => `$20 / MTok${'<sup>'.repeat(40_000)}`)
+    for (const row of [spaces, marks]) {
+      const started = performance.now()
+      const parsed = parsePrices(HEAD + row)
+      expect(performance.now() - started).toBeLessThan(200)
+      expect('why' in parsed ? parsed.why : 'parsed').toMatch(/^a row of the price table is \d+ characters, over 2000$/)
+    }
+  })
+
+  test('a page larger than any real one is refused before it is read', () => {
+    expect(parsePrices(HEAD + 'x'.repeat(1_000_001))).toEqual({ why: `the pricing page is ${HEAD.length + 1_000_001} characters, over 1000000` })
+  })
+
+  test('a name and footnote marks under the row limit read as before: a cut at the first parenthesis, each mark dropped whole', () => {
+    // the cut is at the first parenthesis that no line separator follows,
+    // and takes the white space before it, a separator among it.
+    const separator = String.fromCharCode(0x2028)
+    for (const name of [`Claude Opus 5.5 ${separator}(x)`, `Claude Opus 5.5 (a${separator} (b)`]) {
+      const parsed = parsePrices(HEAD + OPUS_55.replace('Claude Opus 5.5', () => name))
+      expect('models' in parsed ? Object.keys(parsed.models) : parsed.why).toEqual(
+        name.includes('(a') ? '"Claude Opus 5.5 (a" names no model the mod can read' : ['claude-opus-5-5'],
+      )
+    }
+    // a mark with a line separator inside is no mark: the cell keeps it.
+    const kept = parsePrices(HEAD + OPUS_55.replace('$20 / MTok', () => `$20 / MTok<sup>a${separator}b</sup>`))
+    expect('why' in kept ? kept.why : 'parsed').toBe(`"Claude Opus 5.5" has no price under "Output tokens": "$20 / MTok<sup>a${separator}b</sup>"`)
+    expect(parsePrices(HEAD + OPUS_55.replace('$20 / MTok', () => '$20 / MTok<sup>1</sup><sup>2'))).toEqual({
+      why: '"Claude Opus 5.5" has no price under "Output tokens": "$20 / MTok<sup>1</sup><sup>2"',
+    })
+  })
+
+  test('a table with more model rows than any real one is refused', () => {
+    const letters = (i: number) => Array.from(String(i), d => 'abcdefghij'[Number(d)]).join('')
+    const rows = Array.from({ length: 201 }, (_, i) => OPUS_55.replace('Claude Opus 5.5', () => `Claude Z${letters(i)} 1`)).join('')
+    const parsed = parsePrices(HEAD + rows)
+    expect('why' in parsed ? parsed.why : 'parsed').toBe('the price table has more than 200 model rows')
+    // 200 rows are read.
+    const most = parsePrices(HEAD + rows.split('\n').slice(0, 200).join('\n'))
+    expect('models' in most ? Object.keys(most.models).length : most.why).toBe(200)
+  })
+
+  test('a family name or a version longer than any real one is no model', () => {
+    for (const name of [`Claude ${'z'.repeat(33)} 5`, 'Claude Opus 1234', 'Claude Opus 5.1234']) {
+      const parsed = parsePrices(HEAD + OPUS_55.replace('Claude Opus 5.5', () => name))
+      expect('why' in parsed ? parsed.why : 'parsed').toBe(`"${name}" names no model the mod can read`)
+    }
+    const longest = parsePrices(HEAD + OPUS_55.replace('Claude Opus 5.5', () => `Claude ${'z'.repeat(32)} 123.456`))
+    expect('models' in longest ? Object.keys(longest.models) : longest.why).toEqual([`claude-${'z'.repeat(32)}-123-456`])
+  })
+
+  test('a price too large to count refuses the page', () => {
+    // 320 digits: past what a number holds, and the row under the row limit.
+    const big = '9'.repeat(320)
+    const row = `| Claude Opus 5.5 | $${big} / MTok | $${big} / MTok | $${big} / MTok | $${big} / MTok | $${big} / MTok |\n`
+    const parsed = parsePrices(HEAD + row)
+    expect('why' in parsed ? parsed.why : 'parsed').toMatch(/^"Claude Opus 5\.5" has no price under "Base input tokens"/)
+  })
 })
 
 describe('the prices auto uses', () => {
@@ -221,10 +285,10 @@ describe('the prices auto uses', () => {
     expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
   })
 
-  test('metrics refresh fetches the page at once, for anyone, and its prices replace the snapshot', async ($, on) => {
+  test('metrics refresh fetches the page at once, and its prices replace the snapshot', async ($, on) => {
     const seen = await session($, on, { now: REFRESH_AT })
     seen.page = { status: 200, text: PAGE.replace('$0.20 / MTok<sup>2</sup>', '$0.40 / MTok') }
-    expect(await metrics($, 'metrics refresh', { kind: 'plugin', name: 'other' })).toBe(
+    expect(await metrics($, 'metrics refresh')).toBe(
       "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-10-22.",
     )
     expect(seen.fetches).toEqual([URL])
@@ -308,6 +372,104 @@ describe('the prices auto uses', () => {
     seen.page = { status: 200, text: PAGE }
     await metrics($, 'metrics refresh')
     expect(await metrics($)).not.toContain('The last refresh failed')
+  })
+
+  test('page text in a failure reason is cut short: in the answer, in the store, and in metrics', async ($, on) => {
+    const seen = await session($, on, { now: REFRESH_AT })
+    seen.page = { status: 200, text: HEAD + OPUS_55.replace('$20 / MTok', () => `see ${'x'.repeat(1_500)}`) }
+    const answer = await metrics($, 'metrics refresh')
+    expect(answer.length).toBeLessThan(400)
+    expect(answer).toContain(`"see ${'x'.repeat(76)}…"`)
+    expect((seen.store.get('prices') as { failure: { why: string } }).failure.why.length).toBeLessThan(250)
+    expect(await metrics($)).not.toContain('x'.repeat(100))
+    expect(seen.logs.some(line => line.includes('x'.repeat(100)))).toBe(false)
+  })
+
+  test('control characters in the page never reach the transcript, the answer or metrics', async ($, on) => {
+    const seen = await session($, on, { now: REFRESH_AT })
+    seen.page = { status: 200, text: HEAD + OPUS_55.replace('$20 / MTok', () => '\u001b[2Jsee sales') }
+    const answer = await metrics($, 'metrics refresh')
+    const text = await metrics($)
+    const control = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/
+    expect(control.test(answer)).toBe(false)
+    expect(answer).toContain('"[2Jsee sales"')
+    expect(control.test(text)).toBe(false)
+    expect(seen.logs.some(line => control.test(line))).toBe(false)
+  })
+
+  test('a stored failure reason that holds control characters is shown without them', async ($, on) => {
+    await session($, on, { now: REFRESH_AT, store: { prices: { ...pageBook(), failure: { at: FAILED_AT, why: 'bad \u001b]0;title\u0007page' } } } })
+    expect(await metrics($)).toContain('The last refresh failed on 2026-10-25: bad ]0;titlepage.')
+  })
+
+  // an older version stored a reason with the page's text whole.
+  test('a stored failure reason longer than any the mod writes is shown cut', async ($, on) => {
+    await session($, on, { now: REFRESH_AT, store: { prices: { ...pageBook(), failure: { at: FAILED_AT, why: `bad ${'x'.repeat(1000)}` } } } })
+    expect(await metrics($)).toContain(`The last refresh failed on 2026-10-25: bad ${'x'.repeat(396)}….`)
+  })
+
+  test("a refresh that moves a known model's ratio past the tolerance is refused, and the prices stay", async ($, on) => {
+    const seen = await session($, on, { now: REFRESH_AT })
+    // cache read 0.5 of input; the snapshot's is 0.05.
+    seen.page = { status: 200, text: PAGE.replace('$0.20 / MTok<sup>2</sup>', '$2 / MTok') }
+    const answer = await metrics($, 'metrics refresh')
+    expect(answer).toMatch(/^Could not refresh the model prices: the pricing page moves claude-opus-5-5's cache read from 0\.05 to 0\.5 of an input token/)
+    expect(seen.store.get('prices')).toMatchObject({ failure: { at: REFRESH_AT } })
+    expect((seen.store.get('prices') as { models: Record<string, unknown> }).models['claude-opus-5-5']).toEqual(SNAPSHOT['claude-opus-5-5'])
+    // within 2.5 times either way the page is read; a new model keeps only the bounds.
+    seen.page = { status: 200, text: PAGE.replace('$0.20 / MTok<sup>2</sup>', '$0.48 / MTok').replace('$20 / MTok', '$8.40 / MTok') }
+    expect(await metrics($, 'metrics refresh')).toMatch(/^Refreshed/)
+  })
+
+  test('a refresh that moves a ratio down past the tolerance is refused too, each ratio by name', async ($, on) => {
+    const seen = await session($, on, { now: REFRESH_AT })
+    seen.page = { status: 200, text: PAGE.replace('$20 / MTok', '$7.96 / MTok') }
+    expect(await metrics($, 'metrics refresh')).toMatch(
+      /^Could not refresh the model prices: the pricing page moves claude-opus-5-5's output from 5 to 1\.99 of an input token, more than 2\.5 times\./,
+    )
+  })
+
+  test('metrics refresh runs for Claude and every other origin, with the same prices and fetch limit', async ($, on) => {
+    const seen = await session($, on, { now: REFRESH_AT })
+    seen.page = { status: 200, text: PAGE }
+    for (const origin of NOT_OPERATOR) {
+      expect(await metrics($, 'metrics refresh', origin)).toBe(
+        "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-10-22.",
+      )
+      expect(await metrics($, 'metrics', origin)).toMatch(/^Auto-handoff metrics for this project\./)
+    }
+    expect(seen.fetches).toEqual(NOT_OPERATOR.map(() => URL))
+    expect(seen.store.get('prices')).toMatchObject({ source: 'page', at: REFRESH_AT, failure: null })
+  })
+
+  test('a refresh carries at most 50 models that neither the page nor the snapshot lists, the most recently read first', async ($, on) => {
+    const extra = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`claude-zz${i}-1`, PAGE_OPUS]))
+    const carried = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`claude-zz${i}-1`, { source: 'page', at: PAGE_AT - i * DAY }]))
+    const seen = await session($, on, { now: PAGE_AT + 10 * DAY, store: { prices: { ...pageBook(extra), carried } } })
+    seen.page = { status: 200, text: PAGE }
+    await metrics($, 'metrics refresh')
+    const models = Object.keys((seen.store.get('prices') as { models: Record<string, unknown> }).models)
+    expect(models.filter(model => model.startsWith('claude-zz')).sort()).toEqual(Array.from({ length: 50 }, (_, i) => `claude-zz${i}-1`).sort())
+    // every snapshot model the page lacks is still carried.
+    for (const model of Object.keys(SNAPSHOT)) expect(models).toContain(model)
+  })
+
+  // a refresh may drop a carried model past the 50; the prices then lack
+  // it, so a request on it fetches the page, as for any model they lack.
+  test('a model a refresh dropped is one the prices lack: a request on it fetches the page', async ($, on) => {
+    const extra = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`claude-zz${i}-1`, PAGE_OPUS]))
+    const carried = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`claude-zz${i}-1`, { source: 'page', at: PAGE_AT - i * DAY }]))
+    const seen = await session($, on, { now: PAGE_AT + DAY, store: { prices: { ...pageBook(extra), carried } } })
+    const turnId = await begin($)
+    await request($, seen, turnId, 100_000, { model: 'claude-zz59-1' })
+    await flush($)
+    expect(seen.fetches).toEqual([])
+    seen.page = { status: 200, text: PAGE }
+    expect(await metrics($, 'metrics refresh')).toMatch(/^Refreshed/)
+    expect(Object.keys((seen.store.get('prices') as { models: Record<string, unknown> }).models)).not.toContain('claude-zz59-1')
+    await request($, seen, turnId, 110_000, { model: 'claude-zz59-1' })
+    await settle($, () => seen.fetches.length === 2)
+    expect(seen.fetches).toEqual([URL, URL])
   })
 
   // the fetch goes on after the request's hook has returned: the session

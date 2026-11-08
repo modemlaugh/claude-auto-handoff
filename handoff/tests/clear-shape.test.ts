@@ -1,7 +1,36 @@
 // which shape a handoff takes, and how a named shape lasts through a retry and a hold-over.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, TOOL, NEXT, OPERATOR, IN_FLIGHT, HOLD, session, arm, begin, end, flush, refuse, turnEnd, typed } from './harness'
-import { CLEARED_ID, start, engineClears } from './clear-shared'
+import { OWN, TOOL, NEXT, HEADER, OPERATOR, ROOT, TRANSCRIPT, IN_FLIGHT, HOLD, session, arm, begin, end, drain, flush, refuse, refusals, turnEnd, typed, handoffTurnText, use, enclosed } from './harness'
+import { HELD } from './queued-input-shared'
+import { start, engineClears, armedClear } from './clear-shared'
+describe("claude's own handoffs", () => {
+  test("a clear Claude starts on its own clears with no setting and no compaction", async ($, on) => {
+    const seen = await session($, on, { files: { [TRANSCRIPT]: '' } })
+    expect(seen.store.has(`setting:${ROOT}`)).toBe(false)
+    expect(seen.store.has('default-setting')).toBe(false)
+    const armed = await armedClear($)
+    expect(armed.deny).toBeUndefined()
+    expect(String(armed.result)).toContain('When the turn ends, the session clears')
+    expect(seen.ran).toEqual(['clear'])
+    await engineClears($)
+    expect(seen.ends).toEqual(['clear'])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]).toContain(NEXT)
+    expect(seen.compacts).toEqual([])
+  })
+
+  test("the operator's /handoff clears: named, or claude's pick", async ($, on) => {
+    const seen = await session($, on, { files: { [TRANSCRIPT]: '' } })
+    await typed($, OPERATOR, 'clear')
+    await armedClear($)
+    expect(seen.ran).toEqual(['clear'])
+    await engineClears($)
+    await typed($)
+    await armedClear($)
+    expect(seen.ran).toEqual(['clear', 'clear'])
+    expect(seen.compacts).toEqual([])
+  })
+})
 describe('the shape', () => {
   test('the tool takes a shape, clear or compact; any other value is refused', async ($, on) => {
     const seen = await start($, on)
@@ -101,5 +130,134 @@ describe('the named shape across a retry and a hold-over', () => {
     await end($, turnId)
     await begin($, 'the input that came in first')
     expect(String((await arm($, { shape: 'compact' })).result)).toContain('The operator named the shape: clear.')
+  })
+
+  // a clear held over for the turn that won compacts at that turn's end, so
+  // the exchange of that turn stays in the next context. a re-arm there
+  // replaces the prompts and keeps that.
+  test("off, the operator's held clear, re-armed in the turn another input started, compacts at that turn's end", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await start($, on, { off: true })
+    await typed($, OPERATOR, 'clear')
+    const first = await begin($, handoffTurnText('clear'))
+    expect((await arm($)).deny).toBeUndefined()
+    await refuse($)
+    // no Stop input at this turn end: the clear compacts instead, and that
+    // compaction is refused as in flight, so the handoff is held over.
+    await end($, first)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    const winner = await begin($, 'a message from another session')
+    const rearmed = await arm($, { continuation_prompt: 'continue with module gamma' })
+    expect(rearmed.deny).toBeUndefined()
+    expect(String(rearmed.result)).toContain('The operator named the shape: clear.')
+    await turnEnd($)
+    await end($, winner)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: the mod saw no Stop input at this turn end. `)).toBe(true)
+    expect(seen.submits[0]?.endsWith(enclosed('continue with module gamma'))).toBe(true)
+    // nothing more follows from a timer.
+    await drain(seen)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+  })
+
+  test("claude's own clear, held for the turn that won and re-armed there, compacts at that turn's end", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await start($, on)
+    const first = await begin($)
+    expect((await arm($, { shape: 'clear' })).deny).toBeUndefined()
+    await refuse($)
+    await end($, first)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    const winner = await begin($, 'a message from another session')
+    expect(await use($)).toContain(HELD)
+    const rearmed = await arm($, { shape: 'clear', continuation_prompt: 'continue with module gamma' })
+    expect(rearmed.deny).toBeUndefined()
+    expect(await use($)).not.toContain(HELD)
+    await turnEnd($)
+    await end($, winner)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: the mod saw no Stop input at this turn end. `)).toBe(true)
+    expect(seen.submits[0]?.endsWith(enclosed('continue with module gamma'))).toBe(true)
+    // nothing more follows from a timer.
+    await drain(seen)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+  })
+
+  // the operator's /handoff that starts the turn that won is a handoff of its
+  // own, not a re-arm of the held one: its named shape decides, as for any
+  // /handoff, and a clear clears.
+  test("the operator's /handoff clear that starts the turn that won is its own handoff: it clears", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await start($, on)
+    await typed($, OPERATOR, 'compact')
+    const first = await begin($, handoffTurnText('compact'))
+    expect((await arm($)).deny).toBeUndefined()
+    await refuse($)
+    await turnEnd($)
+    await end($, first)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    await typed($, OPERATOR, 'clear')
+    const winner = await begin($, handoffTurnText('clear'))
+    expect((await arm($, { continuation_prompt: 'continue with module gamma' })).deny).toBeUndefined()
+    await turnEnd($)
+    await end($, winner)
+    await flush($)
+    expect(seen.ran).toEqual(['clear'])
+    expect(seen.compacts).toEqual([])
+  })
+
+  // a re-arm in the turn that won takes its own shape: a clear compacts, and
+  // says why; a compact says nothing of a clear.
+  test("claude's held compact, re-armed as a clear in the turn that won, compacts and says why", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await start($, on)
+    const first = await begin($)
+    expect((await arm($)).deny).toBeUndefined()
+    await refuse($)
+    await turnEnd($)
+    await end($, first)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    const winner = await begin($, 'a message from another session')
+    expect((await arm($, { shape: 'clear', continuation_prompt: 'continue with module gamma' })).deny).toBeUndefined()
+    await turnEnd($)
+    await end($, winner)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(
+      seen.submits[0]?.startsWith(
+        `${HEADER} It was armed as a clear, and the mod compacted instead: input that came in as a turn ended started a turn first, and a clear would wipe that turn's exchange. `,
+      ),
+    ).toBe(true)
+  })
+
+  test("claude's held clear, re-armed as a compact in the turn that won, compacts with no word of a clear", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await start($, on)
+    const first = await begin($)
+    expect((await arm($, { shape: 'clear' })).deny).toBeUndefined()
+    await refuse($)
+    await end($, first)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    const winner = await begin($, 'a message from another session')
+    expect((await arm($, { continuation_prompt: 'continue with module gamma' })).deny).toBeUndefined()
+    await turnEnd($)
+    await end($, winner)
+    await flush($)
+    expect(seen.ran).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]).not.toContain('It was armed as a clear')
   })
 })

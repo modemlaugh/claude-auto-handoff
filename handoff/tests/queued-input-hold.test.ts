@@ -1,6 +1,6 @@
 // input queued at the crossing: the hold timer and held messages.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, NEXT, ROOT, SETTING, SESSION_ID, settingText, session, arm, begin, end, attempt, flush, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use, subagentBegins, LONG_LIMIT } from './harness'
+import { OWN, NEXT, ROOT, SESSION_ID, offElsewhere, session, arm, begin, end, attempt, flush, OPERATOR, prompt, settle, retries, drain, SUBAGENT, QUEUE, IN_FLIGHT, refuse, refusals, release, use, subagentBegins, LONG_LIMIT } from './harness'
 import { PEER, HELD, CONTINUATION, SECOND, lose } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
@@ -9,7 +9,7 @@ describe('input queued at the crossing', () => {
     const turnId = await begin($)
     await arm($)
     await begin($, PEER)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     await $.session.end({ reason: 'clear', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
@@ -26,7 +26,7 @@ describe('input queued at the crossing', () => {
     const turnId = await begin($)
     await arm($)
     const winner = await begin($, PEER)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     // input queued as the turn that won ends starts the next turn first.
@@ -83,7 +83,7 @@ describe('input queued at the crossing', () => {
     await end($, turnId)
     await flush($)
     // another session of the project turned it off.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await seen.clock.advance(5_000)
     await settle($, () => seen.submits.length > 0)
     expect(seen.compacts).toEqual([])
@@ -102,6 +102,29 @@ describe('input queued at the crossing', () => {
     await seen.clock.advance(5_000)
     await flush($)
     expect(seen.compacts).toEqual([])
+    expect(seen.submits).toEqual([])
+  })
+
+  // the hold timer's crossing sends from a timer, so it holds the record
+  // before its submit; once the session's end took the record away, there is
+  // nothing to hold, and the transcript already has the continuation.
+  test("the session ends while the hold timer's crossing compacts: no copy is sent, and its line says the continuation is owed no more", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const seen = await session($, on)
+    await refuse($)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(refusals(seen)).toBe(1)
+    seen.during = async () => {
+      await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    }
+    await seen.clock.advance(5_000)
+    await settle($, () => seen.logs.some(line => line.startsWith('compacted ')))
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.logs.filter(line => line.startsWith('compacted '))).toEqual(['compacted 700000 → 90000 tokens; the continuation is owed no more, so it is not sent.'])
+    expect(seen.logs).toContain('the session ended (prompt_input_exit) before the continuation prompt reached Claude.')
+    await drain(seen)
     expect(seen.submits).toEqual([])
   })
 
@@ -147,10 +170,10 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, first)
     await flush($)
-    // a notification's row carries the first continuation; its turn arms a
+    // the operator's prompt carries the first continuation; its turn arms a
     // second handoff, which crosses too.
-    await prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>')
-    const second = await begin($, '<task-notification>done</task-notification>')
+    await prompt($, OPERATOR, 'back at the keyboard')
+    const second = await begin($, 'back at the keyboard')
     await arm($, { continuation_prompt: SECOND })
     await end($, second)
     await flush($)
@@ -165,11 +188,11 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, first)
     await flush($)
-    // a notification's row carries the first continuation, whose copy waits in
+    // the operator's prompt carries the first continuation, whose copy waits in
     // the queue; its turn arms a second handoff, and that turn end loses to
     // input that never starts a turn.
-    await prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>')
-    const second = await begin($, '<task-notification>done</task-notification>')
+    await prompt($, OPERATOR, 'back at the keyboard')
+    const second = await begin($, 'back at the keyboard')
     await arm($, { continuation_prompt: SECOND })
     await refuse($)
     await end($, second)

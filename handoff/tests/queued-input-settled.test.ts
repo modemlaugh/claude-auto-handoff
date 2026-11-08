@@ -1,6 +1,6 @@
 // input queued at the crossing: a held retry settled by another armed turn.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, HINT, SETTING, settingText, session, arm, begin, end, attempt, HOLD, flush, prompt, settle, retries, drain, ESC_NEXT, escNext, use, stop, typed } from './harness'
+import { OWN, HINT, offElsewhere, session, arm, begin, end, attempt, HOLD, flush, prompt, settle, retries, drain, ESC_NEXT, escNext, use, stop, typed } from './harness'
 describe('input queued at the crossing', () => {
   const RETRY = 'Try the handoff again'
 
@@ -54,7 +54,7 @@ describe('input queued at the crossing', () => {
     // another session of the project turns it off while this compaction runs,
     // after the turn end's own check: the operator's /auto-handoff off here
     // would clear Claude's retry itself.
-    seen.during = async () => seen.files.set(SETTING, settingText(false))
+    seen.during = async () => offElsewhere(seen)
     await end($, other)
     await settle($, () => seen.logs.some(line => line.endsWith("Auto-handoff is off, so Claude's own handoff is not retried.")))
     await seen.clock.advance(HOLD)

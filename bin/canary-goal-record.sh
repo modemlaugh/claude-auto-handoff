@@ -36,7 +36,9 @@ scratch_project "goal-record canary"
 canary_session canary-record
 version=$(claude --version 2>/dev/null |awk '{print $1}')
 
-open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read Write --disallowedTools Bash Glob Grep"
+# the session writes in its project only: a write anywhere else waits at a
+# permission prompt, so the run ends with no verdict instead of a stray file.
+open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools Read $(write_rules) --disallowedTools Bash Glob Grep"
 say "session $session on Claude Code $version, model $MODEL, project $proj"
 
 # waits until the pane shows no turn at work for 6 seconds, or $1 seconds.
@@ -54,9 +56,10 @@ idle() {
 met() { local t; t=$(transcript); [ -n "$t" ] || { echo 0; return; }; grep -F '"attachment":{"type":"goal_status"' "$t" |grep -c '"met":true'; }
 
 # the first goal: met in a turn or two. it names the Write tool: the session
-# allows Read and Write, and denies the shell and the search tools (a search
-# outside the folder asks to read there). any other tool would wait at a
-# permission prompt, and the run would end with no verdict.
+# allows Read, and writes in its project only, and denies the shell and the
+# search tools (a search outside the folder asks to read there). any other
+# tool, or a write outside the project, would wait at a permission prompt,
+# and the run would end with no verdict.
 achieved='a.txt in this folder holds the word ONE, written with the Write tool'
 send "/goal $achieved"
 say "first goal set; waiting up to ${WAIT}s for it to be met"
@@ -83,6 +86,7 @@ sleep 3
 t=$(transcript)
 [ -n "$t" ] || { echo "no transcript in $tdir" >&2; exit 2; }
 say "transcript $t"
+repo_unchanged || { say "FAIL on Claude Code $version (work dir: $WORK)"; exit 1; }
 if python3 "$REPO/bin/goal-record-check.py" "$mod/hooks/register.ts" "$t" "$achieved" "$cleared"; then
   say "PASS on Claude Code $version (work dir: $WORK)"
   exit 0

@@ -119,6 +119,29 @@ READ_PROMPT=' Read file
    2. Yes, allow reading from /etc and /private/etc during this session
    3. No
  Esc to cancel · Tab to amend'
+# a Write outside the project, the one prompt the canaries' write rule can
+# open: captured from claude code 2.1.319 on 2026-11-06, with its dashed
+# rules cut and its paths shortened. the binary asks "create", "overwrite"
+# or "write to" for a Write, and "make this edit to" for an Edit; the Edit
+# form's layout is assumed to be the Write form's.
+WRITE_PROMPT=' Create file
+ ../outside/x.txt
+  1 ONE
+ Do you want to create x.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session; Yes, and always allow access to
+      /tmp/outside for this session (shift+tab)
+   3. No
+ Esc to cancel · Tab to amend'
+EDIT_PROMPT=' Edit file
+ ../outside/x.txt
+  1 -ONE
+  1 +TWO
+ Do you want to make this edit to x.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session
+   3. No
+ Esc to cancel · Tab to amend'
 # the prompt under the typed goal's own line: claude code draws a sent
 # prompt with a leading "❯" (seen in the same capture), so a box check that
 # finds the goal on its last "❯" line would press Enter again, into it.
@@ -291,6 +314,8 @@ check "goal-record: the question, then the model's own question and a bare yes, 
 check "goal-record: a dialog that asks another question is no prompt" $REC "$OTHER_DIALOG" 1 'the first goal was not met' "$GOAL"
 check "goal-record: the question with no Yes option under it is no prompt" $REC "$THINKING_CONFIRM" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a Yes above the question is no prompt" $REC "$YES_THEN_CONFIRM" 1 'the first goal was not met' "$GOAL"
+check "goal-record: a Write outside the project in the first goal's wait is no verdict" $REC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-record: an Edit outside the project in the first goal's wait is no verdict" $REC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 # the goal-path canary's moments: the setup prompt is typed at 0.3 s; it
 # looks at +1.5 (then Enter) and +3.5 (the send's look for a held line, then
 # the answer's), and every 2 s while a turn works. the goal is typed at
@@ -318,6 +343,8 @@ check "goal-path: the question, then the model's own question and a bare yes, is
 check "goal-path: a dialog that asks another question is no prompt" $PATHC "$OTHER_DIALOG" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: the question with no Yes option under it is no prompt" $PATHC "$THINKING_CONFIRM" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a Yes above the question is no prompt" $PATHC "$YES_THEN_CONFIRM" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
+check "goal-path: a Write outside the project in the goal's wait is no verdict" $PATHC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-path: an Edit outside the project in the goal's wait is no verdict" $PATHC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 
 # every case must end in its verdict: a worker that dies leaves no line.
 fails=0

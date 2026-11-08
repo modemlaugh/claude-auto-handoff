@@ -1,17 +1,22 @@
 // the auto-handoff mod's state contract: the session's values. the project's
-// auto-handoff setting persists in a file, not here (ProjectSetting).
+// auto-handoff setting persists in the plugin's store, not here
+// (ProjectSetting).
 
-// the project's auto-handoff setting, in
-// <repository root>/.claude/state/auto-handoff/setting.json, and a backup of
-// it in the plugin's store, which decides when the file is missing. with
-// neither, a setting under the plugin's old name, in
-// .claude/state/self-handoff/setting.json, carries over once. a project with
-// none, or a file that does not read, is on.
+// the project's auto-handoff setting, in the plugin's store under
+// setting:<repository root>, which decides; the operator's flip, target or
+// idle change writes it. older fields are ignored and are not written back.
+// a project with no setting in the store follows the operator's default,
+// { enabled } under default-setting (/auto-handoff default on|off), and is
+// on without one. the setting in force is mirrored, in this shape, to
+// setting.json in the project's folder of the mod's folder
+// (<configuration folder>/auto-handoff/<repository root>/) for status
+// lines: nothing reads that file to decide, and the mod writes it again
+// whenever it differs.
 export type ProjectSetting = {
   enabled: boolean
   // the operator's fixed context target in tokens, set with /auto-handoff
   // context-target <size>: the guidance's figure in place of the calibrated
-  // one. absent for auto, and when the file's value is not a target.
+  // one. absent for auto, and when the stored value is not a target.
   target?: number
   // false when the operator turned the idle handoff off with /auto-handoff
   // idle off; absent for on, the default, and for any other value.
@@ -24,8 +29,10 @@ export type ProjectSetting = {
 export type HandoffShape = 'clear' | 'compact'
 
 // who started a handoff: the operator, when the operator's /handoff started
-// the arming turn (OperatorGrant), or the arming turn is the one the retry of
-// the operator's failed handoff started (PendingRetry); otherwise claude.
+// the arming turn (OperatorGrant), the arming turn is the one the retry of
+// the operator's failed handoff started (PendingRetry), or the arming turn
+// holds the operator's handoff (a re-arm, or one held over to it); otherwise
+// claude.
 export type Initiator = 'operator' | 'claude'
 
 // the handoff the model armed, held until the arming turn ends. it crosses
@@ -50,19 +57,29 @@ export type PendingHandoff = {
   copy: string | null
   // the last turn end's compaction lost to queued input that started a turn
   // first ("a turn is in flight"), so the handoff waits for the end of that
-  // turn. the loss counts as a failure. absent for a fresh arm.
+  // turn. the loss counts as a failure. absent for a fresh arm; a re-arm in
+  // the turn that won keeps it.
   isHeldOver?: boolean
   // the turn that won was told, on a tool result, that the handoff waits for
   // its end.
   isNoted?: boolean
   // a clear-shaped handoff that the mod compacts instead, and why, as the log
   // line's clause: a hand-back offers /compact, not the clear the mod refused,
-  // and the continuation's header says why. absent for a fresh arm.
+  // and the continuation's header says why. absent for a fresh arm. a re-arm
+  // as a clear in the turn that won keeps the held clear's reason, or takes
+  // the hold-over's own when the held handoff was a compact; a re-arm as a
+  // compact has none.
   compactingInstead?: string
   // armed in the turn the idle request started (IdleRequest): it compacts,
   // its continuation waits for the next input, and a failure is not
   // retried, because the operator is away.
   isIdle?: boolean
+  // at the arm, the context was under a fresh context's measured size plus
+  // the room the line's figure leaves (the margin at most), or either figure
+  // was not known: a crossing of claude's own
+  // counts toward the run (run). read at the arm, because the reading may be
+  // gone by the crossing. absent otherwise.
+  isSmall?: true
 }
 
 // the request the mod sent claude in place of Claude Code's idle
@@ -73,13 +90,18 @@ export type IdleRequest = {
   turnId: string | null
 }
 
-// the operator typed /handoff. it is valid for the turn the command starts:
-// `turnId` null until that turn begins.
+// the operator typed /handoff. it is valid for the turn the command's own
+// prompt starts, and for no turn that other input started: `turnId` null
+// until that turn begins.
 export type OperatorGrant = {
   turnId: string | null
   // the shape the operator named: /handoff clear or /handoff compact. absent
   // for a bare /handoff, which leaves the shape to claude.
   shape?: HandoffShape
+  // the command's own prompt passed the mod's prompt hook on its way to
+  // start a turn: the next main turn to start is that prompt's. absent
+  // before then, and once the grant is bound.
+  isEntering?: true
 }
 
 // a retry the mod asked for and has not yet seen through.
@@ -179,16 +201,37 @@ export type GoalWatch = {
 // the row of that input carries it, and the queued copy is not sent, or is
 // dropped when it comes.
 export type OwedContinuation = {
-  // the continuation as the mod sends it: the header, then claude's prompt.
+  // the continuation as the mod sends it: the header, then claude's prompt
+  // between its tags. one kept by an earlier version has no tags, and is
+  // sent as it was kept.
   text: string
   // the compaction is done, so a turn that starts now is the first after it.
   isCompacted: boolean
-  // the row of other input carried it to that turn.
+  // the row of other input carried it to that turn, or the operator's
+  // prompt took it as context.
   isGiven: boolean
+  // the operator's prompt took it as context and is still passing the hooks
+  // beneath the mod: it is given only once that prompt entered, and given
+  // back if the prompt does not enter. absent otherwise.
+  isClaimed?: true
+  // the mod's own copy holds it (isGiven is set too), past the point where
+  // the mod's prompt hook could still drop that copy: no row and no prompt
+  // carries it meanwhile. given back if the copy does not enter; the turn the
+  // copy starts ends the record. absent otherwise.
+  isSent?: true
   // the safety copy's full path (PendingHandoff.copy), so a session end
   // that comes before the continuation is sent can point to it. absent in
   // one set before this field existed.
   copy?: string | null
+  // the idle handoff whose continuation this is, while nothing has sent it:
+  // the end of a turn that other input started sends it, as a crossing
+  // does, and takes this away. absent for any other handoff, and once sent.
+  idleHandoff?: PendingHandoff
+  // the handoff whose continuation this is, kept for its whole life: a
+  // reload that gives back a claim or a copy's hold, with no input kept on
+  // its way, sends the continuation again with it. absent in one set before
+  // this field existed.
+  held?: PendingHandoff
 }
 
 // a resend of the continuation waiting for its time: the handoff, the
@@ -212,15 +255,18 @@ export type CarriedContinuation = {
 }
 
 // a clear crossing in flight: the continuation as the cleared conversation
-// gets it, the goal to set again (null when none), the gauge's floor, which
-// the clear's reset of the session's state would lose, and the handoff's
-// record, kept once the clear happens.
+// gets it, the goal to set again (null when none), the gauge's floor and the
+// run, which the clear's reset of the session's state would lose, and the
+// handoff's record, kept once the clear happens.
 export type ClearCrossing = {
   held: PendingHandoff
   text: string
   goal: string | null
   floor: ContextFloor | null
   record: HandoffRecord | null
+  // the run before this crossing (run); the cleared conversation adds this
+  // crossing to it when it counts.
+  run: number
 }
 
 // a clear crossing waiting for its /clear, and when it compacts instead
@@ -255,7 +301,10 @@ export type HandoffRecord = {
   shape: HandoffShape
   // the figure the system-prompt line gave in the context that ended.
   figure: number
-  // the context's size at the crossing.
+  // the context's size at the crossing. a landing more than 100K under the
+  // figure was not led by it (an early seam, or text that told claude to
+  // hand off), so the landing gap leaves that handoff out, as it does the
+  // idle and the operator's.
   landing: number
   // the main conversation's model requests in that context, and their tokens.
   requests: number
@@ -312,14 +361,16 @@ export type PriceBook = {
   // when they were read from the page, or the snapshot's date; epoch ms.
   at: number
   source: 'snapshot' | 'page'
-  // the last fetch of the page, and why it failed; null for none.
+  // the last fetch of the page, and why it failed; null for none. why
+  // quotes at most 80 characters of the page, with no control characters
+  // but tab and new line.
   tried: number | null
   failure: { at: number; why: string } | null
   // models the prices lack, and when a fetch was last tried for each.
   missing: { [model: string]: number }
   // models a refresh kept because the page no longer lists them, and where
   // each one's price came from: an earlier read of the page, or the
-  // snapshot.
+  // snapshot. every snapshot model is kept; of the others, at most 50.
   carried: { [model: string]: PriceSource }
 }
 
@@ -367,11 +418,6 @@ declare module 'claude-code' {
       failures: number | null
       // the retry the mod asked for.
       retry: PendingRetry | null
-      // this session already logged that the setting file is damaged.
-      damageLogged: boolean | null
-      // this session already logged that the old name's setting could not be
-      // saved under the new name.
-      carryLogged: boolean | null
       floor: ContextFloor | null
       // the context reminder already given in this context: 65 or 70.
       reminded: number | null
@@ -384,8 +430,9 @@ declare module 'claude-code' {
       unread: boolean | null
       // this session already logged that the reading's file could not be written.
       readingLogged: boolean | null
-      // this session already logged that the switch's file could not be written.
-      switchLogged: boolean | null
+      // this session already logged that the setting file for status lines
+      // could not be written.
+      settingLogged: boolean | null
       // the continuation of the handoff that crossed, until it reaches claude.
       owed: OwedContinuation | null
       // a message for claude held back while a main turn ran.
@@ -403,6 +450,10 @@ declare module 'claude-code' {
       carrying: CarriedContinuation | null
       // a clear crossing waiting for its /clear.
       clearWait: ClearWait | null
+      // claude's own handoffs that each freed little room since the
+      // operator's last input; carried across a handoff's own clear
+      // (ClearCrossing). null for none.
+      run: number | null
     }
   }
 }

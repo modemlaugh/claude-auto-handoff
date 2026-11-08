@@ -1,8 +1,25 @@
 import { describe, expect, test } from 'claude-code/testing'
+import type { Plugin } from 'claude-code/testing'
 import {
-  OWN, own, TOOL, CONTEXT, HINT, NEXT, LAST, FOLDER_IGNORE, SHARED_IGNORE, SCOUT, FINISHED, IDLE, session, arm, begin, end,
-  switchLine
+  OWN, own, TOOL, CONTEXT, HINT, NEXT, LAST, FOLDER, RECORD, SCOUT, FINISHED, IDLE, session, arm,
+  begin, end, switchLine, command, typed, enclosed, FROM_WHOM
 } from './harness'
+
+// a guard plugin above the mod that asks before each call of its handoff
+// tool: the engine marks such an ask with the plugin's name. a plugin runs in
+// a scope of its own, so the tool's name is spelled out here.
+const ASK_GUARD: Plugin = {
+  name: 'ask-guard',
+  tier: 'prepend',
+  register(on) {
+    on('tool.check', { tool: 'mcp__auto-handoff__handoff' }, () => ({ decision: 'ask' as const, reason: 'confirm each handoff' }))
+  },
+}
+
+const DAY = 86_400_000
+// another session's safety copy.
+const OLD = `${FOLDER}/last-session-0.md`
+const OLD_TEXT = '# Handoff prompts, armed at ...\n\n## Continuation prompt\n\nold work\n'
 
 describe('arming', () => {
   test('session start registers the two tools and the command, with size limits', async ($, on) => {
@@ -19,6 +36,15 @@ describe('arming', () => {
     expect(schema.properties.retention_hint?.maxLength).toBe(4000)
     // the continuation has no cap.
     expect(schema.properties.continuation_prompt?.maxLength).toBeUndefined()
+  })
+
+  test('the tool and its two prompts say what claude may write into them, for a call made without the skill', async ($, on) => {
+    const seen = await session($, on)
+    const tool = seen.registered[0]
+    const properties = (tool?.inputSchema as { properties: Record<string, { description?: string }> }).properties
+    expect(tool?.description).toContain(FROM_WHOM)
+    expect(properties.continuation_prompt?.description).toContain(FROM_WHOM)
+    expect(properties.retention_hint?.description).toContain(FROM_WHOM)
   })
 
   test('a main-thread call arms the handoff', async ($, on) => {
@@ -69,13 +95,17 @@ describe('arming', () => {
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits).toHaveLength(1)
-    expect(seen.submits[0]?.endsWith(`\n\n${long}`)).toBe(true)
+    expect(seen.submits[0]?.endsWith(`\n\n${enclosed(long)}`)).toBe(true)
   })
 
   test('a payload that starts with /, ! or # is refused', async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($)
-    for (const text of ['/compact keep it', '  !ls', '#note', '\u0007/auto-handoff on']) {
+    for (const text of [
+      '/compact keep it', '  !ls', '#note', '\u0007/auto-handoff on',
+      // invisible characters ahead of the prefix, which the prompt box drops.
+      '\u{200B}/auto-handoff on', '\u{2060}#note', '\u{E0020}!ls', '\u{AD}/x', '\u{200E} \u{200B}/compact', '\u{FEFF}\u{202E}/x',
+    ]) {
       expect((await arm($, { retention_hint: text })).deny).toContain('may not start with')
       expect((await arm($, { continuation_prompt: text })).deny).toContain('may not start with')
     }
@@ -84,13 +114,31 @@ describe('arming', () => {
     expect(seen.compacts).toEqual([])
   })
 
+  test('invisible characters at the start are stripped; inside the text they stay', async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    // a family emoji is joined by zero-width joiners, which must stay.
+    const family = '\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}'
+    expect((await arm($, { retention_hint: '\u{2060}\u{200B}keep it', continuation_prompt: `\u{200B}carry on ${family}` })).deny).toBeUndefined()
+    await end($, turnId)
+    expect(seen.compacts).toEqual([own('keep it')])
+    expect(seen.submits[0]?.endsWith(`\n\n${enclosed(`carry on ${family}`)}`)).toBe(true)
+  })
+
+  test('the hint is counted after the strip: 4000 visible characters behind invisible ones pass', async ($, on) => {
+    await session($, on)
+    await begin($)
+    expect((await arm($, { retention_hint: '\u{200B}\u{200B}' + 'x'.repeat(4000) })).deny).toBeUndefined()
+    expect((await arm($, { retention_hint: '\u{200B}\u{200B}\u{200B}' })).deny).toContain('non-empty')
+  })
+
   test('control characters are stripped, keeping newline and tab', async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($, { retention_hint: 'keep\u001b[1m this\r\n\tand\u0000 that\u009b', continuation_prompt: 'go\u0007 on\nnow' })
     await end($, turnId)
     expect(seen.compacts).toEqual([own('keep[1m this\n\tand that')])
-    expect(seen.submits[0]?.endsWith('go on\nnow')).toBe(true)
+    expect(seen.submits[0]?.endsWith(enclosed('go on\nnow'))).toBe(true)
   })
 
   test('a second call in the same turn replaces the payloads', async ($, on) => {
@@ -121,6 +169,38 @@ describe('arming', () => {
     expect(seen.compacts).toEqual([])
   })
 
+  test("an ask that a hook makes stops claude's own handoff; the operator's /handoff still arms", { plugins: [ASK_GUARD] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    const own = await arm($)
+    expect(own.deny).toContain('asks for confirmation')
+    expect(own.deny).toContain('tell the operator in one line that they can type /handoff')
+    expect((await command($, 'status')).text).not.toContain('A handoff is armed')
+    await end($, turnId)
+    expect(seen.compacts).toEqual([])
+    await typed($)
+    const its = await begin($)
+    expect((await arm($)).deny).toBeUndefined()
+    await end($, its)
+    expect(seen.compacts).toEqual([OWN])
+  })
+
+  test("an ask rule stops claude's own handoff and names the rule", async ($, on) => {
+    await session($, on, { check: 'ask-rule' })
+    await begin($)
+    expect((await arm($)).deny).toBe(
+      `A permission rule asks for confirmation before this tool runs (${TOOL}), and the tool cannot show that prompt. ` +
+        'Do not hand off on your own: tell the operator in one line that they can type /handoff.',
+    )
+  })
+
+  test("an ask rule leaves the context tool's reading alone", async ($, on) => {
+    await session($, on, { check: 'ask-rule' })
+    await begin($)
+    const read = await $.tool.call({ tool: CONTEXT })
+    expect(read.deny).toBeUndefined()
+  })
+
   test('arming saves both prompts in a safety copy, and never tells claude about it', async ($, on) => {
     const seen = await session($, on)
     await begin($)
@@ -128,10 +208,8 @@ describe('arming', () => {
     const copy = seen.files.get(LAST) ?? ''
     expect(copy).toContain(`## Retention hint\n\n${HINT}`)
     expect(copy).toContain(`## Continuation prompt\n\n${NEXT}`)
-    expect(seen.files.get(FOLDER_IGNORE)).toBe('*\n')
-    expect(seen.files.has(SHARED_IGNORE)).toBe(false)
-    expect(armed).not.toContain('last.md')
-    expect(armed).not.toContain('.claude')
+    expect(armed).not.toContain('last-')
+    expect(armed).not.toContain('auto-handoff/')
   })
 
   test('a safety copy that cannot be saved does not stop the arm', async ($, on) => {
@@ -146,7 +224,7 @@ describe('arming', () => {
     await begin($)
     const armed = String((await arm($)).result)
     expect(armed).toContain(
-      '1 subagent is still running: scan the logs. It keeps working, and its results will arrive after the compaction. ' +
+      '1 subagent is still running: "scan the logs". It keeps working, and its results will arrive after the compaction. ' +
         'End your turn now',
     )
     expect(armed).not.toContain('wait')
@@ -159,6 +237,79 @@ describe('arming', () => {
     expect(armed.deny).toContain('has not seen this turn start')
     await end($, await begin($))
     expect(seen.compacts).toEqual([])
+  })
+})
+
+// each safety copy holds both prompts in full, in the project's folder of
+// the mod's folder, which is private to the operator's account
+// (state-folder.test.ts). a session start keeps five nonempty copies, its
+// own among them; the engine cannot delete.
+describe('the safety copies', () => {
+  test("a session start keeps five newest nonempty safety copies, its own among them, whatever their age", async ($, on) => {
+    const copy = (name: string) => `${FOLDER}/last-${name}.md`
+    // Deliberately unsorted, with a tie at the cutoff. Empty copies sort
+    // newer than all of them, but take no place among the five.
+    const files = Object.fromEntries(['f', 'd', 'e', 'a', 'c', 'b'].map(name => [copy(name), OLD_TEXT]))
+    files[LAST] = 'this session\'s oldest copy'
+    files[copy('empty')] = ''
+    const seen = await session($, on, {
+      now: 100 * DAY,
+      files,
+      mtimes: {
+        [LAST]: 0, [copy('empty')]: 100 * DAY,
+        [copy('b')]: 99 * DAY, [copy('d')]: 99 * DAY,
+        [copy('a')]: 98 * DAY, [copy('c')]: 97 * DAY,
+        [copy('f')]: 97 * DAY, [copy('e')]: 95 * DAY,
+      },
+    })
+    const kept = [LAST, ...['a', 'b', 'c', 'd'].map(copy)]
+    expect([...seen.files].filter(([path, text]) => /\/last-.+\.md$/.test(path) && text !== '').map(([path]) => path).sort()).toEqual(kept.sort())
+    for (const path of kept) expect(seen.files.get(path)).toBe(files[path])
+    for (const name of ['e', 'f', 'empty']) expect(seen.files.get(copy(name))).toBe('')
+    // The retained own copy is still replaced at the next arm.
+    await begin($)
+    await arm($)
+    expect(seen.files.get(LAST)).toContain(`## Continuation prompt\n\n${NEXT}`)
+  })
+
+  test('up to five safety copies stay whole after weeks away, with no own copy to reserve a place for', async ($, on) => {
+    const files = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${FOLDER}/last-old-${i}.md`, OLD_TEXT]))
+    const seen = await session($, on, { now: 30 * DAY, files })
+    for (const [path, text] of Object.entries(files)) expect(seen.files.get(path)).toBe(text)
+  })
+
+  test("a session start empties only excess safety copies: the mod's other files, and a folder named as a copy, stay", async ($, on) => {
+    const reading = `${FOLDER}/context-session-0.json`
+    const nested = `${FOLDER}/last-notes.md/notes.txt`
+    const files = { [RECORD]: '{"at":0}\n', [reading]: '{"sessionId":"session-0"}\n', [nested]: 'notes\n' }
+    const copies = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${FOLDER}/last-new-${i}.md`, OLD_TEXT]))
+    const mtimes = Object.fromEntries(Object.keys(copies).map(path => [path, DAY]))
+    const seen = await session($, on, { files: { ...files, ...copies }, mtimes })
+    for (const [path, text] of Object.entries(files)) expect(seen.files.get(path)).toBe(text)
+    expect(seen.logs.filter(line => line.startsWith('could not empty'))).toEqual([])
+  })
+
+  test('an excess safety copy that cannot be emptied is named in the transcript once, and the session still starts', async ($, on) => {
+    const newer = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`${FOLDER}/last-new-${i}.md`, OLD_TEXT]))
+    const mtimes = Object.fromEntries(Object.keys(newer).map(path => [path, DAY]))
+    const seen = await session($, on, { readOnly: true, files: { [OLD]: OLD_TEXT, ...newer }, mtimes })
+    expect(seen.files.get(OLD)).toBe(OLD_TEXT)
+    const said = seen.logs.filter(line => line.startsWith('could not empty'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain(FOLDER)
+    await begin($)
+    expect(String((await arm($)).result)).toContain('Armed.')
+  })
+
+  test('a session start in a project whose folder could not be made lists nothing, and says nothing of the copies', async ($, on) => {
+    const seen = await session($, on, { now: 8 * DAY, readOnly: true })
+    expect(seen.logs.filter(line => line.startsWith('could not empty'))).toEqual([])
+  })
+
+  test('an empty safety copy is not counted or written again', async ($, on) => {
+    const seen = await session($, on, { now: 8 * DAY, readOnly: true, files: { [OLD]: '' } })
+    expect(seen.files.get(OLD)).toBe('')
+    expect(seen.logs.filter(line => line.startsWith('could not empty'))).toEqual([])
   })
 })
 

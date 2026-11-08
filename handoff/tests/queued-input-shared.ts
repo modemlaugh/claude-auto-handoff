@@ -2,13 +2,13 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Seen } from './harness'
-import { NEXT, HEADER, session, arm, begin, end, flush, OPERATOR, prompt, refuse, refusals } from './harness'
+import { NEXT, HEADER, AFTER_COMPACTION, enclosed, session, arm, begin, end, flush, OPERATOR, prompt, refuse, refusals } from './harness'
 
 export const PEER = 'a message from another session'
 
 export const HELD = 'waits for the end of this turn'
 
-export const CONTINUATION = `${HEADER} What follows is the continuation prompt you wrote for yourself before the compaction:\n\n${NEXT}`
+export const CONTINUATION = `${HEADER} ${AFTER_COMPACTION}\n\n${enclosed(NEXT)}`
 
 export const SECOND = 'continue with module gamma'
 

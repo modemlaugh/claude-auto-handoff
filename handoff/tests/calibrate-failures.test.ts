@@ -5,7 +5,7 @@
 // network: the host's fetch here is a plugin's above the mod.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import { session, command, begin, end, flush, request, settle, switchLine } from './harness'
+import { ROOT, session, command, begin, end, flush, request, settle, switchLine } from './harness'
 import { CALIBRATION, SEEDED, seeded, handOff, stored } from './calibrate-shared'
 
 const URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
@@ -70,6 +70,29 @@ const UNREADABLE: Plugin = {
   tier: 'prepend',
   register(on) {
     on('store.get', async (_$, e, next) => (e.key === 'calibration:/projects/demo' || e.key === 'prices' ? { deny: 'store unreadable' } : next(e)))
+  },
+}
+
+// a store that refuses only a failed refresh's write: the one that keeps
+// why it failed, as a store over its size limit would.
+const NO_FAILURE_WRITES: Plugin = {
+  name: 'no-failure-writes',
+  tier: 'prepend',
+  register(on) {
+    on('store.set', async (_$, e, next) =>
+      e.key === 'prices' && typeof e.value === 'object' && e.value !== null && (e.value as { failure?: unknown }).failure != null
+        ? { deny: 'the store is over 4 MiB' }
+        : next(e))
+  },
+}
+
+// a store that refuses the project's calibration with a reason of 100,000
+// spaces and no newline.
+const LONG_DENY: Plugin = {
+  name: 'long-deny',
+  tier: 'prepend',
+  register(on) {
+    on('store.set', async (_$, e, next) => (e.key === 'calibration:/projects/demo' ? { deny: `x${' '.repeat(100_000)}y` } : next(e)))
   },
 }
 
@@ -176,5 +199,33 @@ describe('auto calibration when the store or the pricing page fails', () => {
     expect(String((await command($, 'metrics')).text)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
     await handOff($, seen)
     expect(seen.submits).toHaveLength(1)
+  })
+
+  test('a failure the store refuses still holds the next start within the day', { plugins: [NO_FAILURE_WRITES] }, async ($, on) => {
+    const seen = await session($, on, { now: SNAPSHOT_AT + 40 * DAY })
+    await settle($, () => seen.logs.some(line => line.startsWith('the fetch of model prices failed: ')))
+    await seen.clock.advance(3_600_000)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await flush($)
+    expect(seen.fetches).toEqual([URL])
+  })
+
+  test('a refresh whose page never answers gives up after 15 s, and says so', { plugins: [HANGING_FETCH] }, async ($, on) => {
+    const seen = await session($, on)
+    // Claude can ask for the refresh too; it gets the same time limit.
+    const answer = command($, 'metrics refresh', { kind: 'sdk' })
+    await settle($, () => seen.logs.includes(`fetch asked: ${URL}`))
+    await seen.clock.advance(15_000)
+    const text = String((await whole(answer, $)).text)
+    expect(text.startsWith('Could not refresh the model prices: the pricing page did not answer within 15 s'), text).toBe(true)
+    expect(String((await command($, 'metrics')).text)).toContain(': the pricing page did not answer within 15 s.')
+  })
+
+  test('a long line with no newline is logged in linear time, and unchanged', { plugins: [LONG_DENY] }, async ($, on) => {
+    const seen = await session($, on)
+    const started = performance.now()
+    await command($, 'context-target 300K')
+    expect(performance.now() - started).toBeLessThan(1_000)
+    expect(seen.logs.some(line => line.includes(`x${' '.repeat(100_000)}y`))).toBe(true)
   })
 })

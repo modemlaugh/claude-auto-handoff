@@ -52,7 +52,9 @@ version=$(claude --version 2>/dev/null |awk '{print $1}')
 # goal and this mod act at a turn end. the send-back case adds the Agent tool.
 agent=""
 [ "$sendback" -eq 1 ] && agent=" Agent"
-open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read Write 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'$agent"
+# the session writes in its project only: a write anywhere else waits at a
+# permission prompt, so the run ends with no verdict instead of a stray file.
+open_session "claude --permission-mode default --setting-sources project,local --model $MODEL --allowedTools mcp__auto-handoff 'Skill(handoff)' Read $(write_rules) 'Bash(git:*)' 'Bash(sleep:*)' 'Bash(ls:*)'$agent"
 kind="the plain case"
 [ "$sendback" -eq 1 ] && kind="the send-back case"
 say "session $session on Claude Code $version, model $MODEL, project $proj, $kind"
@@ -97,6 +99,8 @@ sleep 5
 t=$(transcript)
 [ -n "$t" ] || { echo "no transcript in $tdir" >&2; exit 2; }
 say "transcript $t"
+
+repo_unchanged || { say "FAIL on Claude Code $version (work dir: $WORK)"; exit 1; }
 
 # the verdict, from the transcript alone, another session's message included.
 if [ "$sendback" -eq 1 ]; then

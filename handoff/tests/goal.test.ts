@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Seen } from './harness'
 import {
-  OWN, HINT, NEXT, ROOT, SETTING, SESSION_ID, START, VERIFIED_ON, RECORD, GOAL, SET_ASIDE, settingText, session, arm, begin,
-  end, OPERATOR, command, typed, prompt, SUBAGENT, use, stop, HOLD, settle, flush, subagentBegins
+  OWN, HINT, NEXT, ROOT, SESSION_ID, START, VERIFIED_ON, RECORD, GOAL, SET_ASIDE, TRANSCRIPT, offElsewhere, session, arm, begin,
+  end, OPERATOR, command, typed, prompt, SUBAGENT, use, stop, HOLD, settle, flush, subagentBegins, goalRow, enclosed
 } from './harness'
 
 describe("the /goal's check at an armed turn end", () => {
@@ -13,9 +13,62 @@ describe("the /goal's check at an armed turn end", () => {
 
   const WENT_ON = 'your turn went on after you armed the handoff'
 
+  // a live /goal: its record in the transcript, and its check at each turn
+  // end, the condition in brackets.
+  function goalChecks(seen: Seen, block = GOAL) {
+    seen.stopBlock = block
+    seen.files.set(TRANSCRIPT, goalRow('set', /^\[(.*)\]: /.exec(block)?.[1] ?? ''))
+  }
+
+  test("another hook's block in the goal's shape passes when the transcript holds no live goal, and verifies nothing", async ($, on) => {
+    const seen = await session($, on, { version: '2.1.292' })
+    seen.stopBlock = '[tests]: 3 failing; fix them before stopping'
+    const turnId = await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe(seen.stopBlock)
+    expect(seen.logs).not.toContain(SET_ASIDE)
+    await end($, turnId)
+    expect(seen.store.get('goal-path')).toBeUndefined()
+  })
+
+  test("a block in the goal's shape whose condition is not the live goal's passes", async ($, on) => {
+    const seen = await session($, on)
+    goalChecks(seen)
+    seen.stopBlock = '[tests]: 3 failing; fix them before stopping'
+    await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe(seen.stopBlock)
+    expect(seen.logs).not.toContain(SET_ASIDE)
+  })
+
+  for (const [what, rows] of [
+    ['met', [goalRow('set', 'a.txt and b.txt exist in this folder'), goalRow('achieved', 'a.txt and b.txt exist in this folder')]],
+    ['cleared', [goalRow('set', 'a.txt and b.txt exist in this folder'), goalRow('cleared', 'a.txt and b.txt exist in this folder')]],
+    ['of a shape the mod does not know', ['{"type":"attachment","attachment":{"type":"goal_status","met":false,"condition":"a.txt and b.txt exist in this folder","verdict":"x"}}']],
+  ] as const) {
+    test(`the goal's block passes when the latest goal record is ${what}`, async ($, on) => {
+      const seen = await session($, on)
+      seen.stopBlock = GOAL
+      seen.files.set(TRANSCRIPT, rows.join('\n'))
+      await begin($)
+      await arm($)
+      expect((await stop($)).block).toBe(GOAL)
+      expect(seen.logs).not.toContain(SET_ASIDE)
+    })
+  }
+
+  test("the goal's block passes when the transcript cannot be read", async ($, on) => {
+    const seen = await session($, on)
+    goalChecks(seen)
+    seen.isProcessBroken = true
+    await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe(GOAL)
+  })
+
   test('set aside while a handoff is armed in the turn, so the turn ends and the handoff crosses', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     const ended = await stop($)
@@ -24,12 +77,12 @@ describe("the /goal's check at an armed turn end", () => {
     expect(seen.logs).toContain(SET_ASIDE)
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
-    expect(seen.submits.some(text => text.endsWith(NEXT))).toBe(true)
+    expect(seen.submits.some(text => text.endsWith(enclosed(NEXT)))).toBe(true)
   })
 
   test("an arm after a subagent's turn started, in a turn the goal sent back, crosses at the turn's end", async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     // the goal sends claude back: the turn goes on under the same id.
     expect((await stop($)).block).toBe(GOAL)
@@ -44,7 +97,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('with no handoff armed in the running turn, the check stays', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     expect((await stop($)).block).toBe(GOAL)
     // armed in a turn that is no longer the running one.
@@ -58,22 +111,29 @@ describe("the /goal's check at an armed turn end", () => {
     const seen = await session($, on)
     await begin($)
     await arm($)
-    for (const block of [
-      'lint failed: 3 errors',
-      '[lint] 3 errors',
-      'see [the docs]: 3 errors',
-      '[ci] 2 checks failed.\nFix [lint]: unused import',
-      '[ci] 2 checks failed. Fix [lint]: unused import',
-    ]) {
-      seen.stopBlock = block
-      expect((await stop($)).block).toBe(block)
+    // each block, with no live goal, then with a live goal whose condition is
+    // what a looser pattern reads from it: a bracket anywhere, or one tag's
+    // bracket on to another's. the block is still not the goal's check.
+    for (const [block, readings] of [
+      ['lint failed: 3 errors', []],
+      ['[lint] 3 errors', ['lint']],
+      ['see [the docs]: 3 errors', ['the docs']],
+      ['[ci] 2 checks failed.\nFix [lint]: unused import', ['lint', 'ci] 2 checks failed.\nFix [lint']],
+      ['[ci] 2 checks failed. Fix [lint]: unused import', ['lint', 'ci] 2 checks failed. Fix [lint']],
+    ] as [string, string[]][]) {
+      seen.files.delete(TRANSCRIPT)
+      for (const condition of [null, ...readings]) {
+        if (condition !== null) seen.files.set(TRANSCRIPT, goalRow('set', condition))
+        seen.stopBlock = block
+        expect((await stop($)).block).toBe(block)
+      }
     }
     expect(seen.logs).not.toContain(SET_ASIDE)
   })
 
   test('a condition with brackets of its own is still the goal', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = '[tests pass [all of them]]: two fail.'
+    goalChecks(seen, '[tests pass [all of them]]: two fail.')
     await begin($)
     await arm($)
     expect((await stop($)).block).toBeUndefined()
@@ -81,17 +141,17 @@ describe("the /goal's check at an armed turn end", () => {
 
   test("claude's own handoff, with auto-handoff now off, leaves the check alone", async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     // another session of the project turns it off.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     expect((await stop($)).block).toBe(GOAL)
   })
 
   test("the operator's handoff, with auto-handoff off, sets the check aside", async ($, on) => {
     const seen = await session($, on, { off: true })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await typed($)
     await begin($)
     await arm($)
@@ -100,7 +160,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test("a subagent's turn end is left alone", async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     expect((await stop($, false, 'agent-1')).block).toBe(GOAL)
@@ -108,14 +168,14 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a session with no person at the prompt leaves the check alone', async ($, on) => {
     const seen = await session($, on, { isInteractive: false })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     expect((await stop($)).block).toBe(GOAL)
   })
 
   test('each check in the armed turn is set aside, and the turn going on between them is noted', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     expect((await stop($)).block).toBeUndefined()
@@ -131,7 +191,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test("the turn's end right after the check was set aside verifies the path on this version", async ($, on) => {
     const seen = await session($, on, { version: '2.1.292' })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await seen.clock.advance(5)
     const turnId = await begin($)
     await arm($)
@@ -147,7 +207,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('verified again on the same version, the transcript says nothing', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -167,7 +227,7 @@ describe("the /goal's check at an armed turn end", () => {
     await arm($)
     await stop($)
     await use($)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await stop($)
     await end($, turnId)
     turnId = await begin($)
@@ -179,7 +239,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a turn end the set-aside no longer covers still counts, so the turn is not verified', async ($, on) => {
     const seen = await session($, on, { version: '2.1.292' })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -193,7 +253,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a set-aside the turn went on past is not verified, even with no later turn end', async ($, on) => {
     const seen = await session($, on, { version: '2.1.292' })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -205,7 +265,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a tool call after the check was set aside: noted once, in the transcript, the record and to claude', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -227,7 +287,7 @@ describe("the /goal's check at an armed turn end", () => {
   // together: the note goes on one, and the record gets one line.
   test('two tool results at once after the check was set aside: noted once', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     await stop($)
@@ -266,9 +326,24 @@ describe("the /goal's check at an armed turn end", () => {
     expect(records(seen)[0]?.block).toBe(`lint: ${'x'.repeat(154)}`)
   })
 
+  // a character outside the basic plane is two UTF-16 units: one that
+  // straddles the 160th unit is kept whole, and the quote is cut at 160
+  // characters, never at half a character.
+  test('a long block is quoted in part by character: a character that straddles the cut is kept whole', async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = `lint: ${'x'.repeat(153)}😀${'y'.repeat(20)}`
+    await begin($)
+    await arm($)
+    await stop($)
+    await use($)
+    const block = String(records(seen)[0]?.block ?? '')
+    expect(block).toBe(`lint: ${'x'.repeat(153)}😀`)
+    expect([...block]).toHaveLength(160)
+  })
+
   test('background work at the turn end: the turn may go on, and nothing is noted', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     await stop($, true)
@@ -278,7 +353,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('input delivered into the turn after its end explains the turn going on', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -291,7 +366,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('input refused at the door explains nothing', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     const turnId = await begin($)
     await arm($)
     await stop($)
@@ -301,7 +376,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test("the mod's own tools are not the turn going on, and a re-arm keeps the watch", async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     await stop($)
@@ -343,7 +418,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a record that cannot be written is said so, and claude is still told', async ($, on) => {
     const seen = await session($, on, { readOnly: true })
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     await stop($)
@@ -358,7 +433,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test("a handoff dropped at a turn end where its goal's check was set aside: claude is told, so the run goes on", async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     expect((await stop($)).block).toBeUndefined()
@@ -396,7 +471,7 @@ describe("the /goal's check at an armed turn end", () => {
 
   test('a turn that started after the set-aside keeps its id when that handoff is dropped, and takes the message', async ($, on) => {
     const seen = await session($, on)
-    seen.stopBlock = GOAL
+    goalChecks(seen)
     await begin($)
     await arm($)
     await stop($)

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, FOLDER_IGNORE, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use, LIVE_COMPACT } from './harness'
+import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use, LIVE_COMPACT } from './harness'
 
 // the session id after a /clear, which NEW_ID_AT_CLEAR gives.
 const CLEARED_ID = 'session-2'
@@ -379,7 +379,6 @@ describe('the context gauge', () => {
     await end($, await begin($))
     expect(written(seen)).toMatchObject({ sessionId: SESSION_ID, tokens: 412_000, window: 1_000_000, percent: 41 })
     expect(typeof written(seen)?.at).toBe('string')
-    expect(seen.files.get(FOLDER_IGNORE)).toBe('*\n')
     seen.usage = { window: 1_000_000, tokens: 433_000, percent: 43 }
     await end($, await begin($))
     expect(written(seen)).toMatchObject({ tokens: 433_000, percent: 43 })

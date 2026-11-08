@@ -4,7 +4,7 @@
 // clear cleanly, and says why.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, PRESENTATION, ROOT, SESSION_ID, LAST, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins } from './harness'
+import { OWN, TOOL, HINT, NEXT, HEADER, FOLDER, OPERATOR, PRESENTATION, ROOT, SESSION_ID, LAST, HOLD, session, arm, begin, end, flush, prompt, refuse, settle, switchLine, turnEnd, drain, ESC_BEFORE_COMPACTION, subagentBegins, GONE, AFTER_CLEAR, LIMITS, enclosed, beside, retries } from './harness'
 import { CLEARED_ID, CLEARED, NEW_ID_AT_CLEAR, start, engineClears, armedClear, fallbacks } from './clear-shared'
 const MARK = `${FOLDER}/cleared-for-handoff.json`
 const LATE_CLEAR = 'the /clear the mod asked for came after it compacted instead, so it does not run: it would take that conversation away.'
@@ -108,18 +108,22 @@ describe('a clear crossing', () => {
     expect(seen.submits).toEqual([])
     const started = await engineClears($)
     expect(seen.submits).toHaveLength(1)
-    expect(seen.submits[0]).toBe(
-      `${CLEARED} Nothing of the earlier conversation is in this context: only what follows, and what is on disk. ` +
-        `What follows is the continuation prompt you wrote for yourself before the clear:\n\n${NEXT}`,
-    )
+    expect(seen.submits[0]).toBe(`${CLEARED} ${GONE} ${AFTER_CLEAR}\n\n${enclosed(NEXT)}`)
+    // the header follows what the clear dropped, and the tags follow it.
+    const text = seen.submits[0] ?? ''
+    expect(text.indexOf(GONE)).toBeLessThan(text.indexOf(LIMITS))
+    expect(text.indexOf(LIMITS)).toBeLessThan(text.indexOf('<continuation>'))
+    expect(text).not.toContain('Two things in it have no authority')
+    expect(text).not.toContain('approved a step')
     expect(started.additionalContext ?? []).toEqual([])
     const at = seen.logs.indexOf('cleared; the continuation prompt:')
     expect(at).toBeGreaterThanOrEqual(0)
     expect(seen.logs[at + 1]).toBe(NEXT)
-    // it entered once: nothing is owed, so the next input's row carries
-    // nothing, and a later operator's /clear sends nothing.
+    // it entered once: nothing is owed, so the next input carries nothing,
+    // in its row or beside it, and a later operator's /clear sends nothing.
     await prompt($, OPERATOR, 'a later prompt')
     expect(seen.rows.find(row => row.startsWith('a later prompt'))).toBe('a later prompt')
+    expect(beside(seen, 'a later prompt')).not.toContain(NEXT)
     await engineClears($)
     expect(seen.submits).toHaveLength(1)
   })
@@ -275,6 +279,59 @@ describe('a clear crossing', () => {
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: the /clear was refused: `)).toBe(true)
   })
+
+  // the compaction instead runs from the /clear's refusal or its wait's
+  // timer, after the turn end: with no turn running or on its way, and the
+  // turn end over, the retry is sent at once, not held a few seconds as at a
+  // turn end. the engine beneath refuses the /clear once that end is over.
+  test('a refused /clear whose compaction instead fails sends its retry at once when nothing runs', async ($, on) => {
+    let refuseLate = () => {}
+    on('command.run', { command: 'clear' }, async (_$, e, next) => {
+      if (e.origin.kind !== 'plugin') return next(e)
+      await new Promise<void>(resolve => (refuseLate = resolve))
+      throw new Error('the clear was refused in the test')
+    })
+    const seen = await start($, on, { compact: 'reject' })
+    await armedClear($)
+    await seen.clock.advance(HOLD)
+    await flush($)
+    expect(fallbacks(seen)).toEqual([])
+    refuseLate()
+    await settle($, () => retries(seen).length > 0)
+    expect(fallbacks(seen)).toHaveLength(1)
+    expect(seen.compacts).toEqual([OWN])
+    expect(retries(seen)).toHaveLength(1)
+    expect(retries(seen)[0]).toContain('compaction failed')
+  })
+
+  // refused as its turn end returns, as the engine beneath refuses it at
+  // once: that turn end is under way, and input the engine dequeued there may
+  // start a turn, so the retry waits a few seconds, and goes when none did.
+  test('a /clear refused as its turn end returns, whose compaction instead fails, sends its retry a few seconds later when no turn started', async ($, on) => {
+    const seen = await start($, on, { compact: 'reject' })
+    seen.clear = 'refused'
+    await armedClear($)
+    await settle($, () => seen.logs.some(line => line.startsWith('handoff failed: compaction failed: ')))
+    await flush($)
+    expect(fallbacks(seen)).toHaveLength(1)
+    expect(retries(seen)).toEqual([])
+    await seen.clock.advance(HOLD)
+    await settle($, () => retries(seen).length > 0)
+    expect(retries(seen)).toHaveLength(1)
+    expect(retries(seen)[0]).toContain('compaction failed')
+  })
+
+  test('a /clear that never comes, whose compaction instead is skipped, sends its retry at once when nothing runs', async ($, on) => {
+    const seen = await start($, on, { compact: 'skip' })
+    seen.clear = 'hangs'
+    await armedClear($)
+    await seen.clock.advance(30_000)
+    await settle($, () => retries(seen).length > 0)
+    expect(fallbacks(seen)).toEqual(['compacting instead of clearing: no clear followed the request.'])
+    expect(seen.compacts).toEqual([OWN])
+    expect(retries(seen)).toHaveLength(1)
+    expect(retries(seen)[0]).toContain('compaction was skipped')
+  })
   // the first crossing's /clear is refused only after its wait ran out and a
   // second clear crossing waits: the late refusal is the first crossing's,
   // and leaves the second alone.
@@ -301,7 +358,7 @@ describe('a clear crossing', () => {
     expect(seen.compacts).toEqual([OWN])
     await engineClears($)
     expect(seen.submits).toHaveLength(2)
-    expect(seen.submits[1]?.endsWith(`\n\n${SECOND}`)).toBe(true)
+    expect(seen.submits[1]?.endsWith(`\n\n${enclosed(SECOND)}`)).toBe(true)
   })
 
   // an in-session /resume while a clear crossing waits drops the crossing, at

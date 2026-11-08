@@ -11,15 +11,13 @@ const AT_END: { [K in keyof PluginState['auto-handoff']]: PluginState['auto-hand
   turn: null,
   failures: null,
   retry: null,
-  damageLogged: null,
-  carryLogged: null,
   floor: null,
   reminded: null,
   watch: null,
   tripwire: null,
   unread: true,
   readingLogged: null,
-  switchLogged: null,
+  settingLogged: null,
   owed: null,
   message: null,
   idle: null,
@@ -28,6 +26,7 @@ const AT_END: { [K in keyof PluginState['auto-handoff']]: PluginState['auto-hand
   resend: null,
   carrying: null,
   clearWait: null,
+  run: null,
 }
 
 // a plugin above the mod that reports each value the mod writes. a test's

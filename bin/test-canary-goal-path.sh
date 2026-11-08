@@ -64,6 +64,10 @@ mkdir -p "$WORK/repo/bin" "$WORK/run-stub"
 cp "$CANARY" "$WORK/repo/bin/canary-goal-path.sh"
 cp "$(dirname "$CANARY")/canary-lib.sh" "$WORK/repo/bin/canary-lib.sh"
 printf 'import sys\nsys.exit(0)\n' >"$WORK/repo/bin/goal-path-check.py"
+# the copy is a repository with a linked checkout, as the real one is: a run
+# from the linked checkout must also see a file left in the main one.
+(cd "$WORK/repo" && git init -q && git add -A && git commit -q -m copy &&
+  git worktree add -q "$WORK/linked") || exit 1
 cat >"$WORK/run-stub/claude" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "9.9.9 (Claude Code)"; exit 0; }
@@ -80,6 +84,9 @@ row() {
 }
 case "${1:-}" in
   new-session)
+    # the session's command, the last argument, read before the loop below
+    # shifts the arguments away.
+    printf '%s' "${!#}" >"$s/command"
     while [ $# -gt 0 ]; do
       if [ "$1" = -c ]; then printf '%s' "$2" >"$s/dir"; fi
       shift
@@ -89,6 +96,10 @@ case "${1:-}" in
     case "$*" in
       *"-l This is a test of a handoff"*) row '{"type":"system","subtype":"turn_duration"}' ;;
       *"-l /goal "*)
+        # a write of the session's: in its project, and the stray one a case
+        # names.
+        echo one >"$(cat "$s/dir")/a.txt"
+        [ -z "${STUB_STRAY:-}" ] || echo stray >"$STUB_STRAY"
         mkdir -p "$CLAUDE_CONFIG_DIR/plugins/store"
         python3 - "$CLAUDE_CONFIG_DIR/plugins/store/auto-handoff_skills-dir-x.json" "$(cat "$s/record")" <<'PY'
 import json, sys, time
@@ -119,8 +130,9 @@ stored() {
   mkdir -p "$state"
   echo run-session >"$state/sid"
   printf '%s' "$4" >"$state/record"
-  PATH="$WORK/run-stub:$PATH" STUB_STATE="$state" CLAUDE_CONFIG_DIR="$state/config" CANARY_TMP="$state/work" CANARY_WAIT=6 \
-    timeout 60 bash "$WORK/repo/bin/canary-goal-path.sh" --mod "$PWD/handoff" >"$state/out" 2>&1
+  PATH="$WORK/run-stub:$PATH" STUB_STATE="$state" CLAUDE_CONFIG_DIR="$state/config" \
+    CANARY_TMP="${STUB_WORK:-$state/work}" CANARY_WAIT=6 \
+    timeout 60 bash "${STUB_CANARY:-$WORK/repo/bin/canary-goal-path.sh}" --mod "$PWD/handoff" >"$state/out" 2>&1
   code=$?
   if [ "$code" -ne "$want" ]; then
     echo "FAIL: $name (exit $code, want $want; 124 is the timeout): $(tail -3 "$state/out" |tr '\n' '|')"
@@ -144,6 +156,63 @@ stored "a record that names no session does not pass" 1 "$NOT_STORED" \
   '{"verifiedOn":"9.9.9","verifiedAt":"now"}'
 stored "an earlier run's record does not pass" 1 "$NOT_STORED" \
   '{"verifiedOn":"9.9.9","verifiedAt":1,"verifiedIn":"run-session"}'
+
+# the session may write in its project and nowhere else: its allowed tools
+# carry an Edit rule (it covers Write) for the project's path, and no Write
+# or Edit with no path.
+GOOD='{"verifiedOn":"9.9.9","verifiedAt":"now","verifiedIn":"run-session"}'
+stored "scope: a passing run, for its command" 0 'PASS on Claude Code 9.9.9' "$GOOD"
+command=$(cat "$WORK/stored-scope: a passing run, for its command/command" 2>/dev/null)
+dir=$(cat "$WORK/stored-scope: a passing run, for its command/dir" 2>/dev/null)
+if [ -n "$dir" ] && [[ "$command" == *"'Edit(/$dir/**)'"* ]]; then
+  echo "PASS: scope: the session may write in its project"
+else
+  echo "FAIL: scope: no Edit rule for the project ($dir) in: $command"
+  fails=$((fails + 1))
+fi
+# on macOS the project lies under /private, where /var and /tmp lead: the
+# rule names the spelling without /private too.
+case "$dir" in
+  /private/var/* | /private/tmp/*)
+    if [[ "$command" == *"'Edit(/${dir#/private}/**)'"* ]]; then
+      echo "PASS: scope: the rule names the project without /private too"
+    else
+      echo "FAIL: scope: no Edit rule for the project without /private (${dir#/private}) in: $command"
+      fails=$((fails + 1))
+    fi
+    ;;
+esac
+if [[ " $command " =~ [[:space:]](Write|Edit)[[:space:]] ]]; then
+  echo "FAIL: scope: the session may write anywhere (a Write or Edit with no path) in: $command"
+  fails=$((fails + 1))
+else
+  echo "PASS: scope: no write rule with no path"
+fi
+
+# a file the session leaves in a checkout of the repository fails the run:
+# in the checkout the canary runs from, and in the main checkout when it
+# runs from a linked one. a file in its own work folder does not count.
+STRAY_LINE='wrote outside its project'
+STUB_STRAY="$WORK/repo/stray-main.txt" \
+  stored "stray: a file left in the checkout fails the run" 1 "$STRAY_LINE" "$GOOD"
+rm -f "$WORK/repo/stray-main.txt"
+STUB_STRAY="$WORK/repo/stray-main.txt" STUB_CANARY="$WORK/linked/bin/canary-goal-path.sh" \
+  stored "stray: from a linked checkout, a file left in the main one fails the run" 1 "$STRAY_LINE" "$GOOD"
+rm -f "$WORK/repo/stray-main.txt"
+STUB_STRAY="$WORK/linked/stray-linked.txt" STUB_CANARY="$WORK/linked/bin/canary-goal-path.sh" \
+  stored "stray: a file left in the linked checkout it runs from fails the run" 1 "$STRAY_LINE" "$GOOD"
+rm -f "$WORK/linked/stray-linked.txt"
+STUB_WORK="$WORK/repo/canary-work" \
+  stored "stray: a work folder inside the checkout is the run's own" 0 'PASS on Claude Code 9.9.9' "$GOOD"
+# git quotes a name with a space in it: the work folder is still the run's.
+STUB_WORK="$WORK/repo/canary work" \
+  stored "stray: a work folder with a space in its name inside the checkout is the run's own" 0 'PASS on Claude Code 9.9.9' "$GOOD"
+# a file whose name has a space in it, there before the run and changed by
+# it: the change is seen.
+echo before >"$WORK/repo/spaced stray.txt"
+STUB_STRAY="$WORK/repo/spaced stray.txt" \
+  stored "stray: a change to a file with a space in its name fails the run" 1 "$STRAY_LINE" "$GOOD"
+rm -f "$WORK/repo/spaced stray.txt"
 
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

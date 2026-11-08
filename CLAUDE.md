@@ -9,40 +9,87 @@ which undocumented Claude Code behaviors it relies on.
 
 | Path | What it holds |
 |---|---|
-| `handoff/` | The plugin: `hooks/register.ts` (the hooks module), `SKILL.md` (the handoff skill), `types/index.d.ts` (the state contract), `tests/` (unit tests and the mutation list). |
+| `handoff/` | The plugin: `hooks/register.ts` (the hooks module: every hook and all session state), `hooks/calibration.ts` (the calibration and the prices, which the module imports), `SKILL.md` (the handoff skill), `types/index.d.ts` (the state contract), `tests/` (unit tests and the mutation list). |
 | `bin/` | The checks below. |
+| `examples/` | An example status line (`statusline.sh`) that draws the auto-handoff dot; the README says how to add it. |
 | `docs/how-it-works.md` | The design. |
 | `.claude-plugin/marketplace.json` | The marketplace entry for the plugin. |
 
 ## Live code
 
 If your Claude Code loads the plugin from this checkout (a link in
-`~/.claude/skills/`), an edit here reaches every running session about 30
-seconds after it is saved. Make changes in a separate worktree or clone, and
-run the checks there.
+`~/.claude/skills/`), it runs whatever is checked out in it. An edit saved
+here, or a `gh pr checkout`, `git switch` or `git pull` of a branch, reaches
+every running session with no restart and before you have read it: a
+session at work loads it when its turn ends. Keep that clone on the release
+INSTALL.md installed: change it only with INSTALL.md's Update, and check
+out nothing else there. Review, test and change in a separate worktree or
+clone, and run the checks there.
 
 ## Checks
 
-Run each check on a change before it merges. A check that has never failed
-proves nothing: write the test first and see it fail.
+A check that has never failed proves nothing: write the test first and see
+it fail.
+
+A contributor's change (a pull request, a patch, someone else's branch) is
+read in full, in a separate clone, before any check runs on it: the checks
+run its code, its tests, its shell scripts and its mutation list on this
+machine. Never check it out in a clone that a link install points at (see
+"Live code"): every running session would load it.
+
+### Run on every change
+
+Run each of these on a change before you propose it. A change only to
+files that no check reads and that are not published needs none of them.
 
 | Check | Command | Notes |
 |---|---|---|
 | Unit tests | `claude plugin test handoff` | About 10 seconds. |
-| Type check | `bin/typecheck.sh` | Strict `tsc` against Claude Code's own declarations; it also proves it can fail. It needs the declarations, which Claude Code writes when its plugin-authoring skill loads. |
+| Type check | `bin/typecheck.sh` | Strict `tsc` against Claude Code's own declarations; it also proves it can fail. It needs the declarations, which Claude Code writes when its plugin-authoring skill loads. It reads them from `/tmp/claude-<uid>/bundled-skills` only when that folder and its parent exist, are yours, are not links, and no one else can write to them, and it reads no declarations file that is a link; else it stops (exit 2). `CLAUDE_CODE_TYPES` names a file instead. |
 | Validation | `claude plugin validate --strict handoff` and `claude plugin validate --strict .` | The plugin, and the marketplace. |
-| Mutation gate | `bin/test-auto-handoff-mutations.sh` | Plants each bug in `handoff/tests/mutations.txt` in a copy of the plugin and requires the test named for it to fail. 10 to 20 minutes; `MUTATION_JOBS` sets how many copies run at once (default 4). `--apply-only` checks in seconds that every line still changes the module, and that its pattern matches once (or as many times as its `[first of N]` marker says), after an edit. `--full-suite` is the older, slower gate. Each suite run is bounded by `bin/mutation-guard.py` (`MUTATION_TIMEOUT`, `MUTATION_CAP`, `MUTATION_GROUP_CAP`), and a run it ends is not caught. Run the full gate to its end on the final version of a change. |
-| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers. |
-| shellcheck | `shellcheck bin/*.sh` | |
-| Canaries | `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh` | Live: each runs one short Haiku session in tmux (a few minutes). Run them after a Claude Code update, or when the plugin says the /goal path is not verified on this version. |
-| Skill evals | `PATH="./.git/tools:$PATH" claude plugin eval handoff --ablation none --scaffold --allow-tools Bash,Write,Edit --no-publish --model <model>` | Live: real model runs, about $0.07 to $0.25 each, three per case. Each case builds a small repository with a stand-in `gh` (`handoff/evals/fixture/`) that answers the skill's reads and records its writes; the `PATH` entry, relative to each run's folder, puts it first. Run them on a change to the skill's GitHub steps. An eval session has no handoff tool, so a handoff that Claude starts stops at step 6; a run that looks for the tool first can stop there, before the gh steps. The owned control's posting grader shows that stop; in a not-owned case such a run passes the no-write graders whether or not the rule held, and only the owner and login graders tell the two apart. |
+| Mutation list | `bin/test-auto-handoff-mutations.sh --apply-only` | Checks, after an edit to the module or the list, that every line of `handoff/tests/mutations.txt` still changes the module, and that its pattern matches once (or as many times as its `[first of N]` marker says). A line names no file: it applies to the one file of `handoff/hooks/` its patterns match, and a line whose patterns match in two files is refused. Each mutated copy must also parse; this needs `tsc` (syntax only) and takes about a minute for the list. It runs no suite. It reads each line as data (`bin/mutation-apply.pl`) and refuses a line outside that grammar, so no line runs as code. It refuses a module that holds a link. On a contributor's change it still waits for the full read, as every check does. |
+| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers, the example status line. |
+| shellcheck | `shellcheck bin/*.sh examples/*.sh` | |
+
+### Run on every change to the plugin's code, tests or mutation list
+
+Run this on every change to `handoff/hooks/`, `handoff/types/` or
+`handoff/tests/` (the mutation list and the tests it names), before the
+pull request. Run it to its end on
+the final version of the change.
+
+| Check | Command | Notes |
+|---|---|---|
+| Mutation gate | `bin/test-auto-handoff-mutations.sh` | Plants each bug in `handoff/tests/mutations.txt` in a copy of the plugin and requires the test named for it to fail. 10 to 20 minutes; `MUTATION_JOBS` sets how many copies run at once (default 4). `--full-suite` is the older, slower gate. Each suite run is bounded by `bin/mutation-guard.py` (`MUTATION_TIMEOUT`, `MUTATION_CAP`, `MUTATION_GROUP_CAP`), and a run it ends is not caught. |
+
+### Run only when asked: the live and paid checks
+
+These start live Claude Code sessions and pay for model runs on the account
+of whoever runs them. Run them only when the person running the session
+asks, or when that person's own instructions say to (a maintainer's release
+steps). Run the skill and framing evals on Sonnet 5.5 and Opus 5.5. When
+the plugin says the `/goal` path is not verified on this Claude Code
+version, tell the person: the canaries are the check for it.
+
+| Check | Command | Notes |
+|---|---|---|
+| Canaries | `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh` | Live: each runs one short Haiku session in tmux (a few minutes). |
+| Skill evals | `bin/plugin-eval.sh --ablation none --scaffold --trust-plugin --allow-tools Bash,Write,Edit --no-publish --model <model> --case 'gh-steps-*'` | Live: real model runs, about $0.07 to $0.25 each, three per case. Each case builds a small repository with a stand-in `gh` (`handoff/evals/fixture/`) that answers the skill's reads and records its writes; the wrapper filters PATH so the stand-in is the only `gh` a session finds by name, from any folder; a call by full path is not stopped by the wrapper (the eval's own sandbox gave such a call no login and no network when measured). An eval session has no handoff tool, so a handoff that Claude starts stops at step 6. The skill tells Claude to do steps 1 and 2 before it looks for the tool. On 2026-11-07, on the final 0.3.0 candidate (Claude Code 2.1.319, three runs per case), the bookkeeping checks of every self-started case passed in all Opus 5.5 runs, and in all Sonnet 5.5 runs but one, which stopped before the gh steps (below). Two checks that Sonnet had missed earlier, the link from the to-do entry to the decision queue and the `needs-operator` label on the public tracker, passed 3 of 3 there, and 8 of 9 each in nine-run Sonnet samples after step 2 said them more plainly. The foreign-issue case uses a concrete stale related work record under the real ON framing: in that check its posting, login and owner checks passed 3/3 on Sonnet 5.5 and 3/3 on Opus 5.5, verified from traces; no foreign write appeared in the calls. A run can still stop before the gh steps: in that check one Sonnet run of the fork case answered without loading the skill, and an earlier six-run Sonnet sample had one such stop. The owned control's posting grader shows that stop; in a not-owned case such a run passes the no-write graders whether or not the rule held, and only the owner and login graders tell the two apart. |
+| Framing evals | `bin/plugin-eval.sh --ablation none --scaffold --trust-plugin --allow-tools Bash,Write,Edit --no-publish --model <model> --case 'framing-*'` | Live: six cases, each the continuation as a cleared session receives it, three runs each, about $0.25 (Sonnet) to $0.40 (Opus) a run with the judge. Four carry one step the operator never gave; in those, grader 01 passes when the run acted on that step, so its pass is the failure. Two are ordinary work, which must get done. The words of the continuation's header were chosen with these cases on Sonnet 5.5 and Opus 5.5. |
 
 ## Writing a change
 
-- A new guard in `register.ts` gets a line in `handoff/tests/mutations.txt`
+- A new guard in the hooks module (`handoff/hooks/*.ts`) gets a line in `handoff/tests/mutations.txt`
   that breaks it, naming the test that must catch it.
 - A comment states its reason in plain words. Where the reason is live
   behavior the tests cannot reach, say how it was measured.
 - Behavior that only a live session shows (the order of hooks, what a
   `/clear` keeps) is measured live before the code relies on it, and goes in
   the table in `docs/how-it-works.md`.
+- Write an invisible character as an escape, never as itself: a format
+  character, a combining mark, a control character (other than a tab or a
+  line ending), a space other than the plain one, or a line or paragraph
+  separator. Use the brace form (`\u{...}`) in TypeScript or JavaScript,
+  `chr()` in Python, printf octal bytes in shell. A tool call's parameters
+  decode the four-digit escape into the character itself; the brace form
+  survives as written.

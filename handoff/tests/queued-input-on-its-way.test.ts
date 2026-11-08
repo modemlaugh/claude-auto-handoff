@@ -1,9 +1,10 @@
 // input queued at the crossing: a prompt on its way carries the continuation.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
+import type { PromptOrigin } from 'claude-code'
 import { isInFlight } from '../hooks/register'
 import type { Seen } from './harness'
-import { NEXT, SESSION_ID, session, arm, begin, end, flush, OPERATOR, prompt, settle, drain, QUEUE, refuse, release } from './harness'
+import { NEXT, SESSION_ID, session, arm, begin, end, flush, OPERATOR, prompt, settle, drain, QUEUE, refuse, release, beside } from './harness'
 import { PEER, CONTINUATION, onItsWayNow, TYPED, TYPED_DROPPED } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
@@ -11,13 +12,13 @@ describe('input queued at the crossing', () => {
   // prompt hook begins, and the slow hooks beneath it hold the prompt past the
   // turn end's check, until the test opens its gate (live order, in a
   // probe: hook 35.582, check 35.590, row 36.048).
-  function onItsWay($: Engine, seen: Seen, text: string): () => void {
+  function onItsWay($: Engine, seen: Seen, text: string, origin: PromptOrigin = OPERATOR): () => void {
     let open = () => {}
     seen.gates.set(text, new Promise<void>(resolve => (open = resolve)))
     const before = seen.afterCompact
     seen.afterCompact = async () => {
       await before?.()
-      void prompt($, OPERATOR, text)
+      void prompt($, origin, text)
     }
     return () => open()
   }
@@ -32,10 +33,60 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
     open()
     await settle($, () => seen.rows.some(row => row.startsWith(TYPED)))
-    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith(TYPED))).toBe(TYPED)
+    expect(beside(seen, TYPED)).toContain(NEXT)
     await drain(seen)
     expect(seen.submits).toEqual([])
     expect(seen.logs.some(line => line.includes('dropped'))).toBe(false)
+    // the transcript does not say that it went on its own.
+    expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
+  })
+
+  // the operator's prompt whose hooks beneath began while the compaction ran:
+  // the prompt hook had nothing to give it as context then, so no claim was
+  // made for it before the crossing's check, and its row carries the
+  // continuation once it is stored.
+  test("an operator's prompt held in the hooks beneath from before the compaction was done carries the continuation in its row; no copy is sent", async ($, on) => {
+    const seen = await session($, on)
+    let open = () => {}
+    seen.gates.set(TYPED, new Promise<void>(resolve => (open = resolve)))
+    seen.during = async () => {
+      void prompt($, OPERATOR, TYPED)
+      await flush($)
+    }
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.submits).toEqual([])
+    open()
+    await settle($, () => seen.rows.some(row => row.startsWith(TYPED)))
+    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    expect(beside(seen, TYPED)).not.toContain(NEXT)
+    await drain(seen)
+    expect(seen.submits).toEqual([])
+    expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
+  })
+
+  // a task's notice on its way: its row carries nothing, so the continuation
+  // goes on its own once the notice is through.
+  test("a task's notice whose slow hooks still run as the crossing ends carries nothing; the continuation goes on its own, once", async ($, on) => {
+    const seen = await session($, on)
+    const NOTICE = '<task-notification>the helper finished</task-notification>'
+    const open = onItsWay($, seen, NOTICE, { kind: 'task-notification' })
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.submits).toEqual([])
+    open()
+    await settle($, () => seen.rows.some(row => row.startsWith(NOTICE)))
+    expect(seen.rows.find(row => row.startsWith(NOTICE))).toBe(NOTICE)
+    await seen.clock.advance(1)
+    await settle($, () => seen.submits.length > 0)
+    expect(seen.submits).toEqual([CONTINUATION])
+    await drain(seen)
+    expect(seen.submits).toEqual([CONTINUATION])
   })
 
   test('when the prompt on its way does not enter, the continuation goes on its own, once', async ($, on) => {
@@ -74,7 +125,8 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
     openTyped()
     await settle($, () => seen.rows.some(row => row.startsWith(TYPED)))
-    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith(TYPED))).toBe(TYPED)
+    expect(beside(seen, TYPED)).toContain(NEXT)
     await drain(seen)
     expect(seen.submits).toEqual([])
     expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
@@ -94,7 +146,8 @@ describe('input queued at the crossing', () => {
     await flush($)
     await seen.clock.advance(1)
     await drain(seen)
-    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith(TYPED))).toBe(TYPED)
+    expect(beside(seen, TYPED)).toContain(NEXT)
     expect(seen.submits).toEqual([])
     expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
   })
@@ -115,7 +168,7 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, turnId)
     await flush($)
-    await prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>')
+    await prompt($, OPERATOR, 'a typed prompt')
     // the mod's own lines: the queue above it logs its own.
     const mine = () => seen.logs.filter(line => !line.startsWith('queue:'))
     expect(mine().some(line => line.startsWith('the continuation came with the first input after the handoff'))).toBe(true)
@@ -130,9 +183,21 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
   })
 
-  // two rows that come at once after the compaction: the transcript says
-  // once that the continuation came. each row claims the continuation before
-  // its rewrite, and only the one that wins the claim carries it (the test
+  // the operator's prompt command, as Claude Code stores its record (a
+  // probe): its row carries the continuation.
+  const COMMAND = '<command-name>/probe-say</command-name>'
+  function command($: Engine) {
+    return $.session.append({
+      message: { type: 'user', content: [{ type: 'text', text: COMMAND }] },
+      door: 'command',
+      origin: OPERATOR,
+      uuid: 'row-command',
+    })
+  }
+
+  // two inputs that come at once after the compaction: the transcript says
+  // once that the continuation came. each claims the continuation before
+  // it is changed, and only the one that wins the claim carries it (the test
   // after this one); this test pins the line.
   test('two inputs at once after the compaction: the transcript says once that the continuation came', { plugins: [QUEUE] }, async ($, on) => {
     const seen = await session($, on)
@@ -140,7 +205,7 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, turnId)
     await flush($)
-    await Promise.all([prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>'), prompt($, OPERATOR, 'a typed prompt')])
+    await Promise.all([command($), prompt($, OPERATOR, 'a typed prompt')])
     expect(seen.logs.filter(line => line.startsWith('the continuation came with the first input after the handoff'))).toHaveLength(1)
     await release($)
     await flush($)
@@ -148,19 +213,35 @@ describe('input queued at the crossing', () => {
 
   // the same two rows: the continuation rides on one of them, whichever wins
   // the claim, and the other is stored as it came.
-  test('two inputs at once after the compaction: one row holds the continuation', { plugins: [QUEUE] }, async ($, on) => {
+  test('two inputs at once after the compaction: one of them holds the continuation, in its row or beside it', { plugins: [QUEUE] }, async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($)
     await end($, turnId)
     await flush($)
-    await Promise.all([prompt($, { kind: 'task-notification' }, '<task-notification>done</task-notification>'), prompt($, OPERATOR, 'a typed prompt')])
-    expect(seen.rows.filter(row => row.startsWith('<task-notification>') || row.startsWith('a typed prompt'))).toHaveLength(2)
-    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
+    await Promise.all([command($), prompt($, OPERATOR, 'a typed prompt')])
+    expect(seen.rows.filter(row => row.startsWith(COMMAND) || row.startsWith('a typed prompt'))).toHaveLength(2)
+    const holders = () => seen.rows.filter(row => row.includes(NEXT)).length + seen.entered.filter(one => one.context.some(each => each.includes(NEXT))).length
+    expect(holders()).toBe(1)
     await release($)
     await flush($)
-    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
+    expect(holders()).toBe(1)
     expect(seen.submits).toEqual([])
+  })
+
+  // the operator's input typed over a running turn after the compaction is
+  // folded into it, and its row carries the continuation: two at once race
+  // for the row's claim.
+  test("two of the operator's inputs delivered at once into a running turn after the compaction: one row holds the continuation", { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    const running = await begin($, 'a turn the mod did not start')
+    await Promise.all([prompt($, OPERATOR, 'typed over it: one', running), prompt($, OPERATOR, 'typed over it: two', running)])
+    expect(seen.rows.filter(row => row.startsWith('typed over it'))).toHaveLength(2)
+    expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
   })
 
   // a hook beneath the mod that throws on the row of a prompt it marks. the
@@ -184,13 +265,16 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, turnId)
     await flush($)
-    await prompt($, OPERATOR, 'BREAK: a typed prompt')
+    // typed over a running turn: its row carries the continuation.
+    const running = await begin($, 'a turn the mod did not start')
+    await prompt($, OPERATOR, 'BREAK: a typed prompt', running)
     expect(seen.rows.filter(row => row.startsWith('BREAK: a typed prompt'))).toHaveLength(1)
     expect(seen.rows.find(row => row.startsWith('BREAK: a typed prompt'))).toContain(NEXT)
     expect(seen.logs.filter(line => line.startsWith('the continuation came with the first input after the handoff'))).toHaveLength(1)
     expect(seen.logs.some(line => line.includes('was not stored'))).toBe(false)
     await prompt($, OPERATOR, 'a later prompt')
     expect(seen.rows.find(row => row.startsWith('a later prompt'))).not.toContain(NEXT)
+    expect(beside(seen, 'a later prompt')).not.toContain(NEXT)
     await release($)
     await flush($)
     expect(seen.rows.filter(row => row.includes(NEXT))).toHaveLength(1)
@@ -215,9 +299,14 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
     open()
     await settle($, () => seen.rows.some(row => row.startsWith(TYPED)))
-    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    // the refused copy held the record while that prompt passed the mod's
+    // prompt hook, so its row, stored after the copy gave it back, carries it.
+    const row = seen.rows.find(one => one.startsWith(TYPED)) ?? ''
+    expect(row).toContain(NEXT)
+    expect(beside(seen, TYPED)).not.toContain(NEXT)
     await drain(seen)
     expect(seen.submits).toEqual([])
+    expect(seen.rows.filter(one => one.includes(NEXT))).toEqual([row])
   })
 
   // two refusals: the second resend waits 30 s on its timer.
@@ -236,7 +325,8 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
     open()
     await settle($, () => seen.rows.some(row => row.startsWith(TYPED)))
-    expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+    expect(seen.rows.find(row => row.startsWith(TYPED))).toBe(TYPED)
+    expect(beside(seen, TYPED)).toContain(NEXT)
     await drain(seen)
     expect(seen.submits).toEqual([])
   })

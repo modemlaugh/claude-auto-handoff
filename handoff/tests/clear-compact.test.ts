@@ -1,9 +1,14 @@
 // the clear shape: each case where the mod compacts instead of clearing.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { OWN, NOT_FOR_YOU, TOOL, NEXT, HEADER, TRANSCRIPT, SCOUT, OPERATOR, IN_FLIGHT, session, arm, begin, end, flush, prompt, refuse, settle, turnEnd, goalRow, typed } from './harness'
+import { OWN, NOT_FOR_YOU, TOOL, NEXT, HEADER, TRANSCRIPT, SCOUT, OPERATOR, IN_FLIGHT, session, arm, begin, end, flush, prompt, refuse, settle, turnEnd, goalRow, typed, AFTER_COMPACTION, enclosed } from './harness'
 import type { Seen } from './harness'
 import { GOAL_A, GOAL_B, start, armedClear, fallbacks } from './clear-shared'
+
+// whether text holds half of a UTF-16 surrogate pair with no other half.
+function hasLoneHalf(text: string): boolean {
+  return /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)
+}
 
 // each case where the mod cannot clear cleanly: it compacts with the hint,
 // and the transcript says why in one line.
@@ -68,7 +73,7 @@ describe('compacting instead of clearing', () => {
     },
     {
       when: 'a subagent is at work',
-      why: '1 subagent is still running: scan the logs. A clear can end its work',
+      why: '1 subagent (Explore) is still running. A clear can end its work',
       run: async ($, seen) => {
         seen.agents = [SCOUT]
         await armedClear($)
@@ -120,10 +125,48 @@ describe('compacting instead of clearing', () => {
       },
     },
     {
-      when: 'a row names the goal_status type after the latest goal record',
+      // an attachment row of another kind that names the type: the format may have moved.
+      when: 'an attachment row names the goal_status type after the latest goal record',
       why: "the transcript's latest goal record has a shape the mod does not know",
       run: async ($, seen) => {
-        seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), '{"type":"system","goal":{"type":"goal_status","met":true}}'].join('\n'))
+        const moved = '{"type":"attachment","attachment":{"type":"goal_progress","goal":{"type":"goal_status","met":true}}}'
+        seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), moved].join('\n'))
+        await armedClear($)
+      },
+    },
+    {
+      // an attachment row is no nested copy, whatever it holds.
+      when: 'an attachment row with no attachment object names the goal_status type after the latest goal record',
+      why: "the transcript's latest goal record has a shape the mod does not know",
+      run: async ($, seen) => {
+        seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), '{"type":"attachment","data":{"type":"goal_status","met":true}}'].join('\n'))
+        await armedClear($)
+      },
+    },
+    {
+      // an attachment object at the row's top is no nested copy, whatever the row's type.
+      when: 'a row of another type holds a goal_status attachment at its top, after the latest goal record',
+      why: "the transcript's latest goal record has a shape the mod does not know",
+      run: async ($, seen) => {
+        seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), '{"type":"progress","attachment":{"type":"goal_status","met":true}}'].join('\n'))
+        await armedClear($)
+      },
+    },
+    {
+      when: 'a row that names the goal_status type does not read as JSON',
+      why: "the transcript's latest goal record has a shape the mod does not know",
+      run: async ($, seen) => {
+        seen.files.set(TRANSCRIPT, [goalRow('cleared', GOAL_A), '{"type":"attachment","attachment":{"type":"goal_status"'].join('\n'))
+        await armedClear($)
+      },
+    },
+    {
+      // the mod reads the last 20 rows that name the type; past them it cannot tell.
+      when: 'the last 20 rows that name the goal_status type all hold it nested',
+      why: "the transcript's latest goal record has a shape the mod does not know",
+      run: async ($, seen) => {
+        const nested = '{"type":"user","toolUseResult":{"attachment":{"type":"goal_status","met":false,"condition":"x"}}}'
+        seen.files.set(TRANSCRIPT, [goalRow('cleared', GOAL_A), ...Array.from({ length: 20 }, () => nested)].join('\n'))
         await armedClear($)
       },
     },
@@ -162,9 +205,32 @@ describe('compacting instead of clearing', () => {
       await settle($, () => seen.submits.length === 1)
       const reason = fallbacks(seen)[0]?.slice('compacting instead of clearing: '.length) ?? ''
       expect(seen.submits[0]?.startsWith(`${HEADER} It was armed as a clear, and the mod compacted instead: ${reason} `)).toBe(true)
-      expect(seen.submits[0]?.endsWith(`What follows is the continuation prompt you wrote for yourself before the compaction:\n\n${NEXT}`)).toBe(true)
+      expect(seen.submits[0]?.endsWith(`${AFTER_COMPACTION}\n\n${enclosed(NEXT)}`)).toBe(true)
     })
   }
+
+  // a subagent's type is cut at 40 characters and its name at 80, by
+  // character: a character outside the basic plane, two UTF-16 units, that
+  // straddles the 40th or the 80th unit is kept whole, so no half of it
+  // reaches the transcript line or the header.
+  test('when a subagent whose type and name hold a character across the cut is at work, both are cut by character', async ($, on) => {
+    const type = `${'t'.repeat(39)}😀tail`
+    const name = `${'n'.repeat(79)}😀tail`
+    const seen = await start($, on, { files: { [TRANSCRIPT]: '{"type":"user"}' } })
+    seen.agents = [{ ...SCOUT, type, name }]
+    await armedClear($)
+    await flush($)
+    await settle($, () => seen.submits.length === 1)
+    const cutType = `${'t'.repeat(39)}😀`
+    const cutName = `${'n'.repeat(79)}😀`
+    expect(fallbacks(seen)).toEqual([`compacting instead of clearing: 1 subagent (${cutType}) is still running. A clear can end its work.`])
+    const header = seen.submits[0] ?? ''
+    expect(header).toContain(`(${cutType}) is still running`)
+    expect(header).toContain(`1 subagent was still running: ${JSON.stringify(cutName)}.`)
+    expect(header).not.toContain('tail')
+    expect(hasLoneHalf(header)).toBe(false)
+    expect(fallbacks(seen).some(hasLoneHalf)).toBe(false)
+  })
 
   // the operator typed as the arming turn ended, and a slow hook beneath the
   // mod still holds the prompt: no turn of it has started yet, so only the
@@ -200,6 +266,31 @@ describe('compacting instead of clearing', () => {
     await flush($)
     expect(seen.ran).toEqual([])
     expect(fallbacks(seen)).toEqual(['compacting instead of clearing: the mod saw no Stop input at this turn end.'])
+  })
+
+  // a row can hold a goal record's text as an object inside it, a tool's
+  // result for one: such a row is no record. the latest row that is one, at
+  // the top of its row, decides.
+  test('a goal record nested inside another row is no record: the clear goes ahead', async ($, on) => {
+    const seen = await start($, on)
+    const nested = [
+      '{"type":"user","toolUseResult":{"attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"x"}}}',
+      '{"type":"system","goal":{"type":"goal_status","met":true}}',
+    ]
+    seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), goalRow('cleared', GOAL_A), ...nested].join('\n'))
+    await armedClear($)
+    await flush($)
+    expect(fallbacks(seen)).toEqual([])
+    expect(seen.ran).toEqual(['clear'])
+  })
+
+  test('a nested record after a live goal record leaves that goal live', async ($, on) => {
+    const seen = await start($, on)
+    const nested = '{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"attachment":{"type":"goal_status","met":true,"sentinel":true,"condition":"x"}}}]}}'
+    seen.files.set(TRANSCRIPT, [goalRow('set', GOAL_A), ...Array.from({ length: 19 }, () => nested)].join('\n'))
+    await armedClear($)
+    await flush($)
+    expect(fallbacks(seen)).toEqual(['compacting instead of clearing: the /goal did not block this turn end, so it may have been met just now.'])
   })
 
   test('background shell commands, monitors and scheduled tasks do not stop a clear', async ($, on) => {

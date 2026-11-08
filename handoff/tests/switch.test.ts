@@ -2,16 +2,16 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, session, arm, begin, end, command, typed, prompt, switchLine, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, NOT_OPERATOR } from './harness'
+import { OWN, TELL, ROOT, FOLDER, SETTING, SESSION_ID, settingText, offElsewhere, session, arm, begin, end, command, typed, prompt, switchLine, AUTO_TARGET, IDLE_ON, IDLE_UNDER_OFF, NOT_OPERATOR } from './harness'
 
-// each write of the switch goes in the transcript. a test plugin's hooks run
-// apart from this file, so it spells its path out.
-const SWITCH_WRITES: Plugin = {
-  name: 'switch-writes',
+// each write of the setting file goes in the transcript. a test plugin's
+// hooks run apart from this file, so it spells its path out.
+const SETTING_WRITES: Plugin = {
+  name: 'setting-writes',
   tier: 'prepend',
   register(on) {
     on('fs.write', async ($, e, next) => {
-      if (e.path === '/projects/demo/.claude/state/auto-handoff/switch.json') await $.ui.log(`switch written: ${e.text.trim()}`)
+      if (e.path === '/home/demo/.claude/auto-handoff/projects/demo/setting.json') await $.ui.log(`setting written: ${e.text.trim()}`)
       return next(e)
     })
   },
@@ -98,7 +98,7 @@ describe('auto-handoff on and off', () => {
     const turnId = await begin($)
     await arm($)
     // another session of the project turns it off; this one's command never runs.
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     expect(seen.compacts).toEqual([])
     expect(seen.logs.some(line => line.includes("cancelled Claude's own handoff"))).toBe(true)
@@ -117,29 +117,29 @@ describe('what the switch says', () => {
   })
 })
 
-// the status line's dot reads the switch from a file the mod writes,
-// and shows only for a session whose mod wrote its context file.
-describe('the switch file for the status line', () => {
-  const SWITCH = `${FOLDER}/switch.json`
+// the status line's dot reads the switch from the setting file the mod
+// writes, and shows only for a session whose mod wrote its context file.
+describe('the setting file for the status line', () => {
   const BACKUP = `setting:${ROOT}`
   const READING = `${FOLDER}/context-${SESSION_ID}.json`
 
   function shown(seen: Seen): unknown {
-    const text = seen.files.get(SWITCH)
+    const text = seen.files.get(SETTING)
     return text === undefined ? undefined : JSON.parse(text)
   }
 
   test('a project with no setting is on, and the file says so at the first read', async ($, on) => {
     const seen = await session($, on)
     await switchLine($)
-    expect(seen.files.get(SWITCH)).toBe(settingText(true))
+    expect(seen.files.get(SETTING)).toBe(settingText(true))
   })
 
-  test('the setting file decides it, and a flip in another session shows at the next read', async ($, on) => {
+  test('the setting decides it, and a flip in another session shows at the next read', async ($, on) => {
     const seen = await session($, on, { off: true })
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: false })
-    seen.files.set(SETTING, settingText(true))
+    // another session's flip, saved in the plugin's store: the file follows.
+    seen.store.set(BACKUP, { enabled: true })
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: true })
   })
@@ -150,35 +150,35 @@ describe('the switch file for the status line', () => {
     expect(shown(seen)).toEqual({ enabled: false })
   })
 
-  test('a setting file that does not read is on, and so is the file', async ($, on) => {
+  test('a setting file that does not read leaves the switch to the backup, and is written again', async ($, on) => {
     const seen = await session($, on, { files: { [SETTING]: 'not a setting' }, store: { [BACKUP]: { enabled: false } } })
     await switchLine($)
-    expect(shown(seen)).toEqual({ enabled: true })
+    expect(shown(seen)).toEqual({ enabled: false })
   })
 
   // each read of the setting keeps the file right, and writes it only when
   // it says something else, or is gone: the prompt path does no write for
-  // a switch that has not changed.
-  test('a read writes it only when it would change: a flip elsewhere, or a deleted file, shows at the next read', { plugins: [SWITCH_WRITES] }, async ($, on) => {
+  // a setting that has not changed.
+  test('a read writes it only when it would change: a flip elsewhere, or a deleted file, shows at the next read', { plugins: [SETTING_WRITES] }, async ($, on) => {
     const seen = await session($, on)
-    const writes = () => seen.logs.filter(line => line.startsWith('switch written: '))
+    const writes = () => seen.logs.filter(line => line.startsWith('setting written: '))
     for (let i = 0; i < 3; i++) await switchLine($)
     await command($, 'status')
-    expect(writes()).toEqual(['switch written: {"enabled":true}'])
-    // another session flips it: that session writes the setting.
-    seen.files.set(SETTING, settingText(false))
+    expect(writes()).toEqual(['setting written: {"enabled":true}'])
+    // another session flips it, in the store: this one writes the file.
+    seen.store.set(BACKUP, { enabled: false })
     await switchLine($)
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: false })
     expect(writes()).toHaveLength(2)
-    // a cleanup command deletes the switch.
-    seen.files.delete(SWITCH)
+    // a cleanup command deletes the file.
+    seen.files.delete(SETTING)
     await switchLine($)
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: false })
     expect(writes()).toHaveLength(3)
-    // a switch that does not read as the setting's is written over.
-    seen.files.set(SWITCH, 'not a switch')
+    // a file that does not read as the setting's is written over.
+    seen.files.set(SETTING, 'not a setting')
     await switchLine($)
     expect(shown(seen)).toEqual({ enabled: false })
     expect(writes()).toHaveLength(4)
@@ -204,10 +204,10 @@ describe('the switch file for the status line', () => {
   })
 
   test('a failed write is logged once a session, and the read goes on', async ($, on) => {
-    const seen = await session($, on, { readOnly: true, off: true })
+    const seen = await session($, on, { readOnly: true, store: { [BACKUP]: { enabled: false } } })
     expect(await switchLine($)).toContain('Auto-handoff is OFF')
     await switchLine($)
-    expect(seen.logs.filter(text => text.startsWith('could not write the switch for the status line'))).toHaveLength(1)
+    expect(seen.logs.filter(text => text.startsWith('could not write the setting file for status lines'))).toHaveLength(1)
   })
 
   test('after /clear a failed write is logged again', async ($, on) => {
@@ -216,14 +216,14 @@ describe('the switch file for the status line', () => {
     await $.session.end({ reason: 'clear', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     await switchLine($)
-    expect(seen.logs.filter(text => text.startsWith('could not write the switch for the status line'))).toHaveLength(2)
+    expect(seen.logs.filter(text => text.startsWith('could not write the setting file for status lines'))).toHaveLength(2)
   })
 
   test('a session with no person at the prompt writes neither file', async ($, on) => {
     const seen = await session($, on, { isInteractive: false })
     await switchLine($)
     await command($, 'off')
-    expect(seen.files.has(SWITCH)).toBe(false)
+    expect(seen.files.has(SETTING)).toBe(false)
     expect(seen.files.has(READING)).toBe(false)
   })
 })

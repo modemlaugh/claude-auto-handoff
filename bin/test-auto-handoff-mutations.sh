@@ -11,15 +11,18 @@
 #
 # usage: bin/test-auto-handoff-mutations.sh [--apply-only | --full-suite]
 #        --apply-only prepares each mutated copy and reports the lines that
-#        no longer change the file, and runs no suite: a check of the list
-#        in seconds, after an edit to the mod.
+#        no longer change the file or whose copy does not parse. needs tsc
+#        (syntax only), and runs no suite: about a minute for the list.
 #        --full-suite is the older, slower gate: every copy runs
 #        every test file, one copy at a time. the reference run, before each
 #        publish.
-# env:   AUTO_HANDOFF_MOD (default handoff),
-#        MUTATION_TMP (default a fresh mktemp dir),
+# env:   AUTO_HANDOFF_MOD (default handoff; a module that is a link or holds
+#        a link or a special file, its own list included, is refused, exit 2),
+#        MUTATION_TMP (default a fresh mktemp dir; removed after --apply-only
+#        when the script made it; caller-named folders are kept),
 #        AUTO_HANDOFF_MUTATIONS (the mutation list; default the mod's own,
 #        tests/mutations.txt),
+#        MUTATION_TSC (compiler command for --apply-only; default tsc),
 #        MUTATION_JOBS (copies run at once, a whole number from 1; default 4),
 #        MUTATION_TIMEOUT (seconds a suite run may take; default 300),
 #        MUTATION_CAP (MB one process of a suite run may hold; default 2048),
@@ -73,13 +76,15 @@
 # exit:  0 = the control passed and every mutation was caught by its own test;
 #        1 = one or more mutations were not (the last line prints the count);
 #        2 = a setup error (no mod, no work dir, no list, no line in the
-#            list, an option the gate does not know, more than one
-#            argument, or a MUTATION_JOBS or limit that is not a whole number
-#            from 1);
+#            list, a module that holds a link or a special file, an option
+#            the gate does not know, more than one argument, or a
+#            MUTATION_JOBS or limit that is not a whole number from 1);
 #        3 = the control failed, or a test file failed alone, so no mutation
 #            ran.
 # with --apply-only: 0 = every line changes the file, and none is refused for
-# its matches; 1 = one or more do not, or are.
+# its matches, and every mutated copy parses; 1 = one or more do not, are
+# refused, or do not parse; 2 = a setup error, including tsc not installed
+# and a module that holds a link or a special file.
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -106,30 +111,71 @@ for v in MUTATION_TIMEOUT:"$TIME_LIMIT" MUTATION_CAP:"$CAP" MUTATION_GROUP_CAP:"
   esac
 done
 GUARD="$PWD/bin/mutation-guard.py"
+APPLY="$PWD/bin/mutation-apply.pl"
 MOD="${AUTO_HANDOFF_MOD:-handoff}"
 LIST="${AUTO_HANDOFF_MUTATIONS:-$MOD/tests/mutations.txt}"
-WORK="${MUTATION_TMP:-$(mktemp -d)}"
-[ -f "$MOD/hooks/register.ts" ] || { echo "no mod at $MOD" >&2; exit 2; }
-[ -f "$LIST" ] || { echo "no mutation list at $LIST" >&2; exit 2; }
+WORK="${MUTATION_TMP:-$(mktemp -d)}" || exit 2
+# apply-only needs no retained timings; gates keep their work for inspection.
+remove_work=0
+if [ "$mode" = apply ] && [ -z "${MUTATION_TMP:-}" ]; then
+  remove_work=1
+  trap 'rm -rf "$WORK"' EXIT
+fi
+[ -d "$MOD" ] || { echo "no mod at $MOD" >&2; exit 2; }
 mkdir -p "$WORK" || exit 2
+if [ "$mode" = apply ]; then
+  MUTATION_TSC="${MUTATION_TSC:-tsc}"
+  command -v "$MUTATION_TSC" >/dev/null || { echo "tsc is not installed (npm install -g typescript, or brew install typescript)" >&2; exit 2; }
+fi
+
+# the snapshot of the mod, which every later step reads. cp -R keeps a link a
+# link, so a link in the module would let the applier read or write a file
+# outside it, and tsc read one, and a link to a named pipe or a device would
+# hang the gate. so the snapshot is checked before the gate reads or tests
+# any file of the module, its own list included: it holds only folders and
+# plain files. find without -L does not follow a link, so it lists one; a
+# module that is itself a link lists as its own path. the names print as
+# printable ASCII only.
+SNAP="$WORK/snapshot"
+rm -rf "$SNAP"
+cp -R "$MOD" "$SNAP" || { echo "could not copy $MOD" >&2; exit 2; }
+odd=$(find "$SNAP" ! -type d ! -type f -print | head -n 5)
+if [ -n "$odd" ]; then
+  odd=${odd//"$SNAP/"/}
+  echo "the module holds a link or a special file, which the gate does not follow: $(printf '%s' "${odd//"$SNAP"/"$MOD"}" | tr '\n' ' ' | LC_ALL=C tr -c '\040-\176' '?')" >&2
+  exit 2
+fi
+[ -f "$SNAP/hooks/register.ts" ] || { echo "no mod at $MOD" >&2; exit 2; }
+[ -f "$LIST" ] || { echo "no mutation list at $LIST" >&2; exit 2; }
 
 # the list has one mutation per line: name|the test that must fail
-# ("<describe> > <test>")|a perl substitution over hooks/register.ts, run with
-# -0 (the whole file). each must change the file. a $ in a replacement is
-# written \$. a blank line is skipped. the notes below are about the list.
+# ("<describe> > <test>")|a substitution over one file of the module's
+# hooks/ (the whole file), as perl's s/// spells it. the gate reads it as
+# data, never as code: bin/mutation-apply.pl applies it, and refuses a line
+# outside the grammar its header gives (plain substitutions, no modifier but
+# s, and a replacement of literal text, group numbers and escapes). each must
+# change the file. a $ in a replacement is written \$. a blank line is
+# skipped. the notes below are about the list.
 #
-# perl changes only the first match of a pattern, so a pattern that matches
-# more than once may break another site than the one its test names, with no
-# signal: new code that repeats a guarded line's text earlier in the file
-# moves the mutation there. so each line's matches are counted in the
+# a line names no file, so it need not change when the code it breaks moves
+# to another file. its substitutions are counted in every hooks/*.ts of the
+# unmutated module, and the line is applied to the one file they match (to
+# register.ts when none does, so such a line does not apply). a line whose
+# substitutions match in more than one file is refused, with --apply-only
+# too: which file it means is not the gate's to guess.
+#
+# a substitution changes only the first match of a pattern, so a pattern
+# that matches more than once may break another site than the one its test
+# names, with no signal: new code that repeats a guarded line's text earlier in the file
+# moves the mutation there. so each line's matches are counted in its
 # unmutated file (a line of several substitutions, joined by "; ", has each
 # counted), and a line with more than one is refused, with --apply-only too.
 # so is a line of several substitutions one of which matches nothing there:
 # its copy would hold only part of the change, which could still be caught.
 # a line whose first match is the site it means opts in: "[first of <n>] "
-# before its name, <n> being how many matches there are. a marker whose
-# count no longer holds is refused as well, so a new copy of the text, or one
-# removed, is read again.
+# before its name, <n> being how many matches there are in its file. a
+# marker whose count no longer holds is refused as well, so a new copy of the
+# text, or one removed, is read again.
 #
 # no line drops the cancel check from the compaction's catch alone
 # (`|| isCanceled(error)`): the test engine skips a hook that throws, so no
@@ -175,7 +221,23 @@ mkdir -p "$WORK" || exit 2
 # continuation. that await keeps the submit inside the turn end's dispatch, so
 # the mod's own prompt hook runs for the queued copy; the test engine never
 # shows the race it closes, so a mutant there survives. the evidence is live:
-# a probe (11 of 12 skipped without it, 0 of 12 with it) and a live run.
+# a probe (11 of 12 skipped without it, 0 of 12 with it) and a live run. the
+# send at the end of a turn that other input started, after an idle handoff
+# (sendAfterOtherInput), keeps the same await, for the same reason, and no
+# line drops it either.
+#
+# no line drops the give-back of a copy's hold where its submit rejects
+# (sendContinuation's error path): the test kit answers a submit with a drop,
+# never a rejection, so no test reaches it. it stays so that a copy that
+# never enters does not leave the record held. (the give-back where the
+# hooks beneath throw, in the prompt pass, has its line: a copy that fails on
+# its way keeps its hold.) nor does any line
+# drop stillOwed's `!due.isSent`: it only keeps the note for unclaim (below)
+# off a record the mod's own copy holds, and unclaim is out of the tests'
+# reach. nor does any line drop the copy's give-back where the grant's mark
+# throws (the prompt pass's before step): only a /handoff marks a grant, and
+# the mod's own copy is never one, so no prompt has both; the claim's
+# give-back there has its line.
 #
 # the mod's own tools need no guard in goalNote: their hooks answer
 # without next, so the generic tool.call hook never runs for them. a guard
@@ -237,6 +299,49 @@ mkdir -p "$WORK" || exit 2
 # caller has already written a record with no due time, so such a mutant
 # survives as an equivalent one (measured by an independent verifier).
 #
+# nor does any line drop the session end's cancel of the retry timer. each
+# retry message carries a token minted for that failure, and fireRetry sends
+# only while the state's retry record holds the same text, so a retry timer
+# left from the conversation that ended finds another text, or none, and
+# sends nothing. such a mutant survives every test as an equivalent one
+# (measured: the mutant alone passes the suite; with fireRetry's text check
+# also removed, the test for the session's end fails). the cancel stays as
+# defense in depth: an old timer that fires still clears the handle of the
+# next conversation's own.
+#
+# nor does any line drop the inert half of the check before turnEndBegins,
+# or the turn end's removal of its abort listener as its hook returns. a
+# session with no person at the prompt makes no message or retry, so a
+# record there holds nothing. a listener left in place acts only if that
+# dispatch's signal aborts after the hook returned: it ends the same turn
+# end's record a moment after that abort, while the dispatch was still going,
+# and a later turn end's record not at all (turnEndSettles checks the
+# number). each mutant passes the whole suite (measured). and no line keeps
+# the record across a reload: it is a module variable, which a reload drops
+# with its timer.
+#
+# nor does any line drop the `verdict.ceiling === 'ask'` clause of
+# permissionDenied. the test kit never gives this tool a ceiling (a harness
+# verdict of decision ask with ceiling ask does not reach the mod as a
+# configured ask), so no test can reach the clause; it stays for the
+# engine's declared field.
+#
+# nor does any line drop the prompt hook's handling of a /handoff whose own
+# prompt fails on its way beneath the mod (admit's catch: the grant waiting
+# for that prompt withdrawn, the operator told). the test kit skips a hook
+# that throws and answers in its place, so no test can make that call
+# reject; it stays because a mark left on the grant there would give the
+# next turn to start, of any origin, the operator's permission.
+#
+# of the writers' own checks for a mod with no folder, no line drops
+# pruneCopies' or markRefused's. pruning runs only as the session start's
+# last step: without its check, its catch's own line reads the missing
+# folder and throws before it is said, so the hook fails at its end, and
+# the engine reports it skipped, which a passing test cannot read (probed).
+# markRefused's catch takes the missing folder before any call and returns,
+# as the check does. each such mutant passes the whole suite (measured).
+# the other writers' checks have their lines.
+#
 # a line must not delete a function's only call: the engine then refuses the
 # module (a $.state reference it can no longer list), and every test fails for
 # that alone. "old setting never carried" and "watch never settled" keep the
@@ -253,6 +358,20 @@ mkdir -p "$WORK" || exit 2
 # a /clear has two guards: the session's end cancels it, and clearRefused
 # acts only on the crossing still waiting. one guard alone keeps the
 # behaviour, so "the wait outlives the clear" drops both.
+#
+# two lines break the one class between words, and each names its own test.
+# "alternation of white space and hidden put back between words" plants the
+# alternation `(?:\s|[...])+` that the class replaced. an engine that folds
+# an alternation of one-character classes into one class runs it as the
+# class (Claude Code 2.1.318, measured), so no row and no time shows it
+# there; its test reads the patterns' source, which holds the alternation on
+# every engine. "hidden white space matched two ways between words" plants
+# white space or a run of hidden characters, `(?:\s|[...]+)+`, which neither
+# engine folds, and its test reads the row: on an engine that backtracks,
+# the match gives up on a long run of U+FEFF only at the engine's step limit,
+# which ends the search, so an imitation after the run is stored as it came
+# (2.1.317 and 2.1.318, measured). the row test catches the plain
+# alternation too, where an engine does not fold it (2.1.317, measured).
 
 MUTATIONS=$(cat "$LIST") || exit 2
 # a list with no line to run would pass while it checked nothing.
@@ -280,10 +399,6 @@ done <<<"$MUTATIONS"
 now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 start=$(now)
 
-SNAP="$WORK/snapshot"
-rm -rf "$SNAP"
-cp -R "$MOD" "$SNAP" || { echo "could not copy $MOD" >&2; exit 2; }
-
 run() { # run <dir> -> exit status of the suite; output in <dir>.out. a run
   # the guard ended leaves its reason in <dir>.ended (see ended).
   python3 -I "$GUARD" --timeout "$TIME_LIMIT" --cap "$CAP" --group-cap "$GROUP_CAP" --ended "$1.ended" \
@@ -294,38 +409,57 @@ run() { # run <dir> -> exit status of the suite; output in <dir>.out. a run
 # <dir>.ended).
 ended() { [ -s "$1.ended" ]; }
 
-# matches <i>: why line <i> is refused for its matches in the snapshot (see
-# the list's notes), or nothing. each substitution runs with /g on a copy of
-# the text in memory, which counts its matches.
-matches() {
-  local counts c many=0 none=0 n=${first[$1]}
-  # shellcheck disable=SC2016 # perl code, not the shell's
-  counts=$(E="${expr[$1]}" perl -0ne 'for my $s (split /; +(?=s\W)/, $ENV{E}) {
-      my $t = $_; my $c = eval "\$t =~ ${s}g"; die $@ if $@; print 0 + ($c || 0), "\n" }' "$SNAP/hooks/register.ts" 2>&1) ||
-    { echo "its matches could not be counted: $(tr '\n' ' ' <<<"$counts")"; return; }
+# pick <i>: the file of the snapshot's hooks/ that line <i> is applied to,
+# and whether the line is refused, for its grammar or for its matches there
+# (see the list's notes). it sets target, the file's name in hooks/, and why,
+# the refusal, or nothing. the applier counts each substitution's matches in
+# each file; a file that none of them matches counts 0 for each.
+pick() {
+  local f counts='' c many=0 none=0 n=${first[$1]} rc found=0 names=''
+  target=register.ts
+  why=
+  for f in "$SNAP"/hooks/*.ts; do
+    # the snapshot holds no link (checked above); this is defense in depth.
+    if [ -L "$f" ] || [ ! -f "$f" ]; then why="hooks/${f##*/} is not a plain file"; return; fi
+    c=$(E="${expr[$1]}" perl "$APPLY" count "$f" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 3 ]; then why=$c; return; fi
+    [ "$rc" -eq 0 ] || { why="its matches could not be counted: $(tr '\n' ' ' <<<"$c")"; return; }
+    if grep -qvx 0 <<<"$c"; then
+      found=$((found + 1)); names="${names:+$names, }${f##*/}"; target=${f##*/}; counts=$c
+    fi
+  done
+  if [ "$found" -gt 1 ]; then
+    why="its patterns match in more than one file of the module ($names), and a line is applied to one: anchor it to its one site"
+    return
+  fi
+  # with no file matched, every file's counts are 0s, one a substitution.
+  counts=${counts:-$c}
   for c in $counts; do
     if [ "$c" -gt 1 ] && [ "$c" -ne "$n" ]; then many=$c; fi
     if [ "$c" -eq 0 ]; then none=1; fi
   done
   if [ "$none" = 1 ] && [ "$(wc -l <<<"$counts")" -gt 1 ]; then
-    echo "one of its substitutions matches nothing in the unmutated file, so its copy would hold only part of the change: fix that pattern"
+    why="one of its substitutions matches nothing in the unmutated file, so its copy would hold only part of the change: fix that pattern"
   elif [ "$many" -gt 1 ] && [ "$n" -eq 0 ]; then
-    echo "its pattern matches $many times in the unmutated file, and perl changes only the first: anchor it to its one site, or mark the line [first of $many] if its first match is the one meant"
+    why="its pattern matches $many times in the unmutated file, and perl changes only the first: anchor it to its one site, or mark the line [first of $many] if its first match is the one meant"
   elif [ "$many" -gt 1 ]; then
-    echo "its pattern matches $many times in the unmutated file, not the $n its marker says: read each match again, then anchor the line or mark it [first of $many]"
+    why="its pattern matches $many times in the unmutated file, not the $n its marker says: read each match again, then anchor the line or mark it [first of $many]"
   elif [ "$n" -gt 0 ] && ! grep -qx "$n" <<<"$counts"; then
-    echo "it is marked [first of $n], but its pattern matches once: drop the marker"
+    why="it is marked [first of $n], but its pattern matches once: drop the marker"
   fi
 }
 
 # prepare <i> <dir>: <dir> becomes a copy of the snapshot with mutation <i>
-# applied. 1 = the copy could not be made; 2 = the mutation did not change
-# the file; 3 = its matches refuse it (matches says why).
+# applied to its file (pick sets target and why). 1 = the copy could not be
+# made; 2 = the mutation did not change the file; 3 = its matches refuse it
+# (why says why).
 prepare() {
   rm -rf "$2"
-  [ -z "$(matches "$1")" ] || return 3
-  cp -R "$SNAP" "$2" && perl -0pi -e "${expr[$1]}" "$2/hooks/register.ts" || return 1
-  if cmp -s "$SNAP/hooks/register.ts" "$2/hooks/register.ts"; then return 2; fi
+  pick "$1"
+  [ -z "$why" ] || return 3
+  cp -R "$SNAP" "$2" && E="${expr[$1]}" perl "$APPLY" apply "$2/hooks/$target" || return 1
+  if cmp -s "$SNAP/hooks/$target" "$2/hooks/$target"; then return 2; fi
   return 0
 }
 
@@ -355,7 +489,7 @@ score() {
   rc=$?
   if [ "$rc" -eq 1 ]; then echo "ERROR     $nm: could not prepare the mutated copy"; return 1; fi
   if [ "$rc" -eq 2 ]; then echo "ERROR     $nm: the mutation did not apply (pattern drifted from the source)"; return 1; fi
-  if [ "$rc" -eq 3 ]; then echo "ERROR     $nm: $(matches "$i")"; return 1; fi
+  if [ "$rc" -eq 3 ]; then echo "ERROR     $nm: $why"; return 1; fi
   t1=$(now)
   # the runner prints "(fail) <describe> > <test> [<time>]": the bracket keeps
   # a longer test name that starts with the expected one from counting.
@@ -407,7 +541,7 @@ fast() {
   elif [ "$rc" -eq 2 ]; then
     v="ERROR     $nm: the mutation did not apply (pattern drifted from the source)"
   elif [ "$rc" -eq 3 ]; then
-    v="ERROR     $nm: $(matches "$i")"
+    v="ERROR     $nm: $why"
   elif [ -n "${file[i]}" ]; then
     keep_only "$dir" "${file[i]}"
     t1=$(now)
@@ -452,12 +586,34 @@ if [ "$mode" = apply ]; then
   for i in $(seq 1 "$n"); do
     prepare "$i" "$WORK/m$i"
     case $? in
+      0)
+        # syntax only, of the file the line changed: unresolved plugin types
+        # and imports must not reject a mutation.
+        # failed parse logs remain only in caller-named work folders.
+        if "$MUTATION_TSC" --noCheck --noEmit --noResolve --skipLibCheck --target esnext --module esnext "$WORK/m$i/hooks/$target" >"$WORK/m$i.parse.log" 2>&1; then
+          rm -f "$WORK/m$i.parse.log"
+        else
+          diagnostic=$(awk '/error TS/ { print; exit }' "$WORK/m$i.parse.log")
+          if [ -z "$diagnostic" ] && [ "$remove_work" = 1 ]; then
+            diagnostic=$(head -n 3 "$WORK/m$i.parse.log" |tr '\n' ' ')
+            diagnostic=${diagnostic:-compiler exited without output}
+          fi
+          echo "ERROR     ${name[i]}: the mutated copy does not parse: ${diagnostic:-see $WORK/m$i.parse.log}"
+          bad=$((bad + 1))
+        fi ;;
       1) echo "ERROR     ${name[i]}: could not prepare the mutated copy"; bad=$((bad + 1)) ;;
       2) echo "ERROR     ${name[i]}: the mutation did not apply (pattern drifted from the source)"; bad=$((bad + 1)) ;;
-      3) echo "ERROR     ${name[i]}: $(matches "$i")"; bad=$((bad + 1)) ;;
+      3) echo "ERROR     ${name[i]}: $why"; bad=$((bad + 1)) ;;
     esac
+    # each copy is a whole mod: kept, a long list leaves gigabytes behind.
+    rm -rf "$WORK/m$i"
   done
-  echo "checked: $n; not applying: $bad (apply only: no suite ran; work dir: $WORK)"
+  work_note="work dir: $WORK"
+  if [ "$remove_work" = 1 ]; then
+    rm -rf "$WORK" || exit 2
+    work_note="work dir removed: $WORK"
+  fi
+  echo "checked: $n; not applying: $bad (apply only: no suite ran; $work_note)"
   [ "$bad" -eq 0 ] || exit 1
   exit 0
 fi

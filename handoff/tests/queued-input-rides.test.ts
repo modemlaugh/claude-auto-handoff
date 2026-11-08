@@ -1,6 +1,6 @@
 // input queued at the crossing: retries and messages that ride on the next turn.
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, SETTING, settingText, session, arm, begin, end, attempt, HOLD, flush, OPERATOR, prompt, settle, retries, drain, IN_FLIGHT, refuse, use, typed, LONG_LIMIT } from './harness'
+import { OWN, offElsewhere, session, arm, begin, end, attempt, HOLD, flush, OPERATOR, prompt, settle, retries, drain, IN_FLIGHT, refuse, use, typed, LONG_LIMIT } from './harness'
 import { PEER, onItsWayNow, TYPED, TYPED_DROPPED } from './queued-input-shared'
 describe('input queued at the crossing', () => {
 
@@ -112,7 +112,7 @@ describe('input queued at the crossing', () => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     const open = onItsWayNow($, seen, TYPED)
     await flush($)
     await end($, turnId)
@@ -130,7 +130,7 @@ describe('input queued at the crossing', () => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     const open = onItsWayNow($, seen, TYPED_DROPPED)
     await flush($)
     await end($, turnId)
@@ -152,7 +152,7 @@ describe('input queued at the crossing', () => {
     const turnId = await begin($)
     await arm($)
     const winner = await begin($, PEER)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     const open = onItsWayNow($, seen, TYPED)
@@ -173,7 +173,7 @@ describe('input queued at the crossing', () => {
     const turnId = await begin($)
     await arm($)
     const winner = await begin($, PEER)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     // the message timer fires while the turn it waits for runs, and leaves it.
@@ -237,7 +237,7 @@ describe('input queued at the crossing', () => {
     const seen = await session($, on)
     const turnId = await begin($)
     await arm($)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await prompt($, OPERATOR, TYPED_OVER, turnId)
     await end($, turnId)
     await flush($)
@@ -253,7 +253,7 @@ describe('input queued at the crossing', () => {
     const turnId = await begin($)
     await arm($)
     const winner = await begin($, PEER)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     await end($, turnId)
     await flush($)
     await prompt($, OPERATOR, TYPED_OVER, winner)
@@ -334,7 +334,7 @@ describe('input queued at the crossing', () => {
     await arm($)
     await end($, turnId)
     await flush($)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     const open = onItsWayNow($, seen, TYPED)
     await flush($)
     await seen.clock.advance(HOLD)

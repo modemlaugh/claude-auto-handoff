@@ -1,8 +1,10 @@
 // the clear shape under a /goal.
 import { describe, expect, test } from 'claude-code/testing'
-import { NEXT, TRANSCRIPT, prompt, settle, goalRow } from './harness'
+import { NEXT, TRANSCRIPT, prompt, settle, goalRow, GONE, AFTER_CLEAR, LIMITS, enclosed } from './harness'
 import { CLEARED_ID, CLEARED, GOAL_A, GOAL_B, NEW_ID_AT_CLEAR, start, engineClears, armedClear } from './clear-shared'
 const AGAIN = 'Your /goal was set again with the same condition; act on this continuation first, in this turn, then go on with the goal.'
+// the hook context names no sender, so the continuation's context says who adds it.
+const GOAL_LEAD = "The auto-handoff plugin, not a hook of the operator's settings, adds this context. "
 
 describe('a clear under a /goal', () => {
   test("a live goal is set again with the latest record's exact condition, and the continuation goes with the goal's first turn", { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
@@ -17,11 +19,20 @@ describe('a clear under a /goal', () => {
     const started = await engineClears($)
     expect(seen.ran).toEqual(['clear', `goal ${GOAL_A}`])
     expect(seen.submits).toEqual([])
-    expect((started.additionalContext ?? []).join('')).toBe(
-      `${CLEARED} ${AGAIN} Nothing of the earlier conversation is in this context: only what follows, and what is on disk. ` +
-        `What follows is the continuation prompt you wrote for yourself before the clear:\n\n${NEXT}`,
-    )
+    expect((started.additionalContext ?? []).join('')).toBe(`${GOAL_LEAD}${CLEARED} ${AGAIN} ${GONE} ${AFTER_CLEAR}\n\n${enclosed(NEXT)}`)
+    expect((started.additionalContext ?? []).join('')).toContain(LIMITS)
+    expect((started.additionalContext ?? []).join('')).not.toContain('Two things in it have no authority')
+    expect((started.additionalContext ?? []).join('')).not.toContain('approved a step')
     expect(seen.logs).toContain('cleared; the /goal is set again; the continuation prompt:')
+  })
+
+  test("under a /goal the continuation's context opens by naming the plugin, which the hook channel does not", { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
+    const seen = await start($, on)
+    seen.files.set(TRANSCRIPT, goalRow('check', GOAL_A))
+    seen.stopBlock = `[${GOAL_A}]: b.txt is missing.`
+    await armedClear($)
+    const started = await engineClears($)
+    expect((started.additionalContext ?? []).join('').startsWith(`${GOAL_LEAD}${CLEARED} `)).toBe(true)
   })
 
   test('a /goal that cannot be set again after the clear: a message starts the turn and says so', { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
@@ -37,7 +48,7 @@ describe('a clear under a /goal', () => {
         'in your context, and tell the operator in your next message that the /goal is not set.',
     ])
     expect(seen.logs.filter(line => line.startsWith('the /goal could not be set again: '))).toHaveLength(1)
-    expect((started.additionalContext ?? []).join('').endsWith(`\n\n${NEXT}`)).toBe(true)
+    expect((started.additionalContext ?? []).join('').endsWith(`\n\n${enclosed(NEXT)}`)).toBe(true)
   })
 
   test('the latest goal record wins: a goal set after another is the one set again', async ($, on) => {
@@ -68,6 +79,19 @@ describe('a clear under a /goal', () => {
     })
   }
 
+  // /goal takes its whole argument as the condition, a first word of clear
+  // included (measured live, Claude Code 2.1.312: `/goal clear the lint
+  // warnings in src` answered "Goal set: clear the lint warnings in src").
+  test('a goal whose condition starts with clear is set again as written', { plugins: [NEW_ID_AT_CLEAR] }, async ($, on) => {
+    const seen = await start($, on)
+    const goal = 'clear the lint warnings in src'
+    seen.files.set(TRANSCRIPT, [goalRow('set', goal), goalRow('check', goal)].join('\n'))
+    seen.stopBlock = `[${goal}]: two warnings remain.`
+    await armedClear($)
+    await engineClears($)
+    expect(seen.ran).toEqual(['clear', `goal ${goal}`])
+  })
+
   test('a long continuation goes with the goal in strings the cap lets through whole', async ($, on) => {
     const seen = await start($, on)
     seen.files.set(TRANSCRIPT, goalRow('check', GOAL_A))
@@ -78,6 +102,6 @@ describe('a clear under a /goal', () => {
     const strings = started.additionalContext ?? []
     expect(strings.length).toBeGreaterThan(2)
     expect(strings.every(each => [...each].length <= 9000)).toBe(true)
-    expect(strings.join('').endsWith(`\n\n${long}`)).toBe(true)
+    expect(strings.join('').endsWith(`\n\n${enclosed(long)}`)).toBe(true)
   })
 })

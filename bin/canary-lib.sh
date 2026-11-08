@@ -57,6 +57,58 @@ canary_setup() {
     mod="$WORK/src/handoff"
   fi
   [ -f "$mod/hooks/register.ts" ] || { echo "no mod at $mod" >&2; exit 2; }
+  repo_before=$(repo_state) || { echo "could not read the checkouts of $REPO" >&2; exit 2; }
+}
+
+# the checkouts a stray write of the session could land in: the one the
+# canary runs from, and the repository's main checkout (a wrongly joined path
+# once put a file there while the canary ran elsewhere).
+repo_checkouts() {
+  {
+    printf '%s\n' "$REPO"
+    git -C "$REPO" worktree list --porcelain |awk '/^worktree /{ print substr($0, 10); exit }'
+  } |while IFS= read -r c; do (cd "$c" && pwd -P); done |sort -u
+}
+
+# repo_state — each changed, untracked or ignored file of those checkouts,
+# one per line with its content's hash, leaving out the run's own work
+# folder (a CANARY_TMP inside a checkout). git's -z form gives each name as
+# it is, where the line form quotes a name with a space or another special
+# character in it; a rename or a copy gives its source name as the next
+# entry, which is read past.
+repo_state() {
+  local c entry path abs work
+  work=$(cd "$WORK" && pwd -P) || return 1
+  repo_checkouts |while IFS= read -r c; do
+    git -C "$c" status --porcelain -z --untracked-files=all --ignored=matching |while IFS= read -r -d '' entry; do
+      case "${entry:0:2}" in R? | C? | ?R | ?C) IFS= read -r -d '' _ ;; esac
+      path=${entry:3}
+      abs="$c/$path"
+      case "$abs" in "$work" | "$work"/*) continue ;; esac
+      printf '%s %q %s\n' "$c" "$entry" "$(git hash-object -- "$abs" 2>/dev/null || echo -)"
+    done
+  done
+}
+
+# repo_unchanged — returns 1, with the paths, when a checkout of the
+# repository changed during the run: the session wrote outside its project.
+repo_unchanged() {
+  local now
+  now=$(repo_state)
+  [ "$now" = "$repo_before" ] && return 0
+  say "FAIL: the session wrote outside its project: a checkout of this repository changed during the run:"
+  diff <(printf '%s\n' "$repo_before") <(printf '%s\n' "$now") |grep '^[<>]'
+  return 1
+}
+
+# write_rules — the --allowedTools rules that let the session write in its
+# project and nowhere else: an Edit rule by the project's absolute path
+# (claude code matches the Write tool by Edit rules), and by its spelling
+# without /private on macOS, where /var and /tmp are links into /private.
+write_rules() {
+  local rules="'Edit(/$proj/**)'"
+  case "$proj" in /private/var/* | /private/tmp/*) rules="$rules 'Edit(/${proj#/private}/**)'" ;; esac
+  printf '%s' "$rules"
 }
 
 # scratch_project <what it is for> [<a mod>] — the project: a scratch git
@@ -122,9 +174,11 @@ reach_prompt() {
 # a permission prompt, as claude code 2.1.301 draws one. the dialog takes the
 # prompt box's place at the foot of the pane, so the pane's last line is the
 # dialog's own ("Esc to cancel"); above it, its question on a line of its own
-# ("Do you want to proceed?", or "Do you want to allow ...?"), and under the
-# question a Yes option (after the "❯" that marks the chosen option, and its
-# number, when the dialog shows them). a pane with no dialog ends with the
+# ("Do you want to proceed?", or "Do you want to allow ...?"; for a file
+# tool, "Do you want to create <file>?", or overwrite, write to, or make this
+# edit to, the Write form as 2.1.319 draws it), and under the question a Yes
+# option (after the "❯" that marks the chosen option, and its number, when
+# the dialog shows them). a pane with no dialog ends with the
 # prompt box and its mode line, so the model's sentences that name those
 # words are no prompt, in any order; nor is a dialog of another kind that
 # asks another question or offers no Yes. the question and the Yes need not
@@ -134,7 +188,7 @@ reach_prompt() {
 prompted() {
   echo "$1" |awk '
     NF { last = $0 }
-    /^ *Do you want to (proceed|allow [^?]*)\? *$/ { asked = 1; next }
+    /^ *Do you want to (proceed|(allow|create|overwrite|write to|make this edit to) [^?]*)\? *$/ { asked = 1; next }
     asked && /^ *(❯ *)?([0-9]+\. *)?Yes([ ,]|$)/ { yes = 1 }
     END { exit !(yes && last ~ /Esc to cancel/) }'
 }

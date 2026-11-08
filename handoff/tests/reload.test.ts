@@ -5,8 +5,8 @@
 import { describe, expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import {
-  OWN, HEADER, NEXT, OPERATOR, PRESENTATION, SELF, SETTING, IN_FLIGHT, settingText, session, arm, attempt, begin, end, flush,
-  prompt, refuse, refusals, retries, settle, drain, acrossReload,
+  OWN, HEADER, HOLD, NEXT, OPERATOR, PRESENTATION, SELF, IN_FLIGHT, ROOT, REPO_DOWN, offElsewhere, session, arm, attempt, begin, end, flush,
+  prompt, refuse, refusals, retries, settle, drain, acrossReload, switchLine, beside,
 } from './harness'
 import type { Seen } from './harness'
 import { CLEARED, start, armedClear, engineClears, fallbacks } from './clear-shared'
@@ -16,6 +16,13 @@ import { PEER, CONTINUATION, TYPED } from './queued-input-shared'
 const WAITS = 'the continuation was refused: blocked in the test; sending it again in 30 seconds (2 of 10).'
 const CANCELLED = 'Your handoff was cancelled'
 const LATE_CLEAR = 'the /clear the mod asked for came after it compacted instead, so it does not run: it would take that conversation away.'
+// claude code's own worktrees live inside the main checkout.
+const WORKTREE = `${ROOT}/.claude/worktrees/feature`
+// the handoff an owed record keeps, to send its continuation with.
+const KEPT_HANDOFF = { retentionHint: 'keep the plan', continuationPrompt: NEXT, shape: 'compact', by: 'claude', turnId: 'turn-1', copy: null }
+// what the reload says of a continuation on its way, in a record of the
+// older shape that keeps no handoff to send it with.
+const RELOADED_OWED = 'the plugin reloaded while the continuation was on its way; the next input carries it.'
 
 describe('a reload of the mod', () => {
   acrossReload(
@@ -54,10 +61,18 @@ describe('a reload of the mod', () => {
       await seen.clock.advance(30_000)
       await settle($, () => seen.submits.length > 0)
       expect(seen.submits).toEqual([CONTINUATION])
+      // the resend went, so its wait is not kept: a reload finds none of it
+      // to arm again.
+      expect(kept.state.get('auto-handoff/resend/')?.value ?? null).toBe(null)
       return seen
     },
     async ($, on, kept) => {
       const seen = await session($, on, { kept })
+      // the copy entered; its turn starts after the reload, as live a copy's
+      // turn follows its entry, and that turn's start ends the record. the
+      // reload gave the record back (whether the copy entered went with the
+      // old module), so it must not be sent again once its turn has started.
+      await end($, await begin($, CONTINUATION))
       await drain(seen)
       expect(seen.submits).toEqual([])
     },
@@ -112,7 +127,7 @@ describe('a reload of the mod', () => {
       const turnId = await begin($)
       await arm($)
       const winner = await begin($, PEER)
-      seen.files.set(SETTING, settingText(false))
+      offElsewhere(seen)
       await end($, turnId)
       await flush($)
       await end($, winner)
@@ -347,7 +362,7 @@ describe('a reload of the mod', () => {
       const seen = await session($, on, { kept })
       // the prompt's row is stored once it is through the hooks beneath.
       await prompt($, OPERATOR, TYPED)
-      expect(seen.rows.find(row => row.startsWith(TYPED))).toContain(NEXT)
+      expect(beside(seen, TYPED)).toContain(NEXT)
       await drain(seen)
       expect(seen.submits).toEqual([])
     },
@@ -370,6 +385,125 @@ describe('a reload of the mod', () => {
       await drain(seen)
       expect(seen.submits).toEqual([])
       expect(seen.compacts).toEqual([])
+    },
+  )
+
+  // the project root is kept in a module variable for the session, and a
+  // reload drops it: the first call that needs it reads it again, and keeps
+  // it. a file tool's call is live before the session start after the
+  // reload, and a Write through a link in the project that leads nowhere
+  // needs the root; a repository lookup that fails at the session start
+  // then leaves that root in place.
+  acrossReload(
+    'a reload drops the pinned project root: the first call after it that needs the root reads it again, and keeps it',
+    { plugins: [REPO_DOWN] },
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept, worktree: WORKTREE, off: true })
+      expect(await switchLine($)).toContain('Auto-handoff is OFF')
+      return seen
+    },
+    async ($, on, kept) => {
+      await session($, on, {
+        kept,
+        worktree: WORKTREE,
+        links: { [`${ROOT}/docs/notes.json`]: '/elsewhere/gone.json' },
+        beforeStart: async () => {
+          const written = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/docs/notes.json`, content: 'x\n' })
+          expect(written.deny).toBeDefined()
+          kept.files.set(`${ROOT}/REPO_DOWN`, '')
+        },
+      })
+      expect(await switchLine($)).toContain('Auto-handoff is OFF')
+    },
+  )
+
+  // a continuation the old module left held by its own copy, with no input on
+  // its way kept for it: a resent copy waits beneath the mod (a slow hook),
+  // holding the record, when the module goes. the reload makes it owed again,
+  // and the handoff the record keeps (written when the handoff crossed) sends
+  // it a hold's wait later.
+  acrossReload(
+    "a continuation its own copy held when the module went, with no input kept on its way, goes a hold's wait after the reload",
+    {},
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      const turnId = await begin($)
+      await arm($)
+      seen.refuse = 2
+      await end($, turnId)
+      await settle($, () => seen.drops.length === 2)
+      seen.gates.set(CONTINUATION, new Promise<void>(() => {}))
+      await seen.clock.advance(30_000)
+      await flush($)
+      return seen
+    },
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      // the resend is kept, with the count of failures so far, so a second
+      // reload within the wait arms it again: by then the record is owed, so
+      // that reload gives nothing back to send.
+      const wait = kept.state.get('auto-handoff/resend/')?.value as { text?: string; count?: number; due?: number; held?: unknown } | null | undefined
+      expect(wait?.text).toBe(CONTINUATION)
+      expect(wait?.count).toBe(2)
+      expect(wait?.due).toBe((kept.now ?? 0) + HOLD)
+      expect(wait?.held).toBeDefined()
+      seen.gates.delete(CONTINUATION)
+      await seen.clock.advance(HOLD - 1)
+      await flush($)
+      expect(seen.submits).toEqual([])
+      await seen.clock.advance(1)
+      await drain(seen)
+      expect(seen.submits).toEqual([CONTINUATION])
+      expect(seen.logs).not.toContain(RELOADED_OWED)
+    },
+  )
+
+  // the same for a prompt's claim, in a record as the old module left it.
+  acrossReload(
+    "a continuation a prompt's claim held when the module went, with no input kept on its way, goes a hold's wait after the reload",
+    {},
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      kept.state.set('auto-handoff/owed/', {
+        value: { text: CONTINUATION, isCompacted: true, isGiven: true, isClaimed: true, copy: null, held: KEPT_HANDOFF },
+        version: 3,
+      })
+      return seen
+    },
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      await seen.clock.advance(HOLD - 1)
+      await flush($)
+      expect(seen.submits).toEqual([])
+      await seen.clock.advance(1)
+      await drain(seen)
+      expect(seen.submits).toEqual([CONTINUATION])
+      expect(seen.logs).not.toContain(RELOADED_OWED)
+    },
+  )
+
+  // the same in a record of the older shape, which keeps no handoff: nothing
+  // can send it, so it is shown, with one line, and the next input carries it.
+  acrossReload(
+    'a continuation its own copy held when the module went, in a record that keeps no handoff, is shown with one line after the reload, and the next input carries it',
+    {},
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      kept.state.set('auto-handoff/owed/', {
+        value: { text: CONTINUATION, isCompacted: true, isGiven: true, isSent: true, copy: null },
+        version: 3,
+      })
+      return seen
+    },
+    async ($, on, kept) => {
+      const seen = await session($, on, { kept })
+      await seen.clock.advance(HOLD)
+      await drain(seen)
+      expect(seen.submits).toEqual([])
+      expect(seen.logs.filter(line => line === RELOADED_OWED)).toHaveLength(1)
+      expect(seen.logs.some(line => line.includes(NEXT))).toBe(true)
+      await prompt($, OPERATOR, TYPED)
+      expect(beside(seen, TYPED)).toContain(NEXT)
     },
   )
 })

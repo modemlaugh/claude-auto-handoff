@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { OWN, HINT, NEXT, SETTING, GOAL, SET_ASIDE, settingText, session, arm, begin, end, flush, settle, retries, drain, IN_FLIGHT, refuse, refusals, use, stop, typed, command } from './harness'
+import { OWN, HINT, NEXT, GOAL, SET_ASIDE, TRANSCRIPT, goalRow, offElsewhere, session, arm, begin, end, flush, settle, retries, drain, IN_FLIGHT, refuse, refusals, use, stop, typed, command } from './harness'
 import { PEER, HELD, CONTINUATION, SECOND, lose } from './queued-input-shared'
 // input queued as the arming turn ends is dequeued at that real turn
 // end, ahead of the crossing's compaction, and starts a turn ("a turn is in
@@ -121,7 +121,7 @@ describe('input queued at the crossing', () => {
   test("claude's own handoff held for the turn that won stays claude's: found off there, a re-arm is denied", { plugins: [IN_FLIGHT] }, async ($, on) => {
     const seen = await session($, on)
     const winner = await lose($, seen)
-    seen.files.set(SETTING, settingText(false))
+    offElsewhere(seen)
     expect((await command($, 'status')).text).toContain('A handoff is armed')
     expect((await arm($, { continuation_prompt: SECOND })).deny).toContain('Auto-handoff is off')
     await end($, winner)
@@ -151,6 +151,7 @@ describe('input queued at the crossing', () => {
   test("under /goal, the end of the turn that won sets the goal's check aside, so the handoff crosses there", { plugins: [IN_FLIGHT] }, async ($, on) => {
     const seen = await session($, on)
     seen.stopBlock = GOAL
+    seen.files.set(TRANSCRIPT, goalRow('set', 'a.txt and b.txt exist in this folder'))
     const winner = await lose($, seen)
     const ended = await stop($)
     expect(ended.block).toBeUndefined()
