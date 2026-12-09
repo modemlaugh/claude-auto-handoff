@@ -476,8 +476,8 @@ Claude follows these steps:
    can change it), into the configuration folder that step 1 read
    (`~/.claude` as the usual case), and check its SHA-256. Write
    `<that folder>` out in full: a `~` inside the check's quotes is not
-   expanded. While the repository is private, its raw URL answers 404, and
-   `gh`, with the operator's GitHub sign-in, gets the file instead:
+   expanded. Fetch the file with `curl`; the fallback uses `gh` with a
+   GitHub sign-in if the raw fetch fails:
    `curl -fsSL -o <that folder>/statusline.example.sh https://raw.githubusercontent.com/modemlaugh/claude-auto-handoff/main/examples/statusline.sh || gh api -H 'Accept: application/vnd.github.raw+json' repos/modemlaugh/claude-auto-handoff/contents/examples/statusline.sh > <that folder>/statusline.example.sh`,
    then `echo "ad12b85f282112e8814bb5cf09f3fc369ab2b8e88060aa757330cc90c37fcd0a  <that folder>/statusline.example.sh" | shasum -a 256 -c`,
    which must print `OK`; if it does not, stop and tell the operator. Then
@@ -492,8 +492,7 @@ Claude follows these steps:
    ask before editing.
 3. If there is no `statusLine` setting, get the example as its bytes into
    the configuration folder that step 1 read as `statusline.sh`, and check
-   its SHA-256, as step 2 does (`<that folder>` written out in full, and
-   `gh` while the repository is private):
+   its SHA-256, as step 2 does (`<that folder>` written out in full):
    `curl -fsSL -o <that folder>/statusline.sh https://raw.githubusercontent.com/modemlaugh/claude-auto-handoff/main/examples/statusline.sh || gh api -H 'Accept: application/vnd.github.raw+json' repos/modemlaugh/claude-auto-handoff/contents/examples/statusline.sh > <that folder>/statusline.sh`,
    then `echo "ad12b85f282112e8814bb5cf09f3fc369ab2b8e88060aa757330cc90c37fcd0a  <that folder>/statusline.sh" | shasum -a 256 -c`,
    which must print `OK`; if it does not, delete the file, stop and tell the
@@ -695,9 +694,10 @@ the check that watches each one.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). In short: open an issue first. A
-pull request is welcome as a concrete proposal; it is not merged in place,
-and its change lands in the next release with you credited.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Open an issue before writing code
+for a feature. A pull request is a proposal that the maintainer reads in
+full and may merge after the full checks. A change on `main` reaches users
+on `stable` only at a release, with you credited.
 
 ## Security
 

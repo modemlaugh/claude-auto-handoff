@@ -76,11 +76,10 @@ echo "${CLAUDE_CONFIG_DIR:-unset}"
 - A move from a link install ("Run the move", step 2) fetches its script
   with `curl`, and so do the README's status-line steps. If `curl` is
   missing, tell the operator, and ask them to install it before such a
-  job; another job goes on without it. While the repository is private,
-  those fetches also need `gh`, signed in to GitHub: before such a job,
-  run `gh auth status`, and if `gh` is missing or shows no sign-in, ask the
-  operator to install it, or to sign in with `gh auth login` in a terminal
-  of their own.
+  job; another job goes on without it. The fetch commands have a `gh`
+  fallback, which needs a GitHub sign-in if used. The public URLs need no
+  sign-in. If a fetch fails, check the URL and the network before using
+  the fallback.
 - If `claude` is not on the PATH (a session started from an IDE or the
   desktop app may have none), stop and ask the operator to run this
   procedure from a session started in a terminal: the steps below need the
@@ -176,10 +175,6 @@ decides where to start:
    claude plugin marketplace add modemlaugh/claude-auto-handoff
    claude plugin install auto-handoff@claude-auto-handoff
    ```
-
-   While the repository is private, the first command needs GitHub access.
-   If it fails on authentication, ask the operator to sign in with
-   `gh auth login` in a terminal of their own, then try again.
 
    **Check:** `claude plugin list` lists `auto-handoff@claude-auto-handoff`
    with the scope you chose, and with the newest version in the
@@ -294,10 +289,9 @@ goes on at "Check the move".
    another account with a script of its own, before the operator runs the
    file or runs it again. Never write the script out from the text you
    read: a page reader can change it, and a copy checked against that same
-   text proves nothing. Run this: it fetches the guide (with `gh` and the
-   operator's GitHub sign-in while the repository is private, as
-   "Marketplace install" says), cuts the script out of it, and checks the
-   copy's SHA-256:
+   text proves nothing. Run this: it fetches the public guide, cuts the
+   script out of it, and checks the copy's SHA-256. If the raw fetch fails,
+   the fallback uses `gh` with a GitHub sign-in:
 
    ```
    d=$(mktemp -d ~/.claude/auto-handoff-move.XXXXXX) &&
@@ -398,9 +392,10 @@ goes on at "Check the move".
      store again, or, if the marketplace install's records file changed
      too, stops and names both, as above. Then go on with INSTALL.md in
      https://github.com/modemlaugh/claude-auto-handoff at "Check the move".
-     When the output names `gh auth status` as the next check, the operator first
-     signs in with `gh auth login`, as "Marketplace install" says for the
-     private repository.
+     If the output names `gh auth status` as the next check, first check
+     the repository URL and network access: this repository is public and
+     needs no sign-in. The script can suggest authentication after an
+     install fails; signing in does not correct a wrong URL.
 
 The script:
 
