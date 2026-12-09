@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-checks — the checks that a pull request, and each new Claude Code
 # version, must pass, in one script that the workflow in
-# ci/workflows/checks.yml runs. before each step it prints "STEP <name>". on
+# .github/workflows/checks.yml runs. before each step it prints "STEP <name>". on
 # the first failure it prints "FAILED STEP: <name>" on stderr, writes <name>
 # to the file CI_FAILED_STEP_FILE names (one line, replacing what the file
 # held; only when that is set) and exits 1. the step names are an interface:

@@ -2,9 +2,9 @@
 id: F-041
 trust-boundary: Continuous integration
 status: accepted
-anchor-file: ci/workflows/checks.yml
+anchor-file: .github/workflows/checks.yml
 anchor-function: -
-anchor-line: # this file waits under ci/workflows/ and does nothing there. activation
+anchor-line: # github runs this file from .github/workflows/.
 links: docs/threat-model.md, "Risks that are not remediated"
 ---
 

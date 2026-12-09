@@ -423,7 +423,7 @@ stranger's pull request with secrets.
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: workflow activation; version lists; pricing page; failure reports
-Files: `ci/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`
 
 #### Status line
 
@@ -1016,14 +1016,14 @@ Checked by: `bin/test-privacy-gate.sh` (the clean-push cases inspect the reader'
 
 Workflows do nothing under ci/workflows/. Activation must keep stranger code away from secrets and live canaries and evals.
 
-Where: `ci/workflows/checks.yml`, `ci/workflows/new-claude-code.yml` (headers and permissions)
+Where: `.github/workflows/checks.yml`, `.github/workflows/new-claude-code.yml` (headers and permissions)
 Checked by: `bin/test-ci-checks.sh`; nothing proves compliance with a future activation
 
 #### CI input handling
 
 The CI scripts validate version arguments, put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax.
 
-Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `ci/workflows/`
+Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
 Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
 
 #### Status data validation

@@ -1,5 +1,4 @@
-# this file waits under ci/workflows/ and does nothing there. activation
-# moves it to .github/workflows/ and updates release/published-paths.txt.
+# github runs this file from .github/workflows/.
 # every event runs the everyday checks, including label and manual runs:
 # no conditional skip can replace a failed required check with a skipped
 # check of the same name. full-suite adds work; it never removes that work.

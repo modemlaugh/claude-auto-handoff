@@ -62,12 +62,12 @@ docs/diagrams/threat-model-zone-check-environment.svg
 docs/diagrams/threat-model-zone-published-repository.svg
 bin/ci-checks.sh
 bin/test-ci-checks.sh
-ci/workflows/checks.yml
+.github/workflows/checks.yml
 bin/ci-version-gate.sh
 bin/test-ci-version-gate.sh
 bin/ci-report-failure.sh
 bin/test-ci-report-failure.sh
 bin/ci-check-prices.sh
 bin/test-ci-check-prices.sh
-ci/workflows/new-claude-code.yml
+.github/workflows/new-claude-code.yml
 release/published-paths.txt

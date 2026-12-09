@@ -4,11 +4,7 @@
 # and runs bin/ci-checks.sh with the mutation gate. a failing step opens one
 # public issue that names the version and the step. on every run, whatever it
 # decides about the version, a second job checks that the plugin can still
-# read the pricing page. this file waits under ci/workflows/ and does nothing
-# there: GitHub runs only the files under .github/workflows/, so whoever turns
-# hosted runs on moves it (git mv ci/workflows/new-claude-code.yml
-# .github/workflows/new-claude-code.yml) and its line in
-# release/published-paths.txt.
+# read the pricing page. github runs this file from .github/workflows/.
 #
 # the record of what ran is the Actions cache, one entry per version: the
 # key ci-passed-<version> after a pass, and ci-failed-<version>-<commit> after
