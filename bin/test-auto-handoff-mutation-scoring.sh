@@ -224,11 +224,13 @@ EOF
 chmod +x "$WORK/stub/mktemp"
 
 # score <name> <mutation lines> [<argument>...] — runs the script on the
-# fixture, with MUTATION_JOBS=$JOBS when JOBS is set; output in
-# $WORK/<name>.out, exit status in $code, the stub's log in $WORK/<name>.stub.
-# a gate that hangs (a pool that never frees a place) is stopped after 60 s
-# (exit 124) and fails the case, rather than hanging the suite.
+# fixture, with MUTATION_JOBS=$JOBS when JOBS is set, by the bash that
+# GATE_BASH names; output in $WORK/<name>.out, exit status in $code, the
+# stub's log in $WORK/<name>.stub. a gate that hangs (a pool that never frees
+# a place) is stopped after 60 s (exit 124) and fails the case, rather than
+# hanging the suite.
 JOBS=
+GATE_BASH=bash
 score() {
   local name=$1 lines=$2
   local work_env=("MUTATION_TMP=$WORK/$name.work")
@@ -241,7 +243,7 @@ score() {
   mkdir -p "$WORK/$name.stub"
   timeout 60 env "${work_env[@]}" ${JOBS:+"MUTATION_JOBS=$JOBS"} PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/$name.stub" \
     STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/mod" \
-    AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" bash "$MUTS" "$@" >"$WORK/$name.out" 2>&1
+    AUTO_HANDOFF_MUTATIONS="$WORK/$name.list" "$GATE_BASH" "$MUTS" "$@" >"$WORK/$name.out" 2>&1
   code=$?
 }
 
@@ -757,6 +759,17 @@ fi
 exits "  a module holding a link is a setup error" 2
 expect "  the gate names the link" linkwrite "the module holds a link or a special file, which the gate does not follow: hooks/victim.ts"
 copied "  no copy is made" linkwrite m1 no
+# the same, with the gate run by /bin/bash. on macOS that is bash 3.2, which
+# reads a / inside a quoted ${x//"$SNAP/"/} pattern as the separator, so a
+# prefix strip written that way named //hooks/victim.ts. where /bin/bash is
+# a later bash (Linux), this case runs as the one above.
+if [ -x /bin/bash ]; then
+  GATE_BASH=/bin/bash
+  score linkwrite32 'through a link|suite > guard one|s/CANARYWORD/CANARYWORD planted/' --apply-only
+  GATE_BASH=bash
+  exits "a module holding a link is a setup error under /bin/bash (bash $(/bin/bash -c 'echo "$BASH_VERSION"'))" 2
+  expect "  and the gate names the link by its path in the module" linkwrite32 "the module holds a link or a special file, which the gate does not follow: hooks/victim.ts"
+fi
 rm -f "$WORK/mod/hooks/victim.ts"
 mkfifo "$WORK/outside/fifo"
 ln -s "$WORK/outside/fifo" "$WORK/mod/hooks/pipe.ts"
@@ -799,6 +812,18 @@ exits "a module whose own list is a link is a setup error" 2
 expect "  the gate names the list, and reads nothing through it" linklist "the module holds a link or a special file, which the gate does not follow: tests/mutations.txt"
 rm "$WORK/mod/tests/mutations.txt"
 mv "$WORK/outside/list.saved" "$WORK/mod/tests/mutations.txt"
+# a module that is itself a link: its snapshot is a link too, and the gate
+# names the module by the path it was given. the link's name shares no
+# prefix with the work folder, whose snapshot the gate would name instead.
+ln -s "$WORK/mod" "$WORK/linked-module"
+printf '%s\n' 'whole|suite > guard one|s/none/caught/' >"$WORK/modlink.list"
+mkdir -p "$WORK/modlink.stub"
+timeout 60 env PATH="$WORK/stub:$PATH" STUB_STATE="$WORK/modlink.stub" STUB_MOD="$WORK/mod" AUTO_HANDOFF_MOD="$WORK/linked-module" \
+  AUTO_HANDOFF_MUTATIONS="$WORK/modlink.list" MUTATION_TMP="$WORK/modlink.work" bash "$MUTS" --apply-only >"$WORK/modlink.out" 2>&1
+code=$?
+exits "a module that is itself a link is a setup error" 2
+expect "  the gate names it by the path it was given" modlink "the module holds a link or a special file, which the gate does not follow: $WORK/linked-module"
+rm "$WORK/linked-module"
 mark none
 # the applier alone, as defense in depth: it reads and writes a plain file
 # only, so a link handed to it is refused and its target left as it was, and

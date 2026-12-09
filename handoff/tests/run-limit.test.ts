@@ -8,7 +8,9 @@ import { NEW_ID_AT_CLEAR, start, engineClears } from './clear-shared'
 const IDLE_ASK = 'auto-handoff: this session has been idle long enough'
 const RUN_DENIED =
   "Since the operator's last input, 3 of your handoffs each freed little room. " +
-  'Do not hand off again now: keep working, and tell the operator in your next message.'
+  "The mod refuses each handoff of your own, other than one its idle request asks for, until the operator's next " +
+  'input or a /handoff: start no handoff steps of your own until then, keep working, and tell the operator in your ' +
+  'next message.'
 
 // a turn that arms claude's own compaction and ends, and the continuation's way.
 async function compactRound($: Engine, seen: Seen) {
@@ -77,6 +79,31 @@ describe('a run of handoffs', () => {
     expect((await arm($)).deny).toBe(RUN_DENIED)
     await command($, 'status')
     expect((await arm($)).deny).toBeUndefined()
+  })
+
+  // the clear carries the run past the clear's reset of the session's
+  // state. the operator's word that comes after the clear's turn end read
+  // the run, and before the engine runs the /clear, ends the run: the clear
+  // does not bring the old count back. a command typed over a turn can come
+  // while the mod's turn-end hook is still at work (measured live for a
+  // /handoff); here it comes once that hook has returned, which is the same
+  // to a count read once.
+  test("the operator's /auto-handoff command while a clear waits to run ends the run, and the clear does not bring it back", { plugins: [NEW_ID_AT_CLEAR], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const seen = await start($, on)
+    for (let round = 0; round < 2; round++) await compactRound($, seen)
+    seen.clear = 'hangs'
+    const turnId = await begin($, seen.submits.at(-1) ?? '')
+    expect((await arm($, { shape: 'clear' })).deny).toBeUndefined()
+    await turnEnd($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.ran).toEqual(['clear'])
+    await command($, 'status')
+    // the engine runs the mod's queued /clear.
+    await seen.finishClear()
+    expect(seen.ends).toEqual(['clear'])
+    await begin($, seen.submits.at(-1) ?? '')
+    expect((await arm($, { shape: 'clear' })).deny).toBeUndefined()
   })
 
   test("another sender's prompt does not end the run", { timeoutMs: LONG_LIMIT }, async ($, on) => {

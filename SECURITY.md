@@ -39,9 +39,10 @@ In scope:
   `hooks/calibration.ts`, which it imports), the handoff skill (`SKILL.md`), and the files the plugin writes (its folder,
   `~/.claude/auto-handoff/` or `auto-handoff/` in `CLAUDE_CONFIG_DIR`, and
   its store under `~/.claude/plugins/store/`);
-- what a repository you clone, content Claude reads, another Claude
-  session, another plugin or another account on the same machine can make
-  the plugin do;
+- what a repository you clone, content Claude reads, another Claude session
+  or another account on the same machine can make the plugin do. Text that
+  another plugin shows to Claude counts as content Claude reads, and input
+  that another plugin sends is checked like any other sender's;
 - `INSTALL.md` and the scripts in `bin/`, as users and contributors run
   them.
 
@@ -49,9 +50,10 @@ Out of scope:
 
 - bugs in Claude Code itself (report them to Anthropic), unless the plugin
   relies on behavior Claude Code does not promise;
-- an attacker who can already run code as your user;
+- an attacker who can already run code as your user, such as another plugin
+  you installed;
 - the network path to the pricing page the plugin fetches.
 
 [docs/threat-model.md](docs/threat-model.md) says what the plugin can do,
-which attackers it defends against, the risks it accepts and why, and the
-risk that remains from prompt injection across a handoff.
+which attackers it defends against, its trust boundaries, threats and security
+controls, and the known risks that are not remediated.

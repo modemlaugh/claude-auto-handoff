@@ -175,6 +175,13 @@ export type GoalPath = {
 // aside, let another hook's block through, or saw no block.
 export type StopSeen = 'dropped' | 'passed' | 'none'
 
+// why the mod let a block through at a turn end with no background work
+// running: the live /goal's own check, whose condition is not in the shape
+// the mod sets aside ('own'), or a block it could not tell from the goal's
+// check, as the goal's state could not be read from the transcript
+// ('unread').
+export type GoalPassed = 'own' | 'unread'
+
 // what the mod saw at the turn ends of the turn that armed a handoff, from
 // its first arm to its end.
 export type GoalWatch = {
@@ -187,6 +194,9 @@ export type GoalWatch = {
   last: StopSeen | null
   // the start of the block the mod let through at the last turn end.
   passed: string | null
+  // why that block passed, where the mod knows it is no change in Claude
+  // Code; absent for any other block.
+  passedAs?: GoalPassed
   // the last turn end had no background work running, so a /goal checked there.
   isQuiet: boolean
   // input was delivered into the turn after the last turn end.

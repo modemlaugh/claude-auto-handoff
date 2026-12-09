@@ -7,6 +7,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import { ROOT, session, command, begin, end, flush, request, settle, switchLine } from './harness'
 import { CALIBRATION, SEEDED, seeded, handOff, stored } from './calibrate-shared'
+import { LOG_FOLD_SOURCE } from '../hooks/register'
 
 const URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
 const DAY = 86_400_000
@@ -227,5 +228,21 @@ describe('auto calibration when the store or the pricing page fails', () => {
     await command($, 'context-target 300K')
     expect(performance.now() - started).toBeLessThan(1_000)
     expect(seen.logs.some(line => line.includes(`x${' '.repeat(100_000)}y`))).toBe(true)
+  })
+
+  // the test above times the fold on the engine the suite runs on, and the
+  // engine of Claude Code 2.1.339 runs \s*\n\s*, which an engine that
+  // backtracks reads in the square of a run's length, in linear time. so
+  // this test reads the pattern's shape, which no engine changes. the shape
+  // that reads each character once: one class (\s, \S, \d, \D, \w, \W, or
+  // one in brackets) under one greedy +, with nothing before or after it. a
+  // try that starts on the class takes the whole run and is done, since
+  // nothing after the run can fail and send the engine back into it; a try
+  // that starts anywhere else fails at its first character. a pattern with
+  // more in it (a newline it needs inside the run, a second quantifier) can
+  // fail after the run, and an engine that backtracks then gives the run
+  // back a character at a time and tries again from each start in it.
+  test("the log's fold is one class under one quantifier, which no engine reads twice", () => {
+    expect(LOG_FOLD_SOURCE).toMatch(/^(?:\\[dDsSwW]|\[(?:[^\]\\]|\\.)*\])\+$/)
   })
 })

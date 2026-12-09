@@ -1,0 +1,279 @@
+# the checks of each new Claude Code version, and of the pricing page. every
+# 6 hours this workflow asks npm for the latest version of Claude Code; when
+# no passing run is recorded for it, it installs that exact version on macOS
+# and runs bin/ci-checks.sh with the mutation gate. a failing step opens one
+# public issue that names the version and the step. on every run, whatever it
+# decides about the version, a second job checks that the plugin can still
+# read the pricing page. this file waits under ci/workflows/ and does nothing
+# there: GitHub runs only the files under .github/workflows/, so whoever turns
+# hosted runs on moves it (git mv ci/workflows/new-claude-code.yml
+# .github/workflows/new-claude-code.yml) and its line in
+# release/published-paths.txt.
+#
+# the record of what ran is the Actions cache, one entry per version: the
+# key ci-passed-<version> after a pass, and ci-failed-<version>-<commit> after
+# a failure. without the failure key, a version that fails would run the macOS
+# job again every 6 hours with nothing changed, and be reported again; a new
+# commit on main gives a new key, so a fix gets its check. a failure that is
+# not the version's own (a network error while the tools install, say) is run
+# again by hand, with force. an evicted entry only means one more run.
+#
+# every cache lookup and save names the same path and runs on ubuntu-latest:
+# the cache matches an entry only when the path and the runner's compression
+# tool match, so a lookup on one system and a save on another could always
+# miss, silently.
+name: new-claude-code
+
+on:
+  schedule:
+    # an odd minute: the top of the hour is when most scheduled runs start.
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Claude Code version to check (empty: the latest on npm)'
+        required: false
+        type: string
+        default: ''
+      force:
+        description: 'Run the checks whatever the record says'
+        required: false
+        type: boolean
+        default: false
+
+# the default token only reads; the jobs that open issues say so.
+permissions:
+  contents: read
+
+jobs:
+  # which version, and whether it needs a run.
+  which:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      action: ${{ steps.gate.outputs.action }}
+    steps:
+      # actions are pinned to a full commit; the comment gives the version.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version=$INPUT_VERSION
+          if [ -z "$version" ]; then
+            version=$(npm view @anthropic-ai/claude-code version)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Claude Code version: $version"
+
+      - name: Look up the record of a pass
+        id: passed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-passed-${{ steps.version.outputs.version }}
+          lookup-only: true
+
+      - name: Look up the record of a failure on this commit
+        id: failed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-failed-${{ steps.version.outputs.version }}-${{ github.sha }}
+          lookup-only: true
+
+      # the force input is true, false or (on a schedule) empty; the script
+      # takes the flag itself, or an empty argument for none.
+      - name: Decide
+        id: gate
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PASSED: ${{ steps.passed.outputs.cache-hit }}
+          FAILED: ${{ steps.failed.outputs.cache-hit }}
+          FORCE_ARG: ${{ inputs.force && '--force' || '' }}
+        run: |
+          line=$(bin/ci-version-gate.sh "$VERSION" "$PASSED" "$FAILED" "$FORCE_ARG")
+          echo "$line"
+          echo "action=${line%% *}" >> "$GITHUB_OUTPUT"
+
+  # the checks, on the exact version.
+  check:
+    needs: which
+    if: needs.which.outputs.action == 'check'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      step: ${{ steps.failed-step.outputs.step }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Claude Code declares node >=22 and runs an install script.
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install Claude Code
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$VERSION"
+          claude --version
+
+      - name: Install TypeScript
+        run: |
+          npm install -g typescript
+          tsc --version
+
+      # the macOS image has no shellcheck, no GNU timeout (which several of the
+      # shell suites call; coreutils provides it), no Graphviz (whose dot the
+      # docs check's render case needs; without it that case is skipped) and
+      # only bash 3.2, under which one of the suites the mutation gate runs
+      # fails, so bash comes from Homebrew too. the shellcheck version is
+      # printed so that a note that only a newer shellcheck gives shows as such.
+      - name: Install shellcheck, coreutils, Graphviz and bash
+        run: |
+          brew install shellcheck coreutils graphviz bash
+          shellcheck --version
+          command -v timeout
+          dot -V
+          # Homebrew's folder goes first on the PATH of every later step, so
+          # that the suites' own "bash" is this one and not /bin/bash.
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          "$(brew --prefix)/bin/bash" --version
+
+      # the steps after the install see the new PATH; stop here, and say so,
+      # if the bash they find is still the image's 3.2. bash -c looks bash up
+      # on the PATH, as the checks do, whatever shell runs this step.
+      - name: Show the bash the checks use
+        run: |
+          command -v bash
+          bash --version
+          bash -c '[ "${BASH_VERSINFO[0]}" -ge 4 ]' || { echo "bash is older than 4: the PATH does not put Homebrew first" >&2; exit 1; }
+
+      # the script writes the name of the step that failed to the file.
+      - name: Run the checks
+        run: CI_FAILED_STEP_FILE="$RUNNER_TEMP/failed-step" bin/ci-checks.sh --mutation-gate
+
+      # a failed step skips the steps after it, so this one always runs. no
+      # file, or an empty one, means a step before the script failed.
+      - name: Name the failed step
+        id: failed-step
+        if: always()
+        run: |
+          step=
+          if [ -f "$RUNNER_TEMP/failed-step" ]; then
+            step=$(head -n 1 "$RUNNER_TEMP/failed-step")
+          fi
+          echo "step=${step:-setup}" >> "$GITHUB_OUTPUT"
+
+  # what ran, for the next run's lookup. the job has no checkout: the marker
+  # is written here, and the cache saves it.
+  record:
+    needs: [which, check]
+    if: always() && (needs.check.result == 'success' || needs.check.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Write the marker
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+        run: |
+          mkdir -p .ci-record
+          printf '%s\n' "$VERSION" > .ci-record/marker
+
+      - name: Save the record
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ${{ needs.check.result == 'success' && format('ci-passed-{0}', needs.which.outputs.version) || format('ci-failed-{0}-{1}', needs.which.outputs.version, github.sha) }}
+
+  # the public issue for a failed check. a job whose needs failed is skipped
+  # unless its condition holds a status function, hence always().
+  report:
+    needs: [which, check]
+    if: always() && needs.check.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # job-level permissions replace the top-level ones, so contents: read is
+    # named again for the checkout.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # the step name holds spaces and parentheses when a suite fails, so it
+      # comes through the environment and is quoted.
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.which.outputs.version }}
+          STEP: ${{ needs.check.outputs.step }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
+
+  # the pricing page, on every run, whatever the version gate decided.
+  prices:
+    needs: which
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install TypeScript
+        run: |
+          npm install -g typescript
+          tsc --version
+
+      # exit 1: the page does not parse, or a price ratio moved. exit 2: a
+      # setup or fetch error, which fails the job and opens no issue.
+      - name: Check the prices
+        id: prices
+        run: |
+          code=0
+          bin/ci-check-prices.sh || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -gt 1 ]; then exit "$code"; fi
+
+      - name: Open the issue
+        if: steps.prices.outputs.code == '1'
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+          STEP: prices
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
+
+      # the issue is open; the run shows red too.
+      - name: Fail the job
+        if: steps.prices.outputs.code == '1'
+        run: |
+          echo "the pricing page failed its check; see the issue just opened" >&2
+          exit 1

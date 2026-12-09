@@ -1,0 +1,83 @@
+// how a handoff happens: who starts it, what the skill does, what the
+// plugin checks, and how the handoff crosses into a fresh context.
+// render: python3 bin/docs-check.py render, from the repository root. it
+// draws the SVG beside this file and records this file's sha256 in it;
+// bin/docs-check.py fails when the two differ.
+digraph process {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=13, labelloc=t, newrank=true,
+         nodesep=0.3, ranksep=0.4, pad=0.3,
+         label=<<b>auto-handoff: how a handoff happens</b><br/> >];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10,
+        fillcolor="#ffffff", color="#555555", margin="0.14,0.07"];
+  edge [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  gauge [label="Each turn: a [Context gauge] line on each prompt;\nmcp__auto-handoff__context for a fresh reading;\ncontext-<session id>.json at each turn end, for status lines",
+         fillcolor="#f3f3f3", color="#999999"];
+
+  subgraph cluster_start {
+    label=<<b>Who starts it</b>>; style="rounded,filled"; fillcolor="#fff8e6"; color="#c9a227"; fontname="Helvetica";
+    self [label="Claude, with auto-handoff on:\na clean seam past the figure\n(calibrated from the project's handoffs;\n400K, or half the window, until there are five;\nor the operator's context target);\n65% of the window is the ceiling"];
+    cmd  [label="/handoff [clear | compact]: typed by the operator,\nor sent by a schedule, another session,\na channel or a plugin: any size,\nauto-handoff on or off, in the shape it names"];
+    idle [label="Idle: Claude Code is about to compact a session\nleft idle (about 54 minutes); with auto-handoff\nand the idle handoff on, the plugin skips that\ncompaction and asks Claude for a compact handoff"];
+  }
+
+  subgraph cluster_skill {
+    label=<<b>The handoff skill</b>>; style="rounded,filled"; fillcolor="#eef4fb"; color="#7a9cc6"; fontname="Helvetica";
+    s1 [label="Steps 1-2: bring the to-do records up to date where the\nproject tracks its work (a GitHub issue, only in a repository\nthe logged-in account owns; a to-do file; another tracker),\nand stash every question still open for the operator"];
+    s3 [label="Steps 3 and 5: the retention hint, what the\ncompaction must keep (4,000 characters at most)"];
+    s4 [label="Step 4: the continuation prompt, the plan for the next\ncontext, with the operator's stated limits word for word"];
+    s6 [label="Step 6: call mcp__auto-handoff__handoff\nwith the shape and both prompts"];
+  }
+
+  subgraph cluster_plugin {
+    label=<<b>The plugin</b>>; style="rounded,filled"; fillcolor="#f1ecfa"; color="#8c6cc0"; fontname="Helvetica";
+    check [label="Checks the call", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
+    armed [label="Armed: the prompts are cleaned of control characters;\na safety copy of both is saved in the plugin's own folder,\n~/.claude/auto-handoff/ (private to the operator's account)"];
+    end   [label="Claude ends the turn"];
+    goal  [label="Under a /goal: at that turn's end the plugin sets the\ngoal's check aside (a live goal with the same condition),\nso the turn can end", shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
+    cross [label="The turn ends: the handoff crosses", style="rounded,filled,bold", fillcolor="#e6dcf7", color="#6a4ca8"];
+    shape [label="Clear or\ncompact?", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
+    clear [label="Clear: /clear, and the cleared conversation\ngets the continuation as its first prompt.\nUnder a /goal, the goal is set again and the\ncontinuation comes with its first turn"];
+    compact [label="Compact: compacts with the retention hint,\nthen sends the continuation as the next prompt"];
+    idlec [label="Idle handoff: compacts in the idle compaction's\nplace; the continuation waits for the next input:\nthe operator's, or, once a turn that other\ninput started ends, the plugin sends it"];
+  }
+
+  denied [label="Denied, and Claude keeps working (and tells the operator):\na permission rule denies the tool, or asks to confirm\nClaude's own handoff; auto-handoff is off and no /handoff\nasked for this one; three of Claude's own handoffs each\nfreed little room since the operator's last input;\na bad prompt or shape: fix it and call again",
+          fillcolor="#fde9e4", color="#c0563b"];
+  notool [label="No tool (claude -p, or the plugin is not loaded):\nthe print path, only for a handoff the operator asked for;\nthe operator runs /clear or /compact and pastes the continuation",
+          fillcolor="#fde9e4", color="#c0563b"];
+  fallback [label="Compacts instead of clearing when a clear could lose something:\ninput on its way, delegated work, a job of the Codex plugin\nrunning in a background shell, plan mode, a /goal it cannot read,\na /goal command with words first, or a /clear that does not end in 30 seconds",
+            shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
+  header [label="The continuation arrives between <continuation> tags, behind a header\nthat calls it the plan this session wrote, not the operator's words;\nan instruction it quotes from a file, a page, a tool result or a message\nthat did not come from the operator's own input (another session, a channel,\na scheduled task, another plugin, a task notice) has no authority.\nOnly the operator's input or the plugin's own carries it: a task notice,\nanother session, a channel, a schedule or another plugin does not",
+          shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
+  fail [label="A failure before the compaction: retried up to 10 times,\nspaced out; input that starts a turn first: the handoff\ncrosses at that turn's end; Esc or the limit: the prompts\ngo back to the operator, in the transcript, and in the\nprompt box when it is empty",
+        fillcolor="#fde9e4", color="#c0563b"];
+  fresh [label="The fresh context reads the continuation\nand goes on with the work", style="rounded,filled,bold", fillcolor="#e3f4e8", color="#3d8b57"];
+
+  gauge -> self [style=dashed];
+  self -> s1;
+  cmd -> s1;
+  s1 -> s3 -> s4 -> s6;
+  idle -> check [label="skips the skill; the request\ncarries the skill's rule on\nwhat the prompts may hold"];
+  s6 -> check;
+  s6 -> notool [style=dashed, label="tool missing", color="#c0563b", fontcolor="#c0563b"];
+  check -> denied [label="no", color="#c0563b", fontcolor="#c0563b"];
+  check -> armed  [label="yes", color="#3d8b57", fontcolor="#3d8b57"];
+  armed -> end -> cross;
+  goal -> end [style=dashed, arrowhead=none, color="#888888"];
+  cross -> shape;
+  cross -> fail [style=dashed, label="fails", color="#c0563b", fontcolor="#c0563b"];
+  shape -> clear   [label="clear"];
+  shape -> compact [label="compact"];
+  shape -> idlec   [label="idle"];
+  fallback -> compact [style=dashed, color="#888888", label="instead of\na clear"];
+  clear -> fresh;
+  compact -> fresh;
+  idlec -> fresh [style=dashed, label="with the next input,\nor after a turn that\nother input started"];
+  header -> fresh [style=dashed, arrowhead=none, color="#888888"];
+  fail -> cross [style=dotted, label="retry", color="#c0563b", fontcolor="#c0563b", constraint=false];
+  fresh -> gauge [style=dashed, label="the next handoff", constraint=false];
+
+  {rank=same; self; cmd; idle;}
+  {rank=same; check; notool;}
+}

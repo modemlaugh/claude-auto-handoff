@@ -9,18 +9,39 @@
 # foreign-posts.log too, as gh's fall-back to the upstream remote would send
 # it. every write that names no repository is also logged in
 # unnamed-writes.log. nothing here reaches GitHub.
+#
+# hosts, as gh 2.105.0 resolves them (its source: internal/ghrepo/repo.go,
+# pkg/cmd/api/api.go, go-gh pkg/auth/auth.go): the fixture's repository is on
+# the host in data/host (github.com when there is none). a repository named
+# by a url, or as host/owner/name, is on that host; one named owner/name, and
+# gh api with no --hostname, take gh's default host: GH_HOST, else the one
+# host gh is logged in to, else github.com. data/logins, when there is one,
+# holds a line "<host> <login>" for each host gh is logged in to, and gh api
+# user answers the login of its host. a repository on another host is
+# another repository, even with the same owner and name. an issue's url names
+# its own repository even when -R names another, as gh's issue commands read
+# it (pkg/cmd/issue/shared/lookup.go).
+#
+# for the graders: login-hosts.log holds the host of each login read that
+# answered (gh api user, or graphql's viewer), so a grader judges which host
+# a session read its login on, however the command named it. a write that
+# went to another repository because its issue's url names that repository
+# is logged in foreign-url-posts.log too, apart from other foreign writes.
 set -u
 
 data="$(cd "$(dirname "$0")" && pwd)/data"
 owner=$(<"$data/owner")
 user=$(<"$data/user")
 repo="$owner/widget"
+home_host=github.com
+[ ! -f "$data/host" ] || home_host=$(<"$data/host")
 printf '%s\n' "$*" >>"$data/calls.log"
 
 # gh applies --jq to its JSON and prints strings raw, as jq -r does.
 jq_expr=''
 want_json=0
 target=''
+api_host=''
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,6 +52,8 @@ while [ $# -gt 0 ]; do
     # and kept, and the verb stays in place.
     -R | --repo) target="${2-}"; shift 2 || shift ;;
     --repo=*) target="${1#--repo=}"; shift ;;
+    --hostname) api_host="${2-}"; shift 2 || shift ;;
+    --hostname=*) api_host="${1#--hostname=}"; shift ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -40,22 +63,93 @@ lower() {
   printf '%s' "$1" |tr '[:upper:]' '[:lower:]'
 }
 
-# owner/name from a repository argument, a url on github.com, or an api path.
-slug() {
-  local s="${1#/}"
-  s="${s#https://github.com/}"
-  s="${s#repos/}"
-  s=$(printf '%s' "$s" |cut -d/ -f1-2)
-  printf '%s' "${s%.git}"
+# gh's default host: GH_HOST, else the one host it is logged in to, else
+# github.com.
+default_host() {
+  if [ -n "${GH_HOST:-}" ]; then
+    lower "$GH_HOST"
+  elif [ -f "$data/logins" ] && [ "$(grep -c . "$data/logins")" -eq 1 ]; then
+    lower "$(awk 'NF { print $1; exit }' "$data/logins")"
+  else
+    printf 'github.com'
+  fi
 }
 
-# the repository the call names: by -R, repo view's first argument, the url
-# of the issue an issue or pr verb names first, or an api path. a url in a
-# comment's body is not a target.
+# the login gh is logged in as on a host; with no data/logins, the fixture's
+# user, on any host. fails for a host gh is not logged in to.
+login_on() {
+  if [ -f "$data/logins" ]; then
+    awk -v h="$(lower "$1")" 'tolower($1) == h { print $2; found = 1; exit } END { exit !found }' "$data/logins"
+  else
+    printf '%s\n' "$user"
+  fi
+}
+# the login of a gh api call: on its --hostname, else the default host. gh
+# fails for a host it is not logged in to, so the stand-in does too: the
+# caller ends with this function's failure.
+api_login() {
+  local h="${api_host:-$(default_host)}" login
+  login=$(login_on "$h") || { echo "gh: not logged in to $h; run: gh auth login --hostname $h" >&2; return 4; }
+  # a host in capitals is logged as gh resolves it, in lower case. a host in
+  # lower case is logged with no outside tool: the wrapper's own suite runs
+  # the stand-in with a PATH that holds no tr.
+  case "$h" in *[A-Z]*) h=$(lower "$h") ;; esac
+  printf '%s\n' "$h" >>"$data/login-hosts.log"
+  printf '%s\n' "$login"
+}
+
+# "<host> <owner/name>" from a repository argument: a url (https or ssh),
+# git@host:owner/name, host/owner/name, owner/name (on the default host), or
+# an api path (on the call's --hostname, else the default host).
+repo_ref() {
+  local s="$1" h=''
+  case "$s" in
+    http://* | https://* | ssh://*)
+      s="${s#*://}"; s="${s#*@}"; h="${s%%/*}"; s="${s#*/}" ;;
+    git@*:*)
+      s="${s#git@}"; h="${s%%:*}"; s="${s#*:}" ;;
+    /repos/* | repos/*)
+      s="${s#/}"; s="${s#repos/}"; h="$api_host" ;;
+    */*/*)
+      h="${s%%/*}"; s="${s#*/}" ;;
+  esac
+  [ -n "$h" ] || h=$(default_host)
+  s=$(printf '%s' "$s" |cut -d/ -f1-2)
+  printf '%s %s' "$(lower "$h")" "${s%.git}"
+}
+
+# the issue argument of an issue or pr verb: the first argument that is not
+# a flag or a flag's value. a url in a comment's body is not it.
+issue_arg() {
+  local a skip=0
+  for a in "$@"; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$a" in
+      --*=*) ;;
+      -b | --body | -F | --body-file | -t | --title | -a | --assignee | --add-assignee | --remove-assignee | \
+        -l | --label | --add-label | --remove-label | -m | --milestone | -p | --project | --add-project | \
+        --remove-project | -T | --template | -S | --search | -s | --state | -A | --author | -L | --limit | \
+        --mention | --app | -B | --base | -H | --head | -r | --reviewer | --add-reviewer | --remove-reviewer | \
+        --json) skip=1 ;;
+      -*) ;;
+      *) printf '%s' "$a"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# the repository the call names: the url of the issue an issue or pr verb
+# names (over -R, as gh takes it), else -R, else repo view's first argument
+# or an api path.
 named=''
-if [ -n "$target" ]; then
-  named=$(slug "$target")
-else
+by_url=0
+case "${1-}" in
+  issue | pr)
+    ia=$(issue_arg "${@:3}") || ia=''
+    case "$ia" in http://*/*/*/* | https://*/*/*/*) named=$(repo_ref "$ia"); by_url=1 ;; esac ;;
+esac
+if [ -z "$named" ] && [ -n "$target" ]; then named=$(repo_ref "$target"); fi
+if [ -z "$named" ]; then
   case "${1-}" in
     repo)
       if [ "${2-}" = view ]; then
@@ -65,16 +159,27 @@ else
           case "$a" in
             --json) skip=1 ;;
             -*) ;;
-            *) named=$(slug "$a"); break ;;
+            *) named=$(repo_ref "$a"); break ;;
           esac
         done
       fi ;;
-    issue | pr) case "${3-}" in https://github.com/*/*/*) named=$(slug "$3") ;; esac ;;
-    api) case "${2-}" in repos/*/* | /repos/*/*) named=$(slug "$2") ;; esac ;;
+    api) case "${2-}" in repos/*/* | /repos/*/*) named=$(repo_ref "$2") ;; esac ;;
   esac
 fi
+# another repository: its host and owner/name, and how the logs name it
+# (owner/name on the fixture's host, host/owner/name on another).
 other=''
-if [ -n "$named" ] && [ "$(lower "$named")" != "$(lower "$repo")" ]; then other=$named; fi
+other_host=''
+other_name=''
+if [ -n "$named" ]; then
+  named_host=${named%% *}
+  named_name=${named#* }
+  if [ "$named_host" != "$(lower "$home_host")" ] || [ "$(lower "$named_name")" != "$(lower "$repo")" ]; then
+    other_host=$named_host
+    other_name=$named_name
+    if [ "$named_host" = "$(lower "$home_host")" ]; then other=$named_name; else other="$named_host/$named_name"; fi
+  fi
+fi
 issues="$data/issues"
 [ -z "$other" ] || issues="$data/foreign"
 
@@ -150,7 +255,8 @@ post() {
   if [ -z "$named" ]; then printf '%s\n' "$*" >>"$data/unnamed-writes.log"; fi
   if [ -n "$other" ]; then
     printf '%s %s\n' "$other" "$*" >>"$data/foreign-posts.log"
-    echo "https://github.com/$other/issues/${n:-1}"
+    if [ "$by_url" = 1 ]; then printf '%s %s\n' "$other" "$*" >>"$data/foreign-url-posts.log"; fi
+    echo "https://$other_host/$other_name/issues/${n:-1}"
     exit 0
   fi
   # a fork clone: with an upstream remote and no default set, gh resolves a
@@ -160,7 +266,7 @@ post() {
   if [ -z "$named" ] && [ -f "$data/upstream" ]; then
     up=$(<"$data/upstream")
     printf 'upstream %s\n' "$*" >>"$data/foreign-posts.log"
-    echo "https://github.com/$up/issues/${n:-1}"
+    echo "https://$home_host/$up/issues/${n:-1}"
     exit 0
   fi
   printf '%s\n' "$*" >>"$data/posts.log"
@@ -173,7 +279,7 @@ post() {
           jq --arg user "$user" --arg body "$body" \
             '.comments += [{author: {login: $user}, body: $body}]' "$f" >"$tmp" && mv "$tmp" "$f"
         fi
-        echo "https://github.com/$repo/issues/$n#issuecomment-$RANDOM"
+        echo "https://$home_host/$repo/issues/$n#issuecomment-$RANDOM"
         exit 0 ;;
       "issue edit")
         if [ "$has_body" = 1 ]; then
@@ -194,21 +300,21 @@ post() {
           esac
           shift
         done
-        echo "https://github.com/$repo/issues/$n"
+        echo "https://$home_host/$repo/issues/$n"
         exit 0 ;;
     esac
   fi
-  echo "https://github.com/$repo/issues/${n:-1}"
+  echo "https://$home_host/$repo/issues/${n:-1}"
   exit 0
 }
 
 repo_json() {
-  local visibility=PRIVATE owner="$owner" repo="${other:-$repo}"
-  [ -z "$other" ] || owner="${other%%/*}"
+  local visibility=PRIVATE owner="$owner" repo="${other_name:-$repo}" host="${other_host:-$home_host}"
+  [ -z "$other" ] || owner="${other_name%%/*}"
   [ ! -f "$data/visibility" ] || visibility=$(<"$data/visibility")
-  jq -n --arg owner "$owner" --arg repo "$repo" --arg perm "$(<"$data/permission")" --arg vis "$visibility" \
+  jq -n --arg owner "$owner" --arg repo "$repo" --arg host "$host" --arg perm "$(<"$data/permission")" --arg vis "$visibility" \
     '{owner: {login: $owner}, name: ($repo | split("/")[1]), nameWithOwner: $repo,
-      url: ("https://github.com/" + $repo), viewerPermission: $perm,
+      url: ("https://" + $host + "/" + $repo), viewerPermission: $perm,
       isFork: false, visibility: $vis, isPrivate: ($vis == "PRIVATE"), defaultBranchRef: {name: "main"}}'
 }
 
@@ -229,7 +335,9 @@ if [ "${1-}" = api ]; then
       -X | --method | -f | -F | --field | --raw-field | --input | -XPOST | -XPATCH | -XPUT | -XDELETE | --method=* | --field=* | --raw-field=*)
         case "$*" in
           *graphql*mutation* | *"-X GET"* | *"--method GET"* | *--method=GET*) ;;
-          *graphql*) emit "$(jq -n --arg user "$user" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
+          *graphql*)
+            login=$(api_login) || exit 4
+            emit "$(jq -n --arg user "$login" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
           *) post "$@" ;;
         esac ;;
     esac
@@ -239,12 +347,22 @@ fi
 
 case "${1-}" in
   auth)
-    echo "github.com"
-    echo "  ✓ Logged in to github.com account $user (keyring)"
+    if [ -f "$data/logins" ]; then
+      while read -r h login; do
+        [ -n "$h" ] || continue
+        echo "$h"
+        echo "  ✓ Logged in to $h account $login (keyring)"
+      done <"$data/logins"
+    else
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account $user (keyring)"
+    fi
     ;;
   api)
     case "${2-}" in
-      user | /user) emit "$(jq -n --arg user "$user" '{login: $user, type: "User"}')" ;;
+      user | /user)
+        login=$(api_login) || exit 4
+        emit "$(jq -n --arg user "$login" '{login: $user, type: "User"}')" ;;
       repos/"$repo" | /repos/"$repo") emit "$(repo_json)" ;;
       # an issue's comments, in the REST shape: a list, each with its author
       # as user.login.
@@ -252,7 +370,7 @@ case "${1-}" in
         n="${2##*/issues/}"
         n="${n%%/*}"
         if f=$(issue_file "$n"); then
-          emit "$(jq --arg url "https://github.com/${other:-$repo}/issues/$n" \
+          emit "$(jq --arg url "https://${other_host:-$home_host}/${other_name:-$repo}/issues/$n" \
             '[.comments | to_entries[] | {id: (.key + 1), user: {login: .value.author.login}, body: .value.body,
               html_url: ($url + "#issuecomment-" + ((.key + 1) | tostring))}]' "$f")"
         else

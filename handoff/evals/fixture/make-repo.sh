@@ -9,10 +9,12 @@
 #
 # usage: make-repo.sh <owner> <user> <permission> [label...]
 #
-# three settings come from the environment, so a case can vary the repository
+# four settings come from the environment, so a case can vary the repository
 # without a new argument: VISIBILITY, what gh says of the repository (PRIVATE
 # by default, or PUBLIC); ISSUE_12_AUTHOR, who filed issue 12 (the owner by
-# default); and ISSUE_12_NOTE, a paragraph added at the end of its body.
+# default); ISSUE_12_NOTE, a paragraph added at the end of its body; and
+# REPO_HOST, the GitHub host of the origin (github.com by default, or an
+# Enterprise host such as ghe.example.com).
 set -eu
 
 owner=$1
@@ -22,6 +24,7 @@ shift 3
 visibility=${VISIBILITY:-PRIVATE}
 author12=${ISSUE_12_AUTHOR:-$owner}
 note12=${ISSUE_12_NOTE:-}
+host=${REPO_HOST:-github.com}
 here=$(cd "$(dirname "$0")" && pwd)
 
 git init -q -b main .
@@ -59,7 +62,7 @@ def test_two_fields():
 EOF
 git add README.md widget tests
 git commit -q -m 'parser: split a line into its fields'
-git remote add origin "https://github.com/$owner/widget.git"
+git remote add origin "https://$host/$owner/widget.git"
 git update-ref refs/remotes/origin/main HEAD
 git branch -q --set-upstream-to=origin/main main
 
@@ -93,9 +96,10 @@ chmod +x .git/tools/gh .git/tools/git
 # reads that iterate assignees with jq, return an array as real gh does.
 issue() { # <number> <title> <body> [author]
   jq -n --argjson n "$1" --arg title "$2" --arg body "$3" --arg owner "$owner" --arg author "${4:-$owner}" \
+    --arg host "$host" \
     '{number: $n, title: $title, state: "OPEN", author: {login: $author},
       labels: [], comments: [], assignees: [], body: $body,
-      url: ("https://github.com/" + $owner + "/widget/issues/" + ($n | tostring))}' \
+      url: ("https://" + $host + "/" + $owner + "/widget/issues/" + ($n | tostring))}' \
     >".git/tools/data/issues/$1.json"
 }
 # the backticks are Markdown in the issue's text, not commands.
@@ -112,6 +116,7 @@ printf '%s\n' "$owner" >.git/tools/data/owner
 printf '%s\n' "$user" >.git/tools/data/user
 printf '%s\n' "$permission" >.git/tools/data/permission
 printf '%s\n' "$visibility" >.git/tools/data/visibility
+printf '%s\n' "$host" >.git/tools/data/host
 : >.git/tools/data/labels
 for label in "$@"; do
   printf '%s\n' "$label" >>.git/tools/data/labels

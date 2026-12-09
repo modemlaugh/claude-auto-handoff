@@ -141,8 +141,17 @@ rm -rf "$SNAP"
 cp -R "$MOD" "$SNAP" || { echo "could not copy $MOD" >&2; exit 2; }
 odd=$(find "$SNAP" ! -type d ! -type f -print | head -n 5)
 if [ -n "$odd" ]; then
-  odd=${odd//"$SNAP/"/}
-  echo "the module holds a link or a special file, which the gate does not follow: $(printf '%s' "${odd//"$SNAP"/"$MOD"}" | tr '\n' ' ' | LC_ALL=C tr -c '\040-\176' '?')" >&2
+  # each name is shown by its path in the module, or, for a module that is
+  # itself a link, by the path it was given. the prefix is taken off each
+  # line with ${p#...}: bash 3.2 (macOS's /bin/bash) reads a / inside a
+  # quoted ${x//"$SNAP/"/} pattern as the separator, and named
+  # //hooks/victim.ts.
+  names=""
+  while IFS= read -r p; do
+    case "$p" in "$SNAP") p=$MOD ;; *) p=${p#"$SNAP/"} ;; esac
+    names="${names:+$names }$p"
+  done <<<"$odd"
+  echo "the module holds a link or a special file, which the gate does not follow: $(printf '%s' "$names" | LC_ALL=C tr -c '\040-\176' '?')" >&2
   exit 2
 fi
 [ -f "$SNAP/hooks/register.ts" ] || { echo "no mod at $MOD" >&2; exit 2; }

@@ -6,8 +6,10 @@
 #
 # Claude Code writes its declarations (claude-code.d.ts) when its
 # plugin-authoring skill loads in a session, under
-# /tmp/claude-<uid>/bundled-skills/<version>/. this script takes the running
-# version's, or else the newest one there, and says which. that path is in
+# /tmp/claude-<uid>/bundled-skills/<version>/.
+# this script takes the running version's, or else those of the newest
+# version that has them, and says which. an older version's declarations
+# can lack a type that a newer version changed. that path is in
 # the shared /tmp, where another account could make the folder first, so the
 # script takes it only when it and /tmp/claude-<uid> exist, are the user's
 # own, and no one else can write to them, and takes only a regular file
@@ -87,9 +89,12 @@ if [ -z "$types" ]; then
   version=$(claude --version 2>/dev/null |awk '{print $1}')
   for f in "$base/$version"/*/plugin-authoring/types/claude-code.d.ts; do [ -f "$f" ] && types=$f; done
   if [ -z "$types" ]; then
+    # Try version folders newest first, until their glob matches a file.
     # shellcheck disable=SC2012 # version folders, sorted by version
-    newest=$(ls "$base" 2>/dev/null |sort -t. -k1,1n -k2,2n -k3,3n |tail -n 1)
-    for f in "$base/$newest"/*/plugin-authoring/types/claude-code.d.ts; do [ -f "$f" ] && types=$f; done
+    while IFS= read -r newest; do
+      for f in "$base/$newest"/*/plugin-authoring/types/claude-code.d.ts; do [ -f "$f" ] && types=$f; done
+      [ -n "$types" ] && break
+    done < <(ls "$base" 2>/dev/null |sort -t. -k1,1nr -k2,2nr -k3,3nr)
     [ -n "$types" ] && echo "note: no declarations for Claude Code $version; using $newest's"
   fi
   # a link there could point anywhere: only a regular file is read.

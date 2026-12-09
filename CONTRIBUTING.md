@@ -59,3 +59,22 @@ restart and before you have read it: a session at work loads it when its
 turn ends. Keep that clone on the release INSTALL.md installed:
 change it only with INSTALL.md's Update, and check out nothing else there.
 Review, test and change in a separate clone or worktree.
+
+## Running a change in a session
+
+To try a change in a live session, load the plugin from your clone or
+worktree for that session only, with a Claude Code configuration folder of
+its own:
+
+```
+CLAUDE_CONFIG_DIR=<folder> claude --plugin-dir <clone>/handoff
+```
+
+`<folder>` is a folder that nothing else uses (`mktemp -d` makes one). In
+your usual configuration folder, an installed copy of the plugin would load
+beside the change, and what Claude Code does with two copies of the plugin
+in one session is not known. A folder of its own also keeps the session's
+settings and the plugin's records apart from yours. A fresh folder is not
+signed in: `CLAUDE_CONFIG_DIR=<folder> claude auth status` prints
+`"loggedIn": false`. Sign in once for it, with
+`CLAUDE_CONFIG_DIR=<folder> claude auth login`.

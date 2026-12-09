@@ -142,11 +142,19 @@ canary_session() {
 cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
 
 # open_session <command> — starts the session in tmux in the project, and
-# waits for its prompt (reach_prompt).
+# waits for its prompt (reach_prompt). where a tmux server runs already, a
+# new session takes the server's environment, not this script's (measured
+# on tmux 3.8), so the command sets CLAUDE_CONFIG_DIR as this run has it, or
+# unsets it: the session uses the config the run reads.
 open_session() {
-  tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" "$1" || exit 2
+  local env="env -u CLAUDE_CONFIG_DIR"
+  [ -z "${CLAUDE_CONFIG_DIR:-}" ] || env="env CLAUDE_CONFIG_DIR=$(quoted "$CLAUDE_CONFIG_DIR")"
+  tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" "$env $1" || exit 2
   reach_prompt
 }
+
+# quoted <text> — the text in single quotes, for a shell command line.
+quoted() { printf "'%s'" "$(printf '%s' "$1" |sed "s/'/'\\\\''/g")"; }
 
 # claude code names a project's transcript folder by its path, with every
 # character but a letter or a digit turned into "-". the default mktemp

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# pre-merge-commit for the public repo: the commit check of pre-commit, for
+# a merge commit (git runs pre-merge-commit, not pre-commit, for a merge with
+# no conflict). Every file the merge adds or changes is on the published list
+# as staged (bin/privacy-gate.py commit). A cherry-pick runs no hook; the
+# push check still refuses an off-list file before it is published.
+top=$(git rev-parse --show-toplevel) || exit 1
+exec python3 -I "$top/bin/privacy-gate.py" commit

@@ -1,0 +1,103 @@
+// Trust boundaries, security controls and risks that are not remediated.
+digraph model {
+graph [rankdir=LR, fontname="Helvetica", fontsize=13, nodesep=0.15, ranksep=0.35, pad=0.2, newrank=true];
+node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, margin="0.12,0.08", color="#555555"];
+edge [fontname="Helvetica", fontsize=9, color="#777777"];
+subgraph cluster_0 { label="Operator input"; style="rounded"; color="#aaaaaa";
+s0 [label="Operator prompts and commands\l", shape=note, fillcolor="#ffffff"];
+}
+subgraph cluster_1 { label="Operator's account"; style="rounded"; color="#aaaaaa";
+b4 [label="Tracker instructions\l5 threats:\l  1 not mitigated\l  2 partially mitigated\l  2 mitigated\lS: Tracker owner and content rules [product maintainer]\lS: Shell and paste rules [product maintainer]\lI: Repository and account access [GitHub]\lPrompt injection: T-19 partially mitigated,\l  system-specific controls\lEntered by:\l  Content that Claude reads\l  Another session or channel\lRisks:\l  F-017, F-018, F-055, F-056\l", fillcolor="#f4b4aa"];
+b6 [label="Installation and updates\l6 threats:\l  6 partially mitigated\lS: Installation checks [product maintainer]\lI: Shell permission prompts [Anthropic]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-27 partially mitigated,\l  system-specific controls and Anthropic's classifiers\l  (inherited; not measured here)\lEntered by:\l  Content that Claude reads\l  Another account on the machine\lRisks:\l  F-026, F-027, F-034, F-058, F-059, F-060, F-103\l", fillcolor="#fff0b3"];
+b11 [label="Status line\l3 threats:\l  1 accepted risk\l  2 mitigated\lS: Status data validation [product maintainer]\lI: Engine values [Anthropic]\lPrompt injection: does not apply\l  [Output goes to the terminal, not a model.]\lEntered by:\l  Content that Claude reads\l  Another account on the machine\lRisks:\l  F-065\l", fillcolor="#ffc680"];
+}
+subgraph cluster_2 { label="Plugin"; style="rounded"; color="#aaaaaa";
+b0 [label="Input origins and settings\l4 threats:\l  1 accepted risk\l  2 partially mitigated\l  1 mitigated\lI: Input origin marks [Anthropic]\lS: Operator setting check [product maintainer]\lS: Grant turn binding [product maintainer]\lS: Other senders' command words [product maintainer]\lI: Tool permission verdicts [Anthropic]\lPrompt injection: T-02 accepted risk,\l  neither\lWhy neither: Claude Code loads a project\l  skill as instructions, not as injected text\lPrompt injection: T-58 mitigated,\l  system-specific controls\lEntered by:\l  Another session or channel\l  Content that Claude reads\lRisks:\l  F-001, F-002, F-003, F-004, F-009\l", fillcolor="#ffc680"];
+b1 [label="Session files and recovery\l3 threats:\l  3 partially mitigated\lS: Configuration storage [product maintainer]\lS: File-tool refusal [product maintainer]\lI: Engine values [Anthropic]\lI: Clone metadata [Git]\lS: Private folder [product maintainer]\lS: Copy pruning [product maintainer]\lI: Account file permissions [The operating system]\lS: Prompt-box checks [product maintainer]\lPrompt injection: does not apply\l  [Continuation text is covered at Handoff execution.]\lEntered by:\l  Content that Claude reads\l  Another account on the machine\lRisks:\l  F-010, F-011, F-015, F-022, F-023, F-045, F-046, F-051,\l  F-052, F-081\l", fillcolor="#fff0b3"];
+b2 [label="Goal transcript process\l4 threats:\l  1 not mitigated\l  1 accepted risk\l  1 partially mitigated\l  1 mitigated\lS: Goal record validation [product maintainer]\lI: Engine values [Anthropic]\lI: Goal-reading process limit [Anthropic]\lPrompt injection: does not apply\l  [Recorded goal text is returned unchanged;\l  the plugin adds nothing; T-07 covers record imitation.]\lEntered by:\l  Content that Claude reads\lRisks:\l  F-012, F-013, F-014, F-053\l", fillcolor="#f4b4aa"];
+b3 [label="Handoff execution\l10 threats:\l  1 accepted risk\l  8 partially mitigated\l  1 mitigated\lS: Continuation framing [product maintainer]\lS: Continuation source instruction [product maintainer]\lS: Approval instruction [product maintainer]\lS: Handoff permission check [product maintainer]\lI: Tool permission verdicts [Anthropic]\lS: Main-thread check [product maintainer]\lS: Imitation marking [product maintainer]\lS: Continuation carriers [product maintainer]\lS: Small-handoff cap [product maintainer]\lS: Clear checks [product maintainer]\lS: Configuration storage [product maintainer]\lPrompt injection: T-11 partially mitigated,\l  system-specific controls\lPrompt injection: T-12 partially mitigated,\l  system-specific controls\lPrompt injection: T-13 partially mitigated,\l  system-specific controls\lPrompt injection: T-49 partially mitigated,\l  system-specific controls\lPrompt injection: T-57 partially mitigated,\l  system-specific controls\lEntered by:\l  Content that Claude reads\l  Another session or channel\lRisks:\l  F-005, F-006, F-007, F-008, F-016, F-019, F-020, F-021,\l  F-024, F-035, F-042, F-043, F-044, F-048, F-049, F-050\l", fillcolor="#ffc680"];
+b5 [label="Pricing and calibration\l3 threats:\l  1 partially mitigated\l  2 mitigated\lS: Price bounds [product maintainer]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-24 mitigated,\l  system-specific controls and Anthropic's classifiers\l  (inherited; not measured here)\lEntered by:\l  Another session or channel\l  Content that Claude reads\lRisks:\l  F-025\l", fillcolor="#fff0b3"];
+}
+subgraph cluster_3 { label="Claude Code"; style="rounded"; color="#aaaaaa";
+s3 [label="Engine events and transcript records\l", shape=note, fillcolor="#ffffff"];
+}
+subgraph cluster_4 { label="Model output"; style="rounded"; color="#aaaaaa";
+s4 [label="Plans, tool arguments and summaries\l", shape=note, fillcolor="#ffffff"];
+}
+subgraph cluster_5 { label="External content"; style="rounded"; color="#aaaaaa";
+s5 [label="Project files, web pages and tool results\l", shape=note, fillcolor="#ffffff"];
+a0 [label="Content that Claude reads\l", shape=ellipse, fillcolor="#f0f0f0"];
+}
+subgraph cluster_6 { label="Other senders"; style="rounded"; color="#aaaaaa";
+s6 [label="Peer, channel and scheduled input\l", shape=note, fillcolor="#ffffff"];
+a1 [label="Another session or channel\l", shape=ellipse, fillcolor="#f0f0f0"];
+}
+subgraph cluster_7 { label="Other accounts"; style="rounded"; color="#aaaaaa";
+s7 [label="Shared files and temporary folders\l", shape=note, fillcolor="#ffffff"];
+a3 [label="Another account on the machine\l", shape=ellipse, fillcolor="#f0f0f0"];
+}
+subgraph cluster_8 { label="Candidate change"; style="rounded"; color="#aaaaaa";
+s8 [label="Code, tests, scripts and proposed changes\l", shape=note, fillcolor="#ffffff"];
+a2 [label="A contributor's pull request\l", shape=ellipse, fillcolor="#f0f0f0"];
+}
+subgraph cluster_9 { label="Check environment"; style="rounded"; color="#aaaaaa";
+b7 [label="Contributor checks\l5 threats:\l  1 partially mitigated\l  4 mitigated\lS: Candidate review [product maintainer]\lS: Mutation data grammar [product maintainer]\lS: Declaration ownership [product maintainer]\lS: Mutation process bounds [product maintainer]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-32 mitigated,\l  Anthropic's classifiers (inherited; not measured here)\lEntered by:\l  A contributor's pull request\l  Another account on the machine\lRisks:\l  F-038\l", fillcolor="#fff0b3"];
+b8 [label="Eval and canary sessions\l5 threats:\l  2 accepted risk\l  2 partially mitigated\l  1 mitigated\lS: Eval command path [product maintainer]\lI: Eval sandbox [Anthropic]\lI: Clone metadata [Git]\lS: Candidate review [product maintainer]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-35 partially mitigated,\l  system-specific controls and Anthropic's classifiers\l  (inherited; not measured here)\lEntered by:\l  A contributor's pull request\l  Another account on the machine\lRisks:\l  F-036, F-037, F-039, F-040\l", fillcolor="#ffc680"];
+b10 [label="Continuous integration\l3 threats:\l  1 partially mitigated\l  2 mitigated\lS: Dormant CI policy [product maintainer]\lS: CI input handling [product maintainer]\lPrompt injection: does not apply\l  [Scripts parse values and reports without a model.]\lEntered by:\l  A contributor's pull request\l  Content that Claude reads\lRisks:\l  F-041\l", fillcolor="#fff0b3"];
+}
+subgraph cluster_10 { label="Published repository"; style="rounded"; color="#aaaaaa";
+b9 [label="Public repository gate\l5 threats:\l  1 accepted risk\l  3 partially mitigated\l  1 mitigated\lS: Public content gate [product maintainer]\lS: Gate reader framing [product maintainer]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-39 mitigated,\l  system-specific controls and Anthropic's classifiers\l  (inherited; not measured here)\lPrompt injection: T-55 partially mitigated,\l  system-specific controls\lEntered by:\l  A contributor's pull request\l  Another account on the machine\lRisks:\l  F-061, F-062, F-063, F-064, F-079, F-080\l", fillcolor="#ffc680"];
+b12 [label="Releases\l4 threats:\l  1 accepted risk\l  2 partially mitigated\l  1 mitigated\lI: Repository and account access [GitHub]\lS: Candidate review [product maintainer]\lI: Anthropic's classifiers [Anthropic]\lPrompt injection: T-48 mitigated,\l  system-specific controls and Anthropic's classifiers\l  (inherited; not measured here)\lEntered by:\l  A contributor's pull request\lRisks:\l  F-028, F-029, F-030, F-031, F-032, F-033, F-047\l", fillcolor="#ffc680"];
+}
+legend [shape=note, fillcolor="#ffffff", label="Worst status, in order:\lred: not mitigated\lorange: accepted risk\lyellow: partially mitigated\lgreen: mitigated\lS: system-specific control\lI: inherited control\lName in brackets: who maintains the security control\lRed arrow: attacker in scope\lGrey arrow: other data\lRed arrow leaving a box: information read by attacker\lGrey arrow between boxes: content handed on\l  from one trust boundary to another\lGrey arrow from Model output: what Claude wrote,\l  which content Claude read can shape\lF IDs: risks that are not remediated\l"];
+out [shape=note, style="dashed", label="Out of scope:\lSomeone who can already run code as you,\l  such as another plugin you installed; its text to Claude\l  and the input it sends are in scope\lSomeone who holds this repository or its GitHub account\lBugs in Claude Code itself, unless the plugin relies on\lbehavior Claude Code does not promise\lThe network path to the pricing page\l"];
+
+s5 -> a0 [style=invis];
+s6 -> a1 [style=invis];
+s7 -> a3 [style=invis];
+s8 -> a2 [style=invis];
+// Invisible edges and ranks keep related boxes in columns.
+{rank=same; s0;s3;s4;s5;s6;s7;s8;legend;out;}
+{rank=same; a0;a1;a3;a2;}
+{rank=same; b0;b1;b2;b9;b12;}
+{rank=same; b3;b5;b4;b6;b11;}
+{rank=same; b7;b8;b10;}
+s0 -> a0 -> b0 -> b3 -> b7 [style=invis, weight=4];
+
+s0 -> b0 [label="prompts and commands", color="#777777", constraint=false];
+a1 -> b0 [label="prompts and commands", color="#b03030", penwidth=1.6, constraint=false];
+a0 -> b0 [label="project skill instructions", color="#b03030", penwidth=1.6, constraint=false];
+s3 -> b1 [label="project roots and session ids", color="#777777", constraint=false];
+a0 -> b1 [label="metadata and file mentions", color="#b03030", penwidth=1.6, constraint=false];
+b1 -> a3 [label="exposed recovery copies", color="#b03030", penwidth=1.6, constraint=false];
+s4 -> b1 [label="stored continuation text", color="#777777", constraint=false];
+s3 -> b2 [label="transcript path", color="#777777", constraint=false];
+a0 -> b2 [label="transcript goal records", color="#b03030", penwidth=1.6, constraint=false];
+s4 -> b2 [label="text Claude wrote in the transcript", color="#777777", constraint=false];
+s3 -> b3 [label="permissions and session events", color="#777777", constraint=false];
+a0 -> b3 [label="read content and labels", color="#b03030", penwidth=1.6, constraint=false];
+a1 -> b3 [label="sender rows and grants", color="#b03030", penwidth=1.6, constraint=false];
+s4 -> b3 [label="continuation and retention hint", color="#777777", constraint=false];
+a0 -> b4 [label="project and tracker instructions", color="#b03030", penwidth=1.6, constraint=false];
+s4 -> b4 [label="tracker work records and printed prompts", color="#777777", constraint=false];
+a1 -> b4 [label="repeated handoff requests", color="#b03030", penwidth=1.6, constraint=false];
+s3 -> b5 [label="model usage records", color="#777777", constraint=false];
+a0 -> b5 [label="pricing page text", color="#b03030", penwidth=1.6, constraint=false];
+a1 -> b5 [label="metrics refresh requests", color="#b03030", penwidth=1.6, constraint=false];
+a0 -> b6 [label="downloads and discovered paths", color="#b03030", penwidth=1.6, constraint=false];
+a2 -> b7 [label="tree and mutation list", color="#b03030", penwidth=1.6, constraint=false];
+a3 -> b7 [label="shared declarations files", color="#b03030", penwidth=1.6, constraint=false];
+a2 -> b8 [label="eval cases and fixtures", color="#b03030", penwidth=1.6, constraint=false];
+a3 -> b8 [label="shared override work files", color="#b03030", penwidth=1.6, constraint=false];
+a2 -> b9 [label="staged changes and commits", color="#b03030", penwidth=1.6, constraint=false];
+a3 -> b9 [label="a CLAUDE.md above the reader's folder", color="#b03030", penwidth=1.6, constraint=false];
+s4 -> b9 [label="staged patch", color="#777777", constraint=false];
+a2 -> b10 [label="candidate check code", color="#b03030", penwidth=1.6, constraint=false];
+a0 -> b10 [label="network pages and reports", color="#b03030", penwidth=1.6, constraint=false];
+s3 -> b11 [label="status JSON data", color="#777777", constraint=false];
+a0 -> b11 [label="context and setting files", color="#b03030", penwidth=1.6, constraint=false];
+a3 -> b11 [label="git metadata in a shared folder", color="#b03030", penwidth=1.6, constraint=false];
+a3 -> b6 [label="a gone project's folder in a shared folder", color="#b03030", penwidth=1.6, constraint=false];
+a2 -> b12 [label="marketplace and plugin manifests", color="#b03030", penwidth=1.6, constraint=false];
+b12 -> b6 [label="published content, at install and update", color="#777777", constraint=false];
+}

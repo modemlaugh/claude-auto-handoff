@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin } from 'claude-code'
 import type { Seen } from './harness'
-import { CONTEXT, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use, LIVE_COMPACT } from './harness'
+import { CONTEXT, TOOL, NEXT, HEADER, ROOT, FOLDER, SESSION_ID, session, begin, end, attempt, OPERATOR, prompt, EARLIER, use, LIVE_COMPACT } from './harness'
 
 // the session id after a /clear, which NEW_ID_AT_CLEAR gives.
 const CLEARED_ID = 'session-2'
@@ -347,7 +347,9 @@ describe('the context gauge', () => {
     expect(String(read1.result)).toBe(
       'The context is at 412K of 1000K tokens (41%). Around 400K, a clean seam is a good time to hand off; 65% (650K) is the ceiling.',
     )
-    expect(seen.checks).toEqual([CONTEXT])
+    // its own permission, then the handoff tool's: the answer says whether
+    // a handoff of claude's own would be refused now.
+    expect(seen.checks).toEqual([CONTEXT, TOOL])
   })
 
   test('right after a compaction the tool has no reading either', async ($, on) => {

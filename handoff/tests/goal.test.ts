@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 import type { Seen } from './harness'
 import {
   OWN, HINT, NEXT, ROOT, SESSION_ID, START, VERIFIED_ON, RECORD, GOAL, SET_ASIDE, TRANSCRIPT, offElsewhere, session, arm, begin,
@@ -314,6 +316,182 @@ describe("the /goal's check at an armed turn end", () => {
       ['none', undefined],
       ['passed', 'lint failed: 3 errors'],
     ])
+  })
+
+  // a live /goal whose condition is outside the shape the mod sets aside (a
+  // bracket with no pair, a line break, brackets two deep): by design its
+  // own check passes to claude at the arming turn's end, and the turn goes
+  // on, so claude's next tool call is the turn going on. the note still says
+  // so, and still points to the skill's /goal step; it does not say the mod
+  // failed to do what it should, nor send the operator after a Claude Code
+  // change, and neither does the transcript. a goal in the shape, whose check
+  // the mod set aside and the turn went on anyway, is that case, and keeps
+  // its note (above).
+  async function ownCheckPassed($: Engine, on: On, condition: string) {
+    const seen = await session($, on)
+    seen.files.set(TRANSCRIPT, [goalRow('set', condition), goalRow('check', condition)].join('\n'))
+    seen.stopBlock = `[${condition}]: not yet.`
+    await begin($)
+    await arm($)
+    const result = await stop($)
+    const note = await use($)
+    return { seen, result, note }
+  }
+
+  const FALSE_CAUSE = /as it should|may have changed|has changed|Claude Code changed/
+
+  for (const [shape, condition] of [
+    ['a bracket with no pair', "the parser accepts '[' in names"],
+    ['a line break', 'the build passes\nand the docs are updated'],
+    ['brackets two deep', 'the list [a [b] c] is sorted'],
+  ] as const) {
+    test(`a live goal's own check that passes by design, its condition holding ${shape}: the note and the transcript name no Claude Code change`, async ($, on) => {
+      const { seen, result, note } = await ownCheckPassed($, on, condition)
+      expect(result.block).toBe(`[${condition}]: not yet.`)
+      expect(seen.logs).not.toContain(SET_ASIDE)
+      expect(note).toContain(WENT_ON)
+      expect(note).toContain("follow the handoff skill's /goal step")
+      expect(note).not.toMatch(FALSE_CAUSE)
+      const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+      expect(wentOn).toHaveLength(1)
+      expect(wentOn[0]).not.toMatch(FALSE_CAUSE)
+    })
+  }
+
+  test("a live goal's own check that passes by design is not called another hook's block", async ($, on) => {
+    const { seen } = await ownCheckPassed($, on, "the parser accepts '[' in names")
+    const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+    expect(wentOn).toHaveLength(1)
+    expect(wentOn[0]).not.toContain("another hook's block")
+  })
+
+  // a block in the goal's shape that passes because the mod could not tell
+  // the /goal's state from the transcript: the read failed, or the last 20
+  // rows that name the goal record's type all hold it inside other rows. by
+  // design such a block passes (setGoalAside), and the turn goes on: nothing
+  // in Claude Code changed, so neither the note nor the transcript says it
+  // may have, nor that the mod failed to do what it should.
+  for (const [what, unreadable] of [
+    ['the transcript cannot be read', (seen: Seen) => seen.files.delete(TRANSCRIPT)],
+    ['no command can run on the host', (seen: Seen) => (seen.isProcessBroken = true)],
+    [
+      'the last 20 rows that name the goal record all hold it nested',
+      (seen: Seen) => {
+        const nested = '{"type":"user","toolUseResult":{"attachment":{"type":"goal_status","met":false,"condition":"x"}}}'
+        seen.files.set(TRANSCRIPT, [goalRow('set', 'a.txt and b.txt exist in this folder'), ...Array.from({ length: 20 }, () => nested)].join('\n'))
+      },
+    ],
+  ] as const) {
+    test(`a goal-shaped block that passes because ${what}: the note and the transcript name no Claude Code change`, async ($, on) => {
+      const seen = await session($, on)
+      goalChecks(seen)
+      unreadable(seen)
+      await begin($)
+      await arm($)
+      expect((await stop($)).block).toBe(GOAL)
+      expect(seen.logs).not.toContain(SET_ASIDE)
+      const note = await use($)
+      expect(note).toContain(WENT_ON)
+      expect(note).toContain("follow the handoff skill's /goal step")
+      expect(note).not.toMatch(FALSE_CAUSE)
+      const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+      expect(wentOn).toHaveLength(1)
+      expect(wentOn[0]).not.toMatch(FALSE_CAUSE)
+    })
+  }
+
+  // a latest goal record of a shape the mod does not know may mean the
+  // record's format moved in Claude Code: there the note keeps its words.
+  test("a goal-shaped block that passes because the latest goal record has a shape the mod does not know: the note keeps its alarm", async ($, on) => {
+    const seen = await session($, on)
+    goalChecks(seen)
+    seen.files.set(TRANSCRIPT, '{"type":"attachment","attachment":{"type":"goal_status","met":false,"condition":"a.txt and b.txt exist in this folder","verdict":"x"}}')
+    await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe(GOAL)
+    const note = await use($)
+    expect(note).toContain("the mod did not set it aside as it should.")
+    expect(note).toContain('so Claude Code may have changed.')
+  })
+
+  // another hook's block that does not open with a bracket, as a goal's
+  // check does, is not read for the goal's state: even where that state
+  // cannot be read, the transcript calls it another hook's block.
+  test("another hook's block with no bracket at its start keeps its words where the goal's state cannot be read", async ($, on) => {
+    const seen = await session($, on)
+    seen.stopBlock = 'lint failed: 3 errors'
+    await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe('lint failed: 3 errors')
+    expect(await use($)).toContain(WENT_ON)
+    const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+    expect(wentOn).toHaveLength(1)
+    expect(wentOn[0]).toContain(`the mod let another hook's block through there: "lint failed: 3 errors". Another Stop hook may have sent Claude back.`)
+  })
+
+  // the live goal's own check is told apart from another hook's block in the
+  // goal's shape by its condition: the transcript's live goal must be the
+  // block's bracketed text. a block in that shape with another condition,
+  // or one that opens with a bracket outside that shape, is another hook's.
+  for (const [what, block] of [
+    ['a block in the goal shape with another condition', '[tests]: 3 failing; fix them before stopping'],
+    ['a block that opens with a bracket, outside the goal shape', '[ci] build failed on main'],
+  ] as const) {
+    test(`a live goal outside the shape the mod sets aside, and ${what}: the note and the transcript call it another hook's block`, async ($, on) => {
+      const seen = await session($, on)
+      const condition = "the parser accepts '[' in names"
+      seen.files.set(TRANSCRIPT, [goalRow('set', condition), goalRow('check', condition)].join('\n'))
+      seen.stopBlock = block
+      await begin($)
+      await arm($)
+      expect((await stop($)).block).toBe(block)
+      const note = await use($)
+      expect(note).toContain(WENT_ON)
+      expect(note).not.toContain('by design')
+      const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+      expect(wentOn).toHaveLength(1)
+      expect(wentOn[0]).toContain(`the mod let another hook's block through there: "${block}"`)
+    })
+  }
+
+  // the reason a turn end passed a block is that turn end's own: within one
+  // arming turn, the live goal's own check passed at one turn end (and the
+  // operator's prompt into the turn explains that the turn went on), then
+  // another hook's block at the next. the note and the transcript call the
+  // second another hook's block, not the goal's own check.
+  test("a later turn end's block in the same arming turn is not given the reason of the turn end before it", async ($, on) => {
+    const seen = await session($, on)
+    const condition = "the parser accepts '[' in names"
+    seen.files.set(TRANSCRIPT, [goalRow('set', condition), goalRow('check', condition)].join('\n'))
+    seen.stopBlock = `[${condition}]: not yet.`
+    const turnId = await begin($)
+    await arm($)
+    expect((await stop($)).block).toBe(`[${condition}]: not yet.`)
+    await prompt($, OPERATOR, 'one more thing', turnId)
+    expect(await use($)).toBe('')
+    seen.stopBlock = 'lint failed: 3 errors'
+    expect((await stop($)).block).toBe('lint failed: 3 errors')
+    const note = await use($)
+    expect(note).toContain(WENT_ON)
+    expect(note).not.toContain('by design')
+    const wentOn = seen.logs.filter(line => line.startsWith('a turn with an armed handoff went on after a turn end'))
+    expect(wentOn).toHaveLength(1)
+    expect(wentOn[0]).toContain(`the mod let another hook's block through there: "lint failed: 3 errors"`)
+  })
+
+  // the true case: the mod set the goal's check aside, and the turn went on
+  // anyway, so the check reached claude some other way. the note keeps its
+  // alarm: the mod did not set it aside as it should, and claude tells the
+  // operator that Claude Code may have changed.
+  test('a tool call after the check was set aside: the note says the check was not set aside as it should, and that Claude Code may have changed', async ($, on) => {
+    const seen = await session($, on)
+    goalChecks(seen)
+    await begin($)
+    await arm($)
+    await stop($)
+    const note = await use($)
+    expect(note).toContain("If it was your /goal's message (\"Stop hook feedback:\" and the goal's condition in square brackets), the mod did not set it aside as it should.")
+    expect(note).toContain("tell the operator in one line: auto-handoff did not set the /goal's check aside, so Claude Code may have changed.")
   })
 
   test('a long block is quoted in part', async ($, on) => {

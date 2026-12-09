@@ -18,6 +18,9 @@
 # typed, and, where a case asks for it, the goal-record canary's first goal
 # met, so that canary reaches its later waits. where a case asks for it, the
 # pane shows a turn at work from the trigger until the case's pane shows.
+# the stub acts as a tmux server that runs already with another config: the
+# transcript lands in the run's config only when the session's command sets
+# it, as a real server gives a new session its own environment.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -52,9 +55,12 @@ cat >"$WORK/stub/tmux" <<'EOF'
 #!/usr/bin/env bash
 s=$STUB_STATE
 clock=$(cat "$s/clock")
+# the session writes its transcript in its own config: the one its command
+# sets, else claude code's default under HOME (the case's own folder).
 transcript() {
-  local t
-  t="$CLAUDE_CONFIG_DIR/projects/$(sed 's#[^a-zA-Z0-9]#-#g' <"$s/dir")"
+  local t c
+  c=$(cat "$s/session-config" 2>/dev/null)
+  t="${c:-$HOME/.claude}/projects/$(sed 's#[^a-zA-Z0-9]#-#g' <"$s/dir")"
   mkdir -p "$t" && echo "$1" >>"$t/run.jsonl"
 }
 shown() {
@@ -64,6 +70,12 @@ shown() {
 case "${1:-}" in
   new-session)
     printf '%s\n' "$*" >"$s/command"
+    # a tmux server that runs already gives a new session its own
+    # environment, not the caller's: here one whose config is another
+    # folder. only what the command itself sets before claude reaches the
+    # session.
+    cmd=${!#}
+    CLAUDE_CONFIG_DIR="$s/server-config" sh -c "${cmd%%claude --*}printenv CLAUDE_CONFIG_DIR" >"$s/session-config" || :
     while [ $# -gt 0 ]; do
       if [ "$1" = -c ]; then printf '%s' "$2" >"$s/dir"; fi
       shift
@@ -235,7 +247,7 @@ verdict() {
   done
   echo "$at" >"$state/at"
   PATH="$WORK/stub:$PATH" STUB_STATE="$state" CLAUDE_CONFIG_DIR="$WORK/$name.config" \
-    CANARY_TMP="$WORK/$name.work" CANARY_WAIT=6 \
+    HOME="$WORK/$name.home" CANARY_TMP="$WORK/$name.work" CANARY_WAIT=6 \
     timeout 120 bash "$canary" --mod "$PWD/handoff" >"$WORK/$name.out" 2>&1
   code=$?
   if [ "$code" -ne "$want" ]; then
