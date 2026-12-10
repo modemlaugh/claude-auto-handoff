@@ -47,7 +47,7 @@ jobs:
           import json
           import os
 
-          count = 16
+          count = 12
           runner = "ubuntu-latest"
           checks = [
               {"name": "validation", "steps": "validate unit-tests"},
