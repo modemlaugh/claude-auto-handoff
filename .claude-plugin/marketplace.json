@@ -9,7 +9,12 @@
   "plugins": [
     {
       "name": "auto-handoff",
-      "source": "./handoff",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/modemlaugh/claude-auto-handoff.git",
+        "path": "handoff",
+        "ref": "stable"
+      },
       "description": "Claude hands its own session off: compact with a retention hint, then continue with a prompt it wrote"
     }
   ]

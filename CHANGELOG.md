@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Installs follow the `stable` branch. The plugin list fetches the plugin
+  from `stable`, which moves only at a release, so work merged to `main`
+  reaches you at the next release.
 - Only your own input counts as yours. The handoff skill says who you
   are (the person at the session: what you type, send from a remote
   control client, or ping from Slack), and every list of sources whose
