@@ -28,8 +28,12 @@ Three kinds of people use what this repository holds.
   runs, and for a handoff the operator asked for it uses its print path
   (see "What the plugin can do").
 - A contributor or the maintainer who runs the checks in `bin/` on a
-  change. The inputs there: the change's code, tests, scripts and mutation
-  list.
+  change. GitHub runs the same checks on its hosted runners, from the
+  workflows in `.github/workflows/`: on each pull request to `main` (an
+  outside contributor's only after the maintainer approves the run), on
+  each push to `main`, every six hours for a new Claude Code version and
+  the pricing page, and by hand. The inputs there: the change's code,
+  tests, scripts and mutation list.
 - The maintainer who publishes a release. The input there: the tree that
   is published.
 
@@ -72,6 +76,8 @@ Three kinds of people use what this repository holds.
   as said above.
 - Someone who holds this repository or its GitHub account. An install
   runs what the repository publishes; see "Inherited controls" below.
+- Someone who holds GitHub's hosted runners or its Actions service. The
+  checks there rely on what GitHub maintains: see "Inherited controls".
 - Bugs in Claude Code itself, unless the plugin relies on behavior Claude
   Code does not promise.
 - The network path to the pricing page.
