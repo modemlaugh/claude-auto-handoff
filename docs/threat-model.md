@@ -291,8 +291,8 @@ The system overview shows the trust zones and the count of data flows between th
 | Other senders | Peer sessions, channels, schedules and task notices. | May request a handoff but may not change settings. |
 | Other accounts | Other local users and shared temporary folders. | May access shared files but not the operator's private configuration. |
 | Candidate change | Contributor code, tests, scripts and mutation descriptions. | Must be reviewed before execution in a separate clone. |
-| Check environment | The maintainer's check processes and scratch sessions. | Executes reviewed candidate code with the runner's access. |
-| Published repository | Published code, installation sources and release metadata. | Supplies trusted installed code; repository takeover is out of scope. |
+| Check environment | The maintainer's check processes and scratch sessions, and the workflow runs on GitHub's hosted runners. | Executes reviewed candidate code with the runner's access. |
+| Published repository | The branch `main`, whose plugin list and install guide installs read, the branch `stable`, whose `handoff/` installs load, and release metadata. | Supplies trusted installed code, from `stable` at a release; repository takeover is out of scope. |
 
 ### Trust boundaries
 
@@ -414,15 +414,20 @@ Files: `git-hooks/`, `bin/privacy-gate.py`, `release/published-paths.txt`
 
 #### Continuous integration
 
-The workflow files wait under `ci/workflows/` and do nothing until moved to
-`.github/workflows/`. Once enabled, pull requests, scheduled version lists
-and network pages meet GitHub runner checks and the text written into
-failure issues. No CI job runs the canaries, the evals or any check on a
-stranger's pull request with secrets.
+GitHub runs the workflows in `.github/workflows/` on its hosted runners.
+`checks.yml` runs on each pull request to `main`, with the pull request's
+own tree and its own copy of the workflow, on each push to `main`, and by
+hand. `new-claude-code.yml` runs every six hours and by hand, with the tree
+of the branch it runs on, `main` on the schedule: it checks each new Claude
+Code version that npm lists, and the pricing page, and opens a public issue
+when a check fails. Pull requests, npm's version list and the pricing page
+meet the checks here, and the text written into failure issues. A run on an
+outside contributor's pull request starts only after the maintainer
+approves it. No workflow reads a secret or runs the canaries or the evals.
 
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
-Entry points: workflow activation; version lists; pricing page; failure reports
+Entry points: pull request runs; version lists; pricing page; failure reports
 Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`
 
 #### Status line
@@ -437,13 +442,23 @@ Files: `examples/statusline.sh`
 
 #### Releases
 
-The repository's published content reaches installed sessions at their next
-update. Marketplace and plugin manifests decide what installation loads,
-under the install and update steps the user follows.
+A marketplace install reads the plugin list from `main`: Claude Code keeps
+a clone of the repository that follows `main`, and a new install takes the
+list's entry from it. The entry names the branch `stable`, by the
+repository's full HTTPS address, and the folder `handoff/`: an install made
+from it fetches that folder from `stable` into Claude Code's plugin cache
+and loads that copy. It takes a moved `stable` at a version change, and
+ignores a version change on `main`; `stable` moves only at a release. An
+install keeps the source it was made from: one made from the earlier entry,
+`./handoff` in the marketplace's clone of `main`, still takes `main`'s
+`handoff/` at a version change, until it is uninstalled and installed again,
+and a link install's update pulls its clone's branch. The plugin and hooks
+manifests in `handoff/` decide what an install loads, under the install and
+update steps of the install guide, which a session reads from `main`.
 
 Outer trust zones: Candidate change
 Inner trust zone: Published repository
-Entry points: marketplace source; plugin manifest; hooks manifest; updates
+Entry points: plugin list's entry, read from `main`; `stable`'s `handoff/`; plugin manifest; hooks manifest; updates at a version change; an install made from the earlier entry
 Files: `.claude-plugin/marketplace.json`, `handoff/.claude-plugin/plugin.json`, `handoff/hooks/hooks.json`, `INSTALL.md`
 
 ### Files that hold no trust boundary
@@ -656,15 +671,17 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | partially mitigated: Dormant CI policy stops these jobs today; F-041 accepts keeping the workflows dormant and requires any future activation to keep stranger code away from secrets and paid live checks. | Dormant CI policy | F-041 |
+| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the two jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
 | T-41 | A network response or report field produces a misleading version check or failure issue. | Content that Claude reads | Tampering | low: Published content | low | mitigated: CI input handling validates versions used for checks and passes report values as quoted data rather than shell code; only the page publisher or an out-of-scope party on the network path can write the text. | CI input handling | none |
-| T-42 | A candidate check or network request consumes unbounded runner resources. | A contributor's pull request | Denial of service | medium: Check machine | low | mitigated: Workflow job deadlines and fetch limits bound enabled runs. | CI input handling | none |
+| T-42 | A candidate check or network request consumes unbounded runner resources. | A contributor's pull request | Denial of service | medium: Check machine | low | mitigated: Workflow job deadlines and fetch limits bound each run, and a run on an outside contributor's pull request starts only after the maintainer approves it. | CI input handling; Pull request run limits | none |
+| T-61 | A contributor's pull request changes the workflow or the check scripts that its own run uses, since a pull request's run takes both from the pull request's tree, so that its checks pass without checking the change. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: Candidate review has the maintainer read the whole change, its workflows and check scripts included, before a check runs on it and before it merges, so a passing run is not what admits the change. | Candidate review | none |
+| T-62 | A contributor's pull request run saves an Actions cache entry that a scheduled run reads as the record of a passing check, so that a new Claude Code version is never checked. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: A cache entry that a pull request's run saves is scoped to that pull request, and the scheduled runs on `main` do not restore it. | Pull request run limits | none |
 
 Kinds that do not apply here:
 
 - Spoofing: GitHub runner identity and repository account access are inherited; takeover is out of scope.
 - Repudiation: Failure issues are notifications, not an independent authorization audit.
-- Elevation of privilege: Execution with runner credentials is covered by Information disclosure.
+- Elevation of privilege: A run on a pull request holds only a token that reads the repository; obtaining a stronger credential is T-40.
 - Prompt injection: These scripts parse values and build report text without invoking a model; later readers' use is outside this path.
 
 ### Status line
@@ -686,16 +703,16 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-45 | What an install delivers differs from what the maintainer intended users to run or have: extra artifacts, a missing license copy or code no signature ties to the maintainer. | No attacker: a mistake | Tampering | low: Published content | low | partially mitigated: Repository and account access protect the trusted source, but releases carry no independent signature, the installed subtree holds no license copy (the repository's remains available) and installs carry test fixtures, which stay off PATH. | Repository and account access | F-028, F-029, F-030 |
+| T-45 | What an install delivers differs from what the maintainer intended users to run or have: extra artifacts, a missing license copy, code no signature ties to the maintainer, or work merged to `main` that no release carries. | No attacker: a mistake | Tampering | low: Published content | medium | partially mitigated: Repository and account access protect the trusted source, and the plugin list's entry sends each new install to `stable`, but releases carry no independent signature, the installed copy holds no license (the marketplace's clone of the repository does), installs carry test fixtures, which stay off PATH, and an install made before installs followed `stable` still takes `main`'s `handoff/` at its update (F-112). | Repository and account access; Release branch source | F-028, F-029, F-030, F-112 |
 | T-46 | Release history exposes past vulnerabilities and contributor metadata to public readers. | No attacker: a mistake | Information disclosure | low: Published content | high | accepted risk: Existing clones and public credit preserve this information and no additional plugin capability follows. | none | F-031, F-032, F-033 |
-| T-47 | A contributor's change accepted for release alters manifests, plugin code, skill instructions or installation steps that every user's next update loads or follows. | A contributor's pull request | Elevation of privilege | high: Account files | medium | partially mitigated: Candidate review requires reading the entire change and passing the full test and mutation gate before release, selecting the code trusted for installation, but for the move script in the installation steps the suite reads the script block by a simpler rule than Markdown's, so a change built for it can make the suite test other lines than the block that a user copies. | Candidate review | F-047 |
-| T-48 | A contributor's released skill or installation text directs a user's model to take unintended account actions. | A contributor's pull request | Prompt injection | high: Account files | medium | mitigated: Candidate review requires reading changed instructions before release, and the installing or running model relies on Anthropic's classifiers, which this project has not measured on this path. | Candidate review; Anthropic's classifiers | none |
+| T-47 | A contributor's accepted change alters manifests, plugin code, skill instructions or installation steps that installs load or follow: the plugin list and the install guide from `main` once it merges, the plugin's folder from `stable` at the next release. | A contributor's pull request | Elevation of privilege | high: Account files | medium | partially mitigated: Candidate review requires reading the entire change and passing the full test and mutation gate before it merges, and so before it reaches `main` or a release, selecting the code trusted for installation, but for the move script in the installation steps the suite reads the script block by a simpler rule than Markdown's, so a change built for it can make the suite test other lines than the block that a user copies. | Candidate review | F-047 |
+| T-48 | A contributor's skill text, released on `stable`, or installation text, read from `main`, directs a user's model to take unintended account actions. | A contributor's pull request | Prompt injection | high: Account files | medium | mitigated: Candidate review requires reading changed instructions before they merge, and the installing or running model relies on Anthropic's classifiers, which this project has not measured on this path. | Candidate review; Anthropic's classifiers | none |
 
 Kinds that do not apply here:
 
 - Spoofing: A compromised publishing account already controls installed code and is explicitly out of scope.
 - Repudiation: Release history exposes attribution but makes no independent nonrepudiation guarantee.
-- Denial of service: This boundary describes delivered artifacts; checks and execution are covered at their own boundaries.
+- Denial of service: This boundary describes delivered artifacts, and a fetch that fails stops the install with Claude Code's error, as the same entry with the `owner/repo` form of the address did when it was tried, cloned over SSH on a machine with no GitHub SSH setup; checks and execution are covered at their own boundaries.
 
 ## Security controls
 
@@ -790,6 +807,20 @@ metadata that points into another repository. This does not cover archives,
 synced folders or other project copies made without git clone (F-015).
 
 Maintained by: Git
+
+#### Pull request run limits
+
+GitHub Actions runs a workflow on the `pull_request` event, the only event
+on which these workflows run a pull request's tree, with no secret and with
+a token that only reads when the pull request comes from a fork, whatever
+the workflow asks for. This repository's setting makes each run on an
+outside contributor's pull request wait until the maintainer approves it. A
+cache entry that a pull request's run saves is scoped to that pull request,
+and a run on `main` does not restore it. The workflows rely on these limits
+for the runs that hold a contributor's code; the approval setting is the
+maintainer's choice, and GitHub enforces it.
+
+Maintained by: GitHub
 
 ### System-specific controls
 
@@ -949,7 +980,7 @@ Checked by: `bin/test-install-move-script.sh`
 
 #### Candidate review
 
-The contributor procedure requires reading the entire change before running checks in a separate clone, and forbids checking it out in a clone loaded by a link install. This is a contributor procedure, not a sandbox.
+The contributor procedure requires reading the entire change, in a separate clone, before any check runs on it, approving its run on GitHub included for an outside contributor's pull request, and forbids checking it out in a clone loaded by a link install. This is a contributor procedure, not a sandbox.
 
 Where: `CONTRIBUTING.md`, `CLAUDE.md` (checks and contributor review)
 Checked by: nothing: human review quality and compliance are not mechanically established
@@ -1012,12 +1043,39 @@ authority and the reader's access, without guaranteeing model compliance.
 Where: `bin/privacy-gate.py` (PROMPT, judge, DEFAULT_READER)
 Checked by: `bin/test-privacy-gate.sh` (the clean-push cases inspect the reader's prompt and verdict handling; no case directly asserts the data instruction, random markers or empty working folder)
 
-#### Dormant CI policy
+#### Workflow permissions
 
-Workflows do nothing under ci/workflows/. Activation must keep stranger code away from secrets and live canaries and evals.
+Each workflow sets its default token to read the repository's contents and
+nothing more, and `checks.yml` asks for no more in any job. In
+`new-claude-code.yml`, the jobs `report` and `prices` also ask for
+`issues: write`, by design, to open the public issue for a failed check;
+that workflow runs only on the schedule and by hand, with the code of the
+branch it runs on, so no pull request's code runs with that token, and what
+reaches the issue is the version, the failed step's name and the run's
+address, handled by CI input handling. No workflow reads a secret, and each
+checkout keeps no credentials. No workflow runs the canaries or the evals:
+`bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
+gate, the shell suites, whose canary and eval suites run on stand-ins, the
+document checks and shellcheck, on runners with no login and no API key.
+This keeps a stranger's code away from secrets and from paid live checks.
 
-Where: `.github/workflows/checks.yml`, `.github/workflows/new-claude-code.yml` (headers and permissions)
-Checked by: `bin/test-ci-checks.sh`; nothing proves compliance with a future activation
+Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, report, prices); `bin/ci-checks.sh` (its steps)
+Checked by: nothing: no suite reads the workflows' events, permissions or secrets; a change to them is read in review (Candidate review)
+
+#### Release branch source
+
+The plugin list's entry fetches the plugin's folder, `handoff/`, from the
+branch `stable`, which the maintainer moves only at a release, by the
+repository's full HTTPS address. An install made from it loads `stable`'s
+`handoff/`, takes a moved `stable` at a version change, and ignores a
+version change on `main`, so work merged to `main` reaches it only at a
+release. The address is written in full because the `owner/repo` form was
+cloned over SSH, which fails on a machine with no GitHub SSH setup. An
+install keeps the source it was made from, so this does not reach an
+install made from the earlier entry, nor a link install (F-112).
+
+Where: `.claude-plugin/marketplace.json` (the plugin's source entry)
+Checked by: a live measurement on Claude Code 2.1.340 and 2.1.341: a fresh install's cached copy equalled `stable`'s `handoff/` byte for byte and a live session loaded it, and an install followed a moved `stable` and ignored a version change on `main`; no suite repeats it, and `claude plugin validate --strict .` checks only the list's form
 
 #### CI input handling
 
@@ -1262,7 +1320,7 @@ whose remediation is in progress.
 | F-025 | Pricing and calibration | T-22 | Repeated accepted refreshes can move price ratios step by step within absolute bounds. | Restricting refresh to the operator was considered and not taken to preserve manual refresh when automatic refresh has not caught a price change. | Each fetch has size and time bounds and a 2.5-times comparison against the last stored prices. |
 | F-026 | Installation and updates | T-25 | Legacy cleanup follows a project configuration link outside the project. | The operator confirms the listed folders before removal. | The target must already contain the legacy state folder and the procedure requires confirmation. |
 | F-027 | Installation and updates | T-26 | A missing dependency may be installed without a separate consent prompt. | The procedure relies on the shell permission prompt. | Default mode prompts; auto mode or an allow rule can allow the command. |
-| F-028 | Releases | T-45 | The installed plugin subtree omits a license copy. | The license is supplied at the repository root. | The full repository copy retained by marketplace installation contains it. |
+| F-028 | Releases | T-45 | The installed copy, a checkout of `handoff/` from `stable`, holds no license copy. | The license is supplied at the repository root. | The marketplace's clone of the repository, which Claude Code keeps while the marketplace is added and which follows `main`, holds the same license at its root. |
 | F-029 | Releases | T-45 | Installed artifacts include tests and stand-ins named gh and git. | They are not placed on PATH by installation. | The git stand-in delegates outside the fixture; gh uses local fixture data and logs, never a network client, though it may report a write as successful. |
 | F-030 | Releases | T-45 | Installations trust the newest release without a release signature. | Signing was considered and not taken because a key published by the same repository adds no independent trust source. | Repository and account access protect the trusted source; their compromise is out of scope. |
 | F-031 | Releases | T-46 | Old tags and descriptions of remediated vulnerabilities remain public. | Removing tags was considered and not taken because it breaks existing clones and the changes are already readable. | The changelog helps users decide when to update. |
@@ -1275,7 +1333,6 @@ whose remediation is in progress.
 | F-038 | Contributor checks | T-31 | Interrupted mutation scoring can leave busy processes behind. | The recorded interruption case has no attacker. | Ordinary completed runs clean up their work; the interruption gap remains. |
 | F-039 | Eval and canary sessions | T-35 | Eval command filtering covers lookup by name and full-path gh calls remain possible. | The measured eval sandbox had no login, token or GitHub network access. | The wrapper filters PATH, refuses to remove the only required tool, and a clone cannot plant its leading metadata tools folder. |
 | F-040 | Eval and canary sessions | T-33 | Canary work folders, plugin copies and transcripts remain after a run. | They are deliberately retained for inspection. | The work folder is private to the runner. |
-| F-041 | Continuous integration | T-40 | Checks execute candidate code and would expose secrets supplied to a stranger's tree. | Workflows are dormant until moved into the hosting service's workflow folder. | Enabled CI must never run canaries, evals or stranger checks with secrets. |
 | F-042 | Handoff execution | T-12 | A continuation can assert operator approval that was never given. | Rejecting unrecorded approval claims in the header was considered and not taken because it could interrupt work whose approval was given earlier. | The tool and skill forbid invented approval; framing evaluations measure substantial residual risk. |
 | F-043 | Handoff execution | T-13 | A false claim in an unframed retention hint can reach a summary. | The added fact-and-approval evidence frame was not shipped because it did not improve the measured false-summary-fact result over the existing summarizer instruction alone. | Tool and skill instructions prohibit imported instructions and invented approval at composition. |
 | F-044 | Handoff execution | T-16 | Near-target and idle handoffs are outside the small-handoff count. | The cap is deliberately limited to small Claude handoffs and does not bound all unattended cost. | Three counted handoffs cause the next non-idle Claude handoff of any size to be refused. |
@@ -1302,6 +1359,7 @@ whose remediation is in progress.
 | F-080 | Public repository gate | T-52 | The keyword scan reads files only as UTF-8 and UTF-16, so a name inside a gzip file, an image chunk, a PDF stream or a zip file passes it, and the reader is shown only compressed bytes. | A hardening pass recorded it as worth a fix but not blocking: in its one live run the reader refused the file that it could not read. | The judging reader reads every new commit's patch, and a push goes out only on its clean verdict; no published file is binary today. |
 | F-081 | Session files and recovery | T-04 | The README says that the file-tool refusal covers spellings that macOS folds beyond letter case, but the plugin's fold leaves the capital sharp s apart from "ss", so a path spelled with it is not recognized. | A hardening pass recorded it as worth a fix but not blocking: in its one live session Claude Code itself refused the write, which went through a link. | Claude Code refused the write through a symbolic link, seen on one version; the refusal is a check in depth, not a barrier for the whole account. |
 | F-103 | Installation and updates | T-56 | A session's write to the link store between the move script's last comparison of that store and its removal is lost, and the move still ends done. | Its only remediation changes what the move does: a count of running sessions before the removal, made whatever the comparison finds, would stop a move that ends done today. | Every session must be closed before the move, and the script stops when the link store changed after its backup; the window is the time between one comparison and one removal. |
+| F-112 | Releases | T-45 | An install made before installs followed `stable`, a marketplace install from the earlier entry or a link install, takes `main`'s `handoff/` at its update after a version change on `main`, so work merged to `main` that no release carries reaches it. | Claude Code keeps the source that an install was made from, and a check for such an install in the install guide's Update is planned before the next release. | The changelog tells users to uninstall and install once more, which moves a marketplace install to `stable` and keeps its settings, and each change on `main` was read in full and passed the full test and mutation gate before it merged. |
 
 ## Recommended mitigations
 

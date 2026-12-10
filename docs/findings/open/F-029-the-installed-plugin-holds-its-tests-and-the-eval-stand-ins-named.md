@@ -4,7 +4,7 @@ trust-boundary: Releases
 status: accepted
 anchor-file: .claude-plugin/marketplace.json
 anchor-function: -
-anchor-line: "source": "./handoff",
+anchor-line: "path": "handoff",
 links: docs/threat-model.md, "Risks that are not remediated"
 ---
 
