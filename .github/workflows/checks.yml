@@ -48,12 +48,9 @@ jobs:
           import os
 
           count = 4
-          runner = "ubuntu-latest"
+          runner = "macos-latest"
           checks = [
-              {"name": "validation", "steps": "validate unit-tests"},
-              {"name": "mutation-list", "steps": "mutation-list"},
-              {"name": "shell-suites", "steps": "shell-suites"},
-              {"name": "docs", "steps": "docs-check shellcheck"},
+              {"name": "all", "steps": "validate unit-tests mutation-list shell-suites docs-check shellcheck"},
           ]
           modes = ["everyday"]
           if os.environ["FULL"] == "true":
