@@ -1,9 +1,29 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Plugin } from 'claude-code/testing'
 import { OWN, HINT, NEXT, HEADER, BOX_LEAD, AFTER_COMPACTION, LIMITS, enclosed, SCOUT, WRITER, FINISHED, session, arm, begin, end, attempt, prompt, settle, drain, EARLIER, ESC_BEFORE_COMPACTION, ESC_DURING_COMPACTION, HOLD, flush, LIVE_COMPACT, IN_FLIGHT, refuse } from './harness'
 const BOX_COMMAND =
   'The prompt box was left alone: the continuation prompt starts with /, ! or # behind invisible characters, ' +
   'which could run as a command. The prompt is in the transcript above.'
+
+// the engine goes on from the first main turn end without the hooks beneath
+// this one, as when a hook above settles first, the person interrupts, or a
+// slow hook beneath overruns its budget (the declarations, on a hook's
+// signal); the hooks beneath still run, and may finish late. later turn ends
+// pass as usual.
+const FIRST_TURN_END_ABANDONED: Plugin = {
+  name: 'first-turn-end-abandoned',
+  tier: 'prepend',
+  register(on) {
+    let count = 0
+    on('turn.complete', (_$, e, next) => {
+      if (e.agentId !== undefined) return next(e)
+      count += 1
+      if (count > 1) return next(e)
+      void next(e).catch(() => undefined)
+      return { text: e.answer }
+    })
+  },
+}
 describe('crossing', () => {
   test('a normal main turn end compacts with the hint, then submits the continuation once', async ($, on) => {
     const seen = await session($, on)
@@ -202,6 +222,61 @@ describe('crossing', () => {
     await seen.clock.advance(HOLD)
     await flush($)
     expect(seen.submits).toEqual([])
+  })
+
+  // the engine went on from the first turn's end while a hook beneath the
+  // mod was still at work on it (atTurnEnd waits on a gate); the next turn
+  // starts and arms, and only then does that late turn end reach the mod.
+  // the handoff was armed in the turn that runs now, not in a stale one: it
+  // stays armed for that turn's own end, and crosses there.
+  test("a late end of an earlier turn leaves the handoff armed in the running turn, which crosses at its own end", { plugins: [FIRST_TURN_END_ABANDONED] }, async ($, on) => {
+    const seen = await session($, on)
+    let open = () => {}
+    const gate = new Promise<void>(resolve => (open = resolve))
+    seen.atTurnEnd = () => gate
+    const first = await begin($, 'some work')
+    await end($, first)
+    const second = await begin($, 'hand off now')
+    const armed = await arm($)
+    expect(String(armed.result).startsWith('Armed.')).toBe(true)
+    open()
+    await flush($)
+    expect(seen.logs.filter(line => line.includes('dropped a stale handoff'))).toEqual([])
+    await end($, second)
+    await flush($)
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(HEADER)).toBe(true)
+    expect(seen.submits[0]?.endsWith(`\n\n${enclosed(NEXT)}`)).toBe(true)
+  })
+
+  // the same late end, let through while the running turn's own end is at
+  // work: that end has already cleared the turn it ends (the usage read of a
+  // turn end on an answer comes just after), and has not yet taken the arm.
+  test("a late end of an earlier turn, while the running turn's own end is at work, leaves that turn its handoff", { plugins: [FIRST_TURN_END_ABANDONED] }, async ($, on) => {
+    const seen = await session($, on)
+    let open = () => {}
+    const gate = new Promise<void>(resolve => (open = resolve))
+    seen.atTurnEnd = () => gate
+    const first = await begin($, 'some work')
+    await end($, first)
+    const second = await begin($, 'hand off now')
+    const armed = await arm($)
+    expect(String(armed.result).startsWith('Armed.')).toBe(true)
+    let isLate = false
+    seen.inUsage = async () => {
+      open()
+      for (let i = 0; i < 20; i++) await flush($)
+      isLate = true
+    }
+    await end($, second)
+    await flush($)
+    expect(isLate).toBe(true)
+    expect(seen.logs.filter(line => line.includes('dropped a stale handoff'))).toEqual([])
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.submits).toHaveLength(1)
+    expect(seen.submits[0]?.startsWith(HEADER)).toBe(true)
+    expect(seen.submits[0]?.endsWith(`\n\n${enclosed(NEXT)}`)).toBe(true)
   })
 
   test('two ends of the same turn at once cross only once', async ($, on) => {

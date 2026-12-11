@@ -9,9 +9,12 @@
 # claude never saw the goal's message before the crossing, the next context
 # finished the goal, and no other session's message reached the run (the
 # session refuses them; bin/goal-path-check.py is the verdict). on a
-# pass the mod itself records the version in
-# the plugin's store, which ends its version note; the script checks that
-# this run's session wrote the record.
+# pass the mod under test records the version in its own store, which ends
+# that copy's version note; the script checks that this run's session wrote
+# the record. the store is named by the plugin's id, and the copy here
+# loads as a project skill, so an installed copy of the plugin keeps a store
+# of its own: its note ends at its own next handoff that crosses under a
+# goal.
 #
 # run it after a claude code update, or when the mod says the /goal support
 # is not verified on this version, or that a turn went on after a handoff
@@ -39,7 +42,7 @@ REPO=$(pwd)
 sendback=0
 usage() { echo "usage: $0 [--mod <dir>] [--send-back] [<git-ref>]" >&2; exit 2; }
 own_arg() { [ "$1" = --send-back ] || return 1; sendback=1; }
-canary_args 33 "$@"
+canary_args 36 "$@"
 canary_setup 480
 # the project holds the mod as a project skill.
 scratch_project "goal-path canary" "$mod"

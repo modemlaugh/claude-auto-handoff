@@ -161,6 +161,204 @@ else
   echo "FAIL  the declarations read are the ones in that folder: $(grep '^declarations:' "$WORK/out")"
   fails=$((fails + 1))
 fi
+# An installed version may have started without loading its declarations.
+# Search past that empty newest folder, in numeric version order.
+printf '#!/bin/sh\necho "9.9.11 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+for chosen in 9.9.9 9.9.10; do
+  base="$WORK/fallback-$chosen/bundled-skills"
+  plant "$base" && mkdir -p "$base/9.9.11" || exit 1
+  if [ "$chosen" = 9.9.10 ]; then
+    cp -R "$base/9.9.9" "$base/9.9.10" || exit 1
+  fi
+  env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+    bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+  rc=$?
+  if [ "$rc" = 0 ] && grep -qF "using $chosen's" "$WORK/out" &&
+    grep -qF "($base/$chosen/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+    echo "ok    an empty newest folder falls back to $chosen"
+  else
+    echo "FAIL  an empty newest folder falls back to $chosen: exit $rc, want 0 and version $chosen"
+    sed 's/^/      /' "$WORK/out"
+    fails=$((fails + 1))
+  fi
+done
+# Text order puts the older declarations first; numeric patch order must
+# choose the newer file even when the running version has none.
+printf '#!/bin/sh\necho "9.9.10 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/numeric-order/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.8" && mkdir -p "$base/9.9.10" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.9.9's" "$WORK/out" &&
+  grep -qF "($base/9.9.9/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback chooses numeric patch order over text order"
+else
+  echo "FAIL  fallback chooses numeric patch order over text order: exit $rc, want 0 and version 9.9.9"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+
+# Numeric minor order must win even when the older version has a larger patch.
+printf '#!/bin/sh\necho "9.10.1 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/numeric-minor-order/bundled-skills"
+plant "$base" || exit 1
+cp -R "$base/9.9.9" "$base/9.10.0" && mkdir -p "$base/9.10.1" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.10.0's" "$WORK/out" &&
+  grep -qF "($base/9.10.0/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback chooses numeric minor order over patch order"
+else
+  echo "FAIL  fallback chooses numeric minor order over patch order: exit $rc, want 0 and version 9.10.0"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# Numeric major order must win over larger minor and patch numbers.
+printf '#!/bin/sh\necho "10.0.1 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/numeric-major-order/bundled-skills"
+plant "$base" || exit 1
+mv "$base/9.9.9" "$base/9.10.9" || exit 1
+cp -R "$base/9.10.9" "$base/10.0.0" && mkdir -p "$base/10.0.1" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 10.0.0's" "$WORK/out" &&
+  grep -qF "($base/10.0.0/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback chooses numeric major order over patch order"
+else
+  echo "FAIL  fallback chooses numeric major order over patch order: exit $rc, want 0 and version 10.0.0"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# Just after an update no folder of the running version exists yet: the
+# search starts at the newest folder there is, and takes it.
+printf '#!/bin/sh\necho "9.9.10 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/no-running-folder/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.8" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.9.9's" "$WORK/out" &&
+  grep -qF "($base/9.9.9/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback with no folder of the running version takes the newest folder"
+else
+  echo "FAIL  fallback with no folder of the running version takes the newest folder: exit $rc, want 0 and version 9.9.9"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+
+# Two empty folders newer than the declarations: the search goes past both,
+# and takes the first folder with declarations, not the second one it tries.
+printf '#!/bin/sh\necho "9.9.12 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/two-empty-folders/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.10" && mkdir -p "$base/9.9.11" "$base/9.9.12" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.9.10's" "$WORK/out" &&
+  grep -qF "($base/9.9.10/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback goes past two empty newer folders to the first with declarations"
+else
+  echo "FAIL  fallback goes past two empty newer folders to the first with declarations: exit $rc, want 0 and version 9.9.10"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# The running version starts a new release line: its folder is empty, and the
+# newest declarations are on the line before. The search does not stay on the
+# running version's own line.
+printf '#!/bin/sh\necho "9.10.0 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/new-release-line/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.10" && mkdir -p "$base/9.10.0" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.9.10's" "$WORK/out" &&
+  grep -qF "($base/9.9.10/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback from the first folder of a new release line takes the newest declarations of the line before"
+else
+  echo "FAIL  fallback from the first folder of a new release line takes the newest declarations of the line before: exit $rc, want 0 and version 9.9.10"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# Folders newer than the running version hold declarations: the running
+# version's folder is empty, and the newest of those folders is taken, not an
+# older one and not one that is merely the nearest.
+printf '#!/bin/sh\necho "9.9.10 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/newer-than-running/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.11" && cp -R "$base/9.9.9" "$base/9.9.12" &&
+  mkdir -p "$base/9.9.10" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -qF "using 9.9.12's" "$WORK/out" &&
+  grep -qF "($base/9.9.12/x/plugin-authoring/types/claude-code.d.ts)" "$WORK/out"; then
+  echo "ok    fallback takes the newest declarations even when they are newer than the running version"
+else
+  echo "FAIL  fallback takes the newest declarations even when they are newer than the running version: exit $rc, want 0 and version 9.9.12"
+  sed 's/^/      /' "$WORK/out"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# No version folder has declarations, and both folders of the checks above
+# pass: the script stops at the end, with the whole message that names the
+# way out, on the error stream, and exits 2. The earlier stop for a folder that
+# does not exist starts with the same words, so only the whole line tells them
+# apart.
+printf '#!/bin/sh\necho "9.9.11 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/no-declarations/bundled-skills"
+mkdir -p "$base/9.9.11" "$base/9.9.9" && chmod 0700 "$WORK/no-declarations" "$base" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>"$WORK/err"
+rc=$?
+if [ "$rc" = 2 ] &&
+  grep -qxF 'no claude-code.d.ts: load the plugin-authoring skill once in a Claude Code session, or set CLAUDE_CODE_TYPES' "$WORK/err"; then
+  echo "ok    no version folder with declarations stops the script with the whole message"
+else
+  echo "FAIL  no version folder with declarations stops the script with the whole message: exit $rc, want 2 and the whole message on the error stream"
+  sed 's/^/      /' "$WORK/err"
+  fails=$((fails + 1))
+fi
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
+# The running version's folder and a newer folder both have declarations: the
+# running version's are taken, and no note says otherwise.
+base="$WORK/running-and-newer/bundled-skills"
+plant "$base" && cp -R "$base/9.9.9" "$base/9.9.10" || exit 1
+env PATH="$WORK/stub:$PATH" CLAUDE_CODE_TYPES_BASE="$base" AUTO_HANDOFF_MOD=handoff \
+  bash "$repo/bin/typecheck.sh" >"$WORK/out" 2>"$WORK/err"
+rc=$?
+if [ "$rc" = 0 ] &&
+  grep '^declarations:' "$WORK/out" |grep -qF "($base/9.9.9/x/plugin-authoring/types/claude-code.d.ts)" &&
+  ! grep -q '^note:' "$WORK/out" "$WORK/err"; then
+  echo "ok    the running version's declarations are taken before a newer folder's, with no note"
+else
+  echo "FAIL  the running version's declarations are taken before a newer folder's, with no note: exit $rc, want 0, the file of 9.9.9 and no note"
+  sed 's/^/      /' "$WORK/out" "$WORK/err"
+  fails=$((fails + 1))
+fi
+
+# A link found by the fallback search is refused, rather than skipped for
+# older declarations or read through its target.
+printf '#!/bin/sh\necho "9.9.11 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+base="$WORK/fallback-link/bundled-skills"
+plant "$base" && mkdir -p "$base/9.9.11" "$base/9.9.10/x/plugin-authoring/types" || exit 1
+f="$base/9.9.10/x/plugin-authoring/types/claude-code.d.ts"
+ln -s "$base/9.9.9/x/plugin-authoring/types/claude-code.d.ts" "$f" || exit 1
+refuses 'a link in the newest fallback declarations is refused' "$base" \
+  "$f: not a regular file (a link)"
+printf '#!/bin/sh\necho "9.9.9 (Claude Code)"\n' >"$WORK/stub/claude" || exit 1
+
 plant "$WORK/open/bundled-skills" && chmod 0777 "$WORK/open/bundled-skills" || exit 1
 refuses_cause 'a declarations folder others can write to is refused' "$WORK/open/bundled-skills" \
   "$WORK/open/bundled-skills" 'others can write to it'

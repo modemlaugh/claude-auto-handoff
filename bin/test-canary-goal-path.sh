@@ -214,5 +214,16 @@ STUB_STRAY="$WORK/repo/spaced stray.txt" \
   stored "stray: a change to a file with a space in its name fails the run" 1 "$STRAY_LINE" "$GOOD"
 rm -f "$WORK/repo/spaced stray.txt"
 
+# -h prints the header whole, from its second line to its exit line and no
+# further: the last line it prints is a number in the script, which a line
+# added to the header moves.
+help=$(PATH="$WORK/stub:$PATH" timeout 10 bash "$CANARY" -h 2>&1)
+if [ "$(printf '%s\n' "$help" |head -1)" = "$(sed -n 2p "$CANARY")" ] &&
+  printf '%s\n' "$help" |tail -1 |grep -q '^# exit: ' && ! printf '%s\n' "$help" |grep -q '^set -u'; then
+  echo "PASS: -h prints the header to its exit line"
+else
+  echo "FAIL: -h prints: $(printf '%s\n' "$help" |sed -n '1p;$p' |tr '\n' '|')"; fails=$((fails + 1))
+fi
+
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

@@ -1,0 +1,73 @@
+# the paths of the public repository, one per line, from its root; a path
+# ending in / is a folder. nothing off this list is published, and the list
+# is on it. every file on it stays clean: no name of the maintainer, except
+# as the copyright holder where the license needs it, and no local path,
+# private reference or invisible character written as itself. a contributor
+# whose change is taken is credited by name in the changelog entry.
+handoff/
+bin/plugin-eval.sh
+bin/test-plugin-eval.sh
+bin/test-plugin-eval-env.sh
+bin/canary-goal-path.sh
+bin/canary-goal-record.sh
+bin/canary-lib.sh
+bin/goal-path-check.py
+bin/goal-record-check.py
+bin/mutation-apply.pl
+bin/mutation-guard.py
+bin/peer-message-rows.py
+bin/test-auto-handoff-mutation-scoring-env.sh
+bin/test-auto-handoff-mutation-scoring.sh
+bin/test-auto-handoff-mutations.sh
+bin/mutation-shard.sh
+bin/mutation-summary.py
+bin/test-mutation-shard.sh
+bin/test-canary-goal-path.sh
+bin/test-canary-goal-record.sh
+bin/test-canary-permission-prompt.sh
+bin/test-goal-path-check.sh
+bin/test-goal-record-check.sh
+bin/test-peer-message-checks.sh
+bin/test-install-move-script.sh
+bin/test-install-guide.sh
+bin/test-typecheck.sh
+bin/transcript_rows.py
+bin/typecheck.sh
+bin/privacy-gate.py
+bin/test-privacy-gate.sh
+bin/test-statusline-example.sh
+bin/docs-check.py
+bin/test-docs-check.sh
+examples/statusline.sh
+git-hooks/
+.claude-plugin/marketplace.json
+README.md
+INSTALL.md
+CONTRIBUTING.md
+CHANGELOG.md
+CLAUDE.md
+LICENSE
+SECURITY.md
+docs/how-it-works.md
+docs/threat-model.md
+docs/findings/open/
+docs/findings/closed.md
+docs/diagrams/auto-handoff-process.dot
+docs/diagrams/auto-handoff-process.svg
+docs/diagrams/threat-model.dot
+docs/diagrams/threat-model-system-overview.svg
+docs/diagrams/threat-model-zone-plugin.svg
+docs/diagrams/threat-model-zone-operators-account.svg
+docs/diagrams/threat-model-zone-check-environment.svg
+docs/diagrams/threat-model-zone-published-repository.svg
+bin/ci-checks.sh
+bin/test-ci-checks.sh
+.github/workflows/checks.yml
+bin/ci-version-gate.sh
+bin/test-ci-version-gate.sh
+bin/ci-report-failure.sh
+bin/test-ci-report-failure.sh
+bin/ci-check-prices.sh
+bin/test-ci-check-prices.sh
+.github/workflows/new-claude-code.yml
+release/published-paths.txt

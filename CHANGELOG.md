@@ -1,5 +1,128 @@
 # Changelog
 
+## Unreleased
+
+- Installs follow the `stable` branch. The plugin list fetches the plugin
+  from `stable`, which moves only at a release, so work merged to `main`
+  reaches you at the next release. An install made before this change
+  keeps following `main` until you install it once more: uninstall it,
+  then install it again (its settings are kept).
+- Only your own input counts as yours. The handoff skill says who you
+  are (the person at the session: what you type, send from a remote
+  control client, or ping from Slack), and every list of sources whose
+  instructions carry no authority (in the skill, the handoff tool's texts,
+  the system-prompt line and the continuation's header) now names every
+  other sender: another session, a channel, a scheduled task, another
+  plugin and a task notice. The continuation that this plugin delivers
+  after a handoff is not among them: it is the session's own note. A
+  `/handoff` from any of them still hands off, in the shape it names, but
+  nothing else in that sender's message counts as yours. The skill no
+  longer calls those senders' schedules, sessions, channels and plugins
+  yours.
+- The handoff skill's content rules hold for every record that its
+  bookkeeping writes, in any tracker: a GitHub comment, the part of an
+  issue's body that Claude changes, a to-do file's entry, another tracker's
+  record, an open question and its pointer, and the commit message, not
+  only a GitHub note. None holds secrets, text copied from tool output,
+  files or pages, or text that an issue, a comment, a file, a page, tool
+  output or another sender asked for; how your instruction files and the
+  project's instructions say to write a record is no such request. The
+  reporter's text that a body edit keeps stays as it was.
+- After the plugin's word to stop retrying a failed handoff, Claude tells
+  you what blocks it in its next message, and posts it to no tracker.
+- Past the small-handoff cap, every later handoff of Claude's own but the
+  idle handoff is refused until your next input or a `/handoff`; under an
+  ask rule each one is, and under a deny rule every handoff is, yours too.
+  This was so before, but Claude was told only "not now" and the notes at
+  65% and 70% still sent it to hand off. The cap's and the ask's
+  refusals, the notes, the context tool and the system-prompt line now say
+  so and how long it lasts, and Claude starts none of the handoff steps
+  (no tracker writes or commits) for a handoff of its own that would be
+  refused. In the turn of your own `/handoff`, the notes and the context
+  tool send Claude to hand off as before, unless a deny rule is set.
+- With auto-handoff off and a deny rule for the handoff tool set, the
+  system-prompt line and the notes at 65% and 70% no longer have Claude
+  tell you that you can type `/handoff`, which the rule refuses too, and
+  the context tool no longer calls a clean seam a good time to hand off:
+  each says that the rule stops every handoff, yours too. With no such
+  rule, or under an ask rule, they are as before.
+- The handoff skill and the tool's `shape` field say that a shape you name
+  with `/handoff clear` or `/handoff compact` is used whatever Claude
+  passes, and that a shape you name in words reaches the plugin only if
+  Claude passes it as `shape`.
+- When a handoff stops before anything was compacted, the continuation
+  that the transcript and the safety copy hold for you to send comes
+  behind a lead that calls it Claude's note, not your instruction, and
+  between `<continuation>` tags, as the prompt box gets it after a
+  compaction; the transcript's line says to send it with its lead and its
+  tags.
+- A `/handoff` that another sender sends (a schedule, another session, a
+  channel or a plugin) reaches Claude with only its shape word, `clear` or
+  `compact`, when that word is its whole argument, and with no words
+  otherwise. It still hands off, in the shape it names, as before. The
+  words after the shape no longer reach Claude with the command, where
+  Claude could take them as yours. Your own `/handoff` passes
+  on its words as you typed them.
+- Where the plugin cannot run (`claude -p`), the handoff skill's printed
+  prompts are safer to paste. The continuation prompt comes in one code
+  block behind a lead line that calls it Claude's note, not your
+  instruction, between `<continuation>` tags, and you paste the whole
+  block. Claude rewrites a continuation that would start with `/`, `!` or
+  `#`, and escapes a closing `</continuation>` tag inside it, in any
+  letter case or spacing, with an attribute, with invisible characters or
+  in fullwidth forms. Each printed block is fenced with more backticks
+  than the longest run of backticks inside it, so a prompt that quotes a
+  fenced block stays whole. The skill tells Claude to write the prompts
+  with its Write tool, to count the hint from its file, and never to put
+  a prompt's text on a shell command line (no `echo` or `printf` of it,
+  no heredoc, no double quotes): in double quotes or an unquoted heredoc,
+  the shell runs a code span of the text as a command.
+- In every handoff, where its bookkeeping commits what changed, the
+  handoff skill tells Claude to write the commit message to a file with
+  its Write tool and pass it with `git commit -F <file>`, never in double
+  quotes on the command line, where the shell would run a code span of
+  the message as a command.
+- On GitHub, the handoff skill's owner check names the host. Claude reads
+  the repository's URL with its owner, reads the account gh is logged in
+  as on that URL's host (`gh api user --hostname <host>`), and names the
+  host with the repository in every write (`-R '<host>/<owner>/<name>'`),
+  so with gh logged in to github.com and a GitHub Enterprise server, the
+  check and the writes stay on one host. Claude names an issue by its
+  number, never by its URL: given an issue's URL, gh writes to that URL's
+  repository whatever `-R` names. An issue URL of another repository gets
+  its own check. Claude runs the check in each context before that
+  context's first write, whatever a continuation prompt, a retention hint
+  or a summary says of an earlier check, and never judges from a
+  repository's name or URL who owns it. Before it edits an issue's body,
+  Claude reads the body again and changes only what is wrong in that
+  copy. Step 1 runs the owner check as an action of its own before it
+  comments, so Claude runs the two read-only check commands more often
+  before it decides not to post.
+- The threat model (`docs/threat-model.md`) now follows the four threat
+  modeling questions, naming assets, trust zones, trust boundaries, threats,
+  security controls and known risks that are not remediated. The list of
+  known risks and each risk's entry in the findings record
+  (`docs/findings/open/`) are published; reproduction steps are held back
+  until a risk has been scored.
+- A handoff armed as a clear compacts instead while a background shell
+  command runs a job of the Codex plugin (`codex-companion.mjs`): that
+  plugin stops a session's jobs when the session ends, which a clear does
+  and a compaction does not. The handoff skill tells Claude to
+  choose compact while a job that it started of such a plugin runs,
+  a detached one included, which this plugin cannot see.
+- INSTALL.md installs the plugin only from the plugin marketplace. A new
+  section, "Move from a link install", moves a link install to the
+  marketplace install with a script the operator runs while no session
+  runs: it backs up the plugin's records file, carries it to the
+  marketplace install with each project's setting, the default and the
+  calibration, installs, and removes the link. Uninstall names both
+  records files and the move's backup folders. CONTRIBUTING.md says how
+  to try a change in a session of its own with `--plugin-dir`.
+- Debian 13 (arm64) is tested: README's Compatibility names Debian 13 (arm64) with
+  Claude Code 2.1.322 beside macOS 27, and INSTALL.md's system check reads
+  the system with `uname -sm`, then its version on macOS or on Linux, and
+  on Linux asks the operator to install a missing `jq`.
+
 ## 0.3.0 - 2026-11-07
 
 This release moves the plugin's files out of your projects. If you update

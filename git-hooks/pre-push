@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# pre-push for the public repo: the privacy gate (bin/privacy-gate.py) checks
+# what the push carries, and refuses it on a file off the published list, a
+# keyword hit, or a judging reader's verdict that is not clean. git gives the
+# remote's name and address as the arguments, and one line per ref on stdin.
+top=$(git rev-parse --show-toplevel) || exit 1
+exec python3 -I "$top/bin/privacy-gate.py" push "$@"

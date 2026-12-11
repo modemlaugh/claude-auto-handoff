@@ -51,7 +51,8 @@ describe('failures and retries', () => {
     expect(seen.logs).toContain(HINT)
     expect(seen.logs).toContain(NEXT)
     expect(seen.logs).toContain(
-      'No prompt can enter this context, so Claude is told nothing. Run /clear, then send the continuation prompt.',
+      'No prompt can enter this context, so Claude is told nothing. Run /clear, then send the continuation prompt above ' +
+        'with its lead and its tags.',
     )
   })
 
@@ -279,7 +280,7 @@ describe('failures and retries', () => {
     expect(told.slice(0, 9).every(text => text.includes('Try the handoff again'))).toBe(true)
     expect(told[8]).toContain('(Failure 9 of at most 10 in a row.)')
     expect(told[9]).toContain('That makes 10 failures in a row, so stop retrying')
-    expect(told[9]).toContain('leave the operator a note')
+    expect(told[9]).toContain('tell the operator in your next message what blocks it')
     expect(seen.logs[seen.logs.indexOf('retention hint:') + 1]).toBe(HINT)
     expect(seen.logs.some(line => line.includes('the prompt box is left alone'))).toBe(true)
     expect(seen.fills).toEqual([])
@@ -400,8 +401,8 @@ describe('handing back', () => {
     await settle($, () => seen.fills.length > 0)
     const at = seen.logs.indexOf('retention hint:')
     expect(seen.logs.slice(at, at + 3)).toEqual(['retention hint:', 'line one', 'line two'])
-    const next = seen.logs.indexOf('continuation prompt:')
-    expect(seen.logs.slice(next, next + 3)).toEqual(['continuation prompt:', 'next one', 'next two'])
+    const next = seen.logs.indexOf('<continuation>')
+    expect(seen.logs.slice(next, next + 4)).toEqual(['<continuation>', 'next one', 'next two', '</continuation>'])
     expect(seen.logs.filter(line => line.includes('\n'))).toEqual([])
   })
 
@@ -412,7 +413,7 @@ describe('handing back', () => {
     await end($, turnId, 'aborted')
     await settle($, () => seen.fills.length > 0)
     expect(seen.logs[seen.logs.indexOf('retention hint:') + 1]).toBe(HINT)
-    expect(seen.logs[seen.logs.indexOf('continuation prompt:') + 1]).toBe(NEXT)
+    expect(seen.logs[seen.logs.indexOf('<continuation>') + 1]).toBe(NEXT)
     expect(seen.logs.some(line => line.includes('The prompt box holds /compact with the retention hint'))).toBe(true)
     expect(seen.logs).toContain(`Both prompts are also in ${LAST}.`)
   })

@@ -91,7 +91,7 @@ describe('arming', () => {
     expect([...long].length).toBeGreaterThan(20_000)
     const armed = await arm($, { continuation_prompt: long })
     expect(armed.deny).toBeUndefined()
-    expect(seen.files.get(LAST) ?? '').toContain(`## Continuation prompt\n\n${long}`)
+    expect(seen.files.get(LAST) ?? '').toContain(`<continuation>\n${long}\n</continuation>`)
     await end($, turnId)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits).toHaveLength(1)
@@ -190,7 +190,8 @@ describe('arming', () => {
     await begin($)
     expect((await arm($)).deny).toBe(
       `A permission rule asks for confirmation before this tool runs (${TOOL}), and the tool cannot show that prompt. ` +
-        'Do not hand off on your own: tell the operator in one line that they can type /handoff.',
+        'While it is set, the mod refuses each handoff of your own: do not hand off on your own, start no handoff ' +
+        'steps of your own, and tell the operator in one line that they can type /handoff.',
     )
   })
 
@@ -207,7 +208,7 @@ describe('arming', () => {
     const armed = String((await arm($)).result)
     const copy = seen.files.get(LAST) ?? ''
     expect(copy).toContain(`## Retention hint\n\n${HINT}`)
-    expect(copy).toContain(`## Continuation prompt\n\n${NEXT}`)
+    expect(copy).toContain(`<continuation>\n${NEXT}\n</continuation>`)
     expect(armed).not.toContain('last-')
     expect(armed).not.toContain('auto-handoff/')
   })
@@ -269,7 +270,7 @@ describe('the safety copies', () => {
     // The retained own copy is still replaced at the next arm.
     await begin($)
     await arm($)
-    expect(seen.files.get(LAST)).toContain(`## Continuation prompt\n\n${NEXT}`)
+    expect(seen.files.get(LAST)).toContain(`<continuation>\n${NEXT}\n</continuation>`)
   })
 
   test('up to five safety copies stay whole after weeks away, with no own copy to reserve a place for', async ($, on) => {

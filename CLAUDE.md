@@ -1,3 +1,19 @@
+This is the public repository of auto-handoff: the plugin's code, its tests
+and checks, and its published docs. Every file here is public, and
+`release/published-paths.txt` lists them all; the commit hooks in
+`git-hooks/` refuse a commit that stages a file off that list. Records,
+research, decision notes and other private notes about the plugin's
+development do not go here: the maintainer keeps them in a separate, private
+repository, which nothing here names. Keep every file here clean, and every
+other text you write for this repository (a commit message, a branch or tag
+name, a pull request's title and description, an issue or a comment): no
+name of the maintainer, except as the copyright holder where the license
+needs it, and no local path, private reference or invisible character
+written as itself. A contributor whose change is taken is credited by name:
+in the CHANGELOG entry, and in a `Co-authored-by` line where their code is
+used.
+
+
 # auto-handoff: working in this repository
 
 auto-handoff is a Claude Code plugin: Claude hands its own session off to a
@@ -12,7 +28,9 @@ which undocumented Claude Code behaviors it relies on.
 | `handoff/` | The plugin: `hooks/register.ts` (the hooks module: every hook and all session state), `hooks/calibration.ts` (the calibration and the prices, which the module imports), `SKILL.md` (the handoff skill), `types/index.d.ts` (the state contract), `tests/` (unit tests and the mutation list). |
 | `bin/` | The checks below. |
 | `examples/` | An example status line (`statusline.sh`) that draws the auto-handoff dot; the README says how to add it. |
+| `git-hooks/` | The public repo's git hooks. `pre-push` runs `bin/privacy-gate.py`, which refuses a push that carries a file off the published list, a private keyword, or content a judging reader does not call clean. `pre-commit` and `pre-merge-commit` run its commit check, which refuses a commit (a merge commit too) that stages a file off the published list; a cherry-pick runs no hook, and the push check still refuses the file. The push check needs the maintainer's private lists and refuses every push without them, so a fork does not turn these hooks on. |
 | `docs/how-it-works.md` | The design. |
+| `docs/diagrams/` | The process diagram that the README shows: `auto-handoff-process.dot`, its source, and `auto-handoff-process.svg`, drawn from it. |
 | `.claude-plugin/marketplace.json` | The marketplace entry for the plugin. |
 
 ## Live code
@@ -48,7 +66,8 @@ files that no check reads and that are not published needs none of them.
 | Type check | `bin/typecheck.sh` | Strict `tsc` against Claude Code's own declarations; it also proves it can fail. It needs the declarations, which Claude Code writes when its plugin-authoring skill loads. It reads them from `/tmp/claude-<uid>/bundled-skills` only when that folder and its parent exist, are yours, are not links, and no one else can write to them, and it reads no declarations file that is a link; else it stops (exit 2). `CLAUDE_CODE_TYPES` names a file instead. |
 | Validation | `claude plugin validate --strict handoff` and `claude plugin validate --strict .` | The plugin, and the marketplace. |
 | Mutation list | `bin/test-auto-handoff-mutations.sh --apply-only` | Checks, after an edit to the module or the list, that every line of `handoff/tests/mutations.txt` still changes the module, and that its pattern matches once (or as many times as its `[first of N]` marker says). A line names no file: it applies to the one file of `handoff/hooks/` its patterns match, and a line whose patterns match in two files is refused. Each mutated copy must also parse; this needs `tsc` (syntax only) and takes about a minute for the list. It runs no suite. It reads each line as data (`bin/mutation-apply.pl`) and refuses a line outside that grammar, so no line runs as code. It refuses a module that holds a link. On a contributor's change it still waits for the full read, as every check does. |
-| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers, the example status line. |
+| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers, the example status line, the docs check. |
+| Docs check | `python3 bin/docs-check.py` | Each name that the README and the process diagram cite (a file, a tool, a command's word, a file the plugin writes, an environment variable, a marker the plugin prints) must be in the code, and the SVG must record the digest of the current `.dot`. After an edit to the `.dot`, draw the SVG again with `python3 bin/docs-check.py render` (it needs Graphviz). It checks that the names exist, not that the words around them are true. |
 | shellcheck | `shellcheck bin/*.sh examples/*.sh` | |
 
 ### Run on every change to the plugin's code, tests or mutation list
@@ -81,6 +100,10 @@ version, tell the person: the canaries are the check for it.
 
 - A new guard in the hooks module (`handoff/hooks/*.ts`) gets a line in `handoff/tests/mutations.txt`
   that breaks it, naming the test that must catch it.
+- A change to what the plugin does updates the README and the process
+  diagram in the same change, where they describe it. A change that renames
+  or removes a command's word, a tool, a file the plugin writes or an
+  environment variable fails the docs check until they do.
 - A comment states its reason in plain words. Where the reason is live
   behavior the tests cannot reach, say how it was measured.
 - Behavior that only a live session shows (the order of hooks, what a

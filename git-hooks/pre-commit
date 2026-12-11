@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# pre-commit for the public repo: every file the commit adds or changes is on
+# the published list as staged (bin/privacy-gate.py commit). A private file
+# (a record, a note, a decision) is refused whatever it says; a new public
+# file goes on the list first, in the same commit at the latest. It reads no
+# private list, so it works in any checkout of the public repo.
+top=$(git rev-parse --show-toplevel) || exit 1
+exec python3 -I "$top/bin/privacy-gate.py" commit

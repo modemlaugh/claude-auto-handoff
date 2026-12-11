@@ -98,7 +98,7 @@ describe('a clear crossing', () => {
       expect(seen.ran).toEqual([])
       expect(seen.compacts).toEqual([])
       expect(seen.fills).toEqual([each.fill])
-      expect(seen.logs).toContain(`The prompt box holds ${each.step}; send the continuation prompt after it.`)
+      expect(seen.logs).toContain(`The prompt box holds ${each.step}; send the continuation prompt above after it, with its lead and its tags.`)
     })
   }
 
@@ -238,8 +238,10 @@ describe('a clear crossing', () => {
       const ran = await $.command.run({ command: 'clear', args: '', origin, presentation: PRESENTATION })
       expect(ran.text).toBe('')
     }
-    // the harness records a plugin's commands that reach the engine.
+    // the harness records a plugin's commands that reach the engine (ran),
+    // and the operator's (othersRan).
     expect(seen.ran).toEqual(['clear', 'clear'])
+    expect(seen.othersRan).toEqual(['clear'])
     expect(seen.logs).not.toContain(LATE_CLEAR)
   })
 

@@ -24,12 +24,23 @@ issue.
 
 ## Pull requests are proposals
 
-A pull request is welcome as a concrete proposal, but it is not merged in
-place. This repository holds published releases only: its contents come
-from a release step, so a change lands in the next release instead. When
-your change is taken, the release's CHANGELOG entry credits you, and the
-release commit names you as a co-author. Every change is read in full and passes
-the full test and mutation gate before it is released.
+Open an issue before writing code for a feature. The maintainer may see
+it as outside the plugin's scope.
+
+A pull request is a proposal. The maintainer reads every change in full
+and decides whether it fits. The maintainer may merge it after the full
+test and mutation gate, decline it with the reason, or implement the idea
+another way and credit you. Where your code is used, the commit carries a
+`Co-authored-by` line, and the CHANGELOG entry credits you.
+
+Your contribution is made under this repository's MIT license. The project
+has one maintainer, who answers on a best-effort basis. GitHub runs the
+checks on an outside contributor's pull request only after the maintainer
+approves the run.
+
+Every change is read in full and passes the full test and mutation gate
+before it is released. A change stays on `main` until a release; users
+install from `stable` and receive the change only at that release.
 
 ## Checking a change
 
@@ -59,3 +70,22 @@ restart and before you have read it: a session at work loads it when its
 turn ends. Keep that clone on the release INSTALL.md installed:
 change it only with INSTALL.md's Update, and check out nothing else there.
 Review, test and change in a separate clone or worktree.
+
+## Running a change in a session
+
+To try a change in a live session, load the plugin from your clone or
+worktree for that session only, with a Claude Code configuration folder of
+its own:
+
+```
+CLAUDE_CONFIG_DIR=<folder> claude --plugin-dir <clone>/handoff
+```
+
+`<folder>` is a folder that nothing else uses (`mktemp -d` makes one). In
+your usual configuration folder, an installed copy of the plugin would load
+beside the change, and what Claude Code does with two copies of the plugin
+in one session is not known. A folder of its own also keeps the session's
+settings and the plugin's records apart from yours. A fresh folder is not
+signed in: `CLAUDE_CONFIG_DIR=<folder> claude auth status` prints
+`"loggedIn": false`. Sign in once for it, with
+`CLAUDE_CONFIG_DIR=<folder> claude auth login`.
