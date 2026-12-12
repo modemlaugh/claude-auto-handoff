@@ -57,8 +57,9 @@ machine. Never check it out in a clone that a link install points at (see
 
 ### Run on every change
 
-Run each of these on a change before you propose it. A change only to
-files that no check reads and that are not published needs none of them.
+CI runs these on every pull request (`.github/workflows/checks.yml`), and
+its result is the gate. Run one locally only to try a change. CI lacks the
+type check's declarations: run it locally on a change to the plugin's code.
 
 | Check | Command | Notes |
 |---|---|---|
@@ -72,10 +73,8 @@ files that no check reads and that are not published needs none of them.
 
 ### Run on every change to the plugin's code, tests or mutation list
 
-Run this on every change to `handoff/hooks/`, `handoff/types/` or
-`handoff/tests/` (the mutation list and the tests it names), before the
-pull request. Run it to its end on
-the final version of the change.
+CI runs it in shards on every pull request; a change to `handoff/hooks/`,
+`handoff/types/` or `handoff/tests/` needs it green on the final version.
 
 | Check | Command | Notes |
 |---|---|---|
