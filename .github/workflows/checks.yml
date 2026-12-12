@@ -5,6 +5,11 @@
 # a labeled pull request runs the backstop again on each later push, so the
 # final candidate is checked. unrelated label events also rerun everyday
 # checks to preserve required-check results. there is no tag trigger.
+# the tooling probe (bin/tooling-probe.sh) follows the same rules: every probe
+# job runs on every event, and a shard whose cases the change does not touch
+# passes at once, so no skipped job stands in for a failed one. its everyday
+# mode runs the cases that the event's changed paths cover; its full-suite
+# mode runs every case, and adds to the everyday jobs.
 name: checks
 
 on:
@@ -35,13 +40,19 @@ jobs:
       parallel: ${{ steps.plan.outputs.parallel }}
       checks: ${{ steps.plan.outputs.checks }}
       modes: ${{ steps.plan.outputs.modes }}
+      probe_counts: ${{ steps.plan.outputs.probe_counts }}
+      probe_runner: ${{ steps.plan.outputs.probe_runner }}
+      probe_parallel: ${{ steps.plan.outputs.probe_parallel }}
+      probe_matrix: ${{ steps.plan.outputs.probe_matrix }}
     steps:
       - name: Plan the matrices
         id: plan
         env:
           FULL: ${{ inputs.suite == 'full-suite' || contains(github.event.pull_request.labels.*.name, 'full-suite') }}
-        # the three measurement settings live here, each in one place.
-        # groups may be combined into one row without changing the runner.
+        # the measurement settings live here, each in one place: the mutation
+        # shard count, the tooling probe's shard count for each mode, and the
+        # runner for each. groups may be combined into one row without
+        # changing the runner.
         run: |
           python3 - <<'PYPLAN'
           import json
@@ -58,6 +69,15 @@ jobs:
           modes = ["everyday"]
           if os.environ["FULL"] == "true":
               modes.append("full-suite")
+          # the tooling probe: how many shards each mode splits its cases
+          # into, and the runner (ubuntu-latest, or macos-latest).
+          probe_counts = {"everyday": 4, "full-suite": 24}
+          probe_runner = "ubuntu-latest"
+          probe_matrix = [
+              {"mode": mode, "shard": shard, "of": probe_counts[mode]}
+              for mode in modes
+              for shard in range(1, probe_counts[mode] + 1)
+          ]
           values = {
               "count": count,
               "shards": list(range(1, count + 1)),
@@ -65,6 +85,10 @@ jobs:
               "parallel": 4 if runner.startswith("macos") else 16,
               "checks": checks,
               "modes": modes,
+              "probe_counts": probe_counts,
+              "probe_runner": probe_runner,
+              "probe_parallel": 4 if probe_runner.startswith("macos") else 16,
+              "probe_matrix": probe_matrix,
           }
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               for key, value in values.items():
@@ -83,9 +107,12 @@ jobs:
       matrix:
         group: ${{ fromJSON(needs.plan.outputs.checks) }}
     steps:
+      # the whole history: the skill's suites run each check on the skill of
+      # an earlier release too, where each must fail (REQUIRE_BASE_REV below).
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node
@@ -100,11 +127,14 @@ jobs:
           tsc --version
 
       # homebrew bash must precede the image's bash 3.2 in later steps.
+      # pandoc: the print path's suite renders the fence rule's case with it,
+      # and skips that case without it.
       - name: Install macOS tools
         run: |
-          brew install shellcheck coreutils graphviz bash
+          brew install shellcheck coreutils graphviz bash pandoc
           shellcheck --version
           dot -V
+          pandoc --version | head -n 1
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           "$(brew --prefix)/bin/bash" --version
 
@@ -120,9 +150,12 @@ jobs:
           perl --version
           python3 --version
 
+      # REQUIRE_BASE_REV: a skill suite whose earlier release is not in the
+      # clone fails instead of skipping that run.
       - name: Run the selected checks
         env:
           CHECK_STEPS: ${{ matrix.group.steps }}
+          REQUIRE_BASE_REV: "1"
         run: |
           for step in $CHECK_STEPS; do
             bin/ci-checks.sh --only "$step"
@@ -242,3 +275,128 @@ jobs:
           failed |= os.environ["SHARD_STATUS"] != "success"
           raise SystemExit(int(failed))
           PYSUMMARY
+
+  # the shell tooling's own mutation probe, in shards. every event runs every
+  # shard job: the everyday mode passes the paths the event changed, so a shard
+  # whose cases the change does not touch has nothing to run and passes.
+  probe:
+    needs: plan
+    if: always()
+    name: probe (${{ matrix.mode }}, ${{ matrix.shard }})
+    runs-on: ${{ fromJSON(needs.plan.outputs.probe_runner) }}
+    # the full-suite backstop can take hours; stay near the six-hour limit.
+    timeout-minutes: ${{ matrix.mode == 'full-suite' && 350 || 60 }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.probe_parallel) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.probe_matrix) }}
+    steps:
+      # the whole history: the everyday mode lists the paths a pull request
+      # changed from its merge base, and a push from the commit before it.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # node, and typescript below: the price check's suite compiles the
+      # plugin's calibration module with tsc and runs it with node.
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install check tools
+        run: |
+          npm install -g typescript
+          tsc --version
+
+      # graphviz: the docs check's suite draws the process diagram with dot
+      # (a case of that suite needs it). jq: the move script's suite runs the
+      # real jq beside its stand-ins. pandoc: the print path's suite renders
+      # the fence rule's case with it, and skips that case without it.
+      - name: Install Linux tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz jq pandoc
+          dot -V
+          jq --version
+          pandoc --version | head -n 1
+
+      # changing the planned runner to macos also needs these tools: homebrew
+      # bash and coreutils (timeout) as the mutations job installs them, and
+      # graphviz, jq and pandoc for the reasons above.
+      - name: Install macOS tools
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash coreutils graphviz jq pandoc
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          "$(brew --prefix)/bin/bash" --version
+          dot -V
+          jq --version
+          pandoc --version | head -n 1
+
+      - name: Show the bash the checks use
+        run: |
+          command -v bash
+          bash --version
+          bash -c '[ "${BASH_VERSINFO[0]}" -ge 4 ]' || {
+            echo "bash is older than 4: check the PATH" >&2
+            exit 1
+          }
+          command -v timeout
+          perl --version
+          python3 --version
+
+      # the type check's cases are left out: that suite needs Claude Code's
+      # own declarations, which a runner with no Claude login lacks (they run
+      # on a machine that has them, see CLAUDE.md).
+      - name: Run the shard
+        env:
+          MODE: ${{ matrix.mode }}
+          SHARD: ${{ matrix.shard }}
+          COUNT: ${{ matrix.of }}
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          args=(--skip-suite test-typecheck.sh --shard "$SHARD" --of "$COUNT")
+          changed="$RUNNER_TEMP/changed-paths.txt"
+          if [ "$MODE" = everyday ]; then
+            case "$EVENT" in
+              pull_request)
+                git diff --name-only "$BASE_SHA...$HEAD_SHA" >"$changed"
+                args+=(--changed "$changed")
+                ;;
+              push)
+                # a branch with no commit before it (all zeros), and a commit
+                # that a force push removed from the history, have no diff to
+                # read: every case runs.
+                if [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] \
+                  && git diff --name-only "$BEFORE_SHA" "$PUSH_SHA" >"$changed"; then
+                  args+=(--changed "$changed")
+                fi
+                ;;
+              # a manual run has no diff: every case runs.
+            esac
+          fi
+          bin/tooling-probe.sh "${args[@]}"
+
+  # one check name for all the probe jobs: it fails unless every one succeeded.
+  probe-summary:
+    needs: [plan, probe]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every probe job
+        env:
+          PLAN_STATUS: ${{ needs.plan.result }}
+          PROBE_STATUS: ${{ needs.probe.result }}
+        run: |
+          echo "plan: $PLAN_STATUS, probe: $PROBE_STATUS"
+          [ "$PLAN_STATUS" = success ] && [ "$PROBE_STATUS" = success ]
