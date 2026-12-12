@@ -66,7 +66,7 @@ files that no check reads and that are not published needs none of them.
 | Type check | `bin/typecheck.sh` | Strict `tsc` against Claude Code's own declarations; it also proves it can fail. It needs the declarations, which Claude Code writes when its plugin-authoring skill loads. It reads them from `/tmp/claude-<uid>/bundled-skills` only when that folder and its parent exist, are yours, are not links, and no one else can write to them, and it reads no declarations file that is a link; else it stops (exit 2). `CLAUDE_CODE_TYPES` names a file instead. |
 | Validation | `claude plugin validate --strict handoff` and `claude plugin validate --strict .` | The plugin, and the marketplace. |
 | Mutation list | `bin/test-auto-handoff-mutations.sh --apply-only` | Checks, after an edit to the module or the list, that every line of `handoff/tests/mutations.txt` still changes the module, and that its pattern matches once (or as many times as its `[first of N]` marker says). A line names no file: it applies to the one file of `handoff/hooks/` its patterns match, and a line whose patterns match in two files is refused. Each mutated copy must also parse; this needs `tsc` (syntax only) and takes about a minute for the list. It runs no suite. It reads each line as data (`bin/mutation-apply.pl`) and refuses a line outside that grammar, so no line runs as code. It refuses a module that holds a link. On a contributor's change it still waits for the full read, as every check does. |
-| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers, the example status line, the docs check. |
+| Shell suites | each `bin/test-*.sh` other than the mutation gate | The gate's scoring, the canary's arguments, the canaries' checkers, the release install check on stubs, the example status line, the docs check, the command hints, the skill evals' stand-in `gh`, and the skill's rules for `gh` writes, its print path and whose words carry authority. |
 | Docs check | `python3 bin/docs-check.py` | Each name that the README and the process diagram cite (a file, a tool, a command's word, a file the plugin writes, an environment variable, a marker the plugin prints) must be in the code, and the SVG must record the digest of the current `.dot`. After an edit to the `.dot`, draw the SVG again with `python3 bin/docs-check.py render` (it needs Graphviz). It checks that the names exist, not that the words around them are true. |
 | shellcheck | `shellcheck bin/*.sh examples/*.sh` | |
 
@@ -81,6 +81,23 @@ the final version of the change.
 |---|---|---|
 | Mutation gate | `bin/test-auto-handoff-mutations.sh` | Plants each bug in `handoff/tests/mutations.txt` in a copy of the plugin and requires the test named for it to fail. 10 to 20 minutes; `MUTATION_JOBS` sets how many copies run at once (default 4). `--full-suite` is the older, slower gate. Each suite run is bounded by `bin/mutation-guard.py` (`MUTATION_TIMEOUT`, `MUTATION_CAP`, `MUTATION_GROUP_CAP`), and a run it ends is not caught. |
 
+### Run on every change to the shell tooling
+
+The tooling probe checks that a passing shell suite means something. Each of
+its cases changes one line of one file of the shell tooling (the mutation
+gate and its helpers, the canaries and their checkers, the privacy gate, the
+type check, the docs check, the CI scripts, the example status line, the move
+script in `INSTALL.md`, the skill's wording) in a fresh copy of the published
+files, and requires that file's suite to fail. Each suite first runs on an
+unchanged copy and must pass there. A case that its suite does not catch is a
+hole in that suite.
+
+| Check | Command | Notes |
+|---|---|---|
+| Tooling probe | `bin/tooling-probe.sh <file-basename> ...` | The cases that change a file of that name, for one file at a time: `bin/tooling-probe.sh docs-check.py`. With no name it runs every case, which takes hours. `--changed <file>` runs the cases whose file or suite is on a list of paths, `--skip-suite <suite>` leaves one suite's cases out, `--shard <i> --of <N>` runs one part of the selection, and `--list` prints the selection and runs nothing. `MUTATION_PROBE_TIMEOUT` bounds each suite run (default 600 seconds). Its own suite, `bin/test-tooling-probe.sh`, runs with the other shell suites. |
+
+CI runs the probe in shards (the `probe` jobs of `.github/workflows/checks.yml`). Each pull request runs the cases whose file or suite it changes, and a push to `main` runs those that the push changed. The `full-suite` label and a manual full-suite run run every case. CI leaves out the type check's cases (`--skip-suite test-typecheck.sh`): that suite needs Claude Code's own declarations, which a runner with no Claude login lacks, as the "Type check" row says. Run them on a machine that has the declarations, on a change to the type check or its suite: `bin/tooling-probe.sh typecheck.sh test-typecheck.sh`. Add a case for each new guard in the shell tooling.
+
 ### Run only when asked: the live and paid checks
 
 These start live Claude Code sessions and pay for model runs on the account
@@ -93,6 +110,7 @@ version, tell the person: the canaries are the check for it.
 | Check | Command | Notes |
 |---|---|---|
 | Canaries | `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh` | Live: each runs one short Haiku session in tmux (a few minutes). |
+| Release install check | `bin/release-install-check.sh` | Live: installs from the marketplace into a scratch project and checks status, off and a compact handoff in one Haiku session. Needs tmux and a logged-in config with no marketplace, plugin or plugin store. Reports pass, fail or no verdict. |
 | Skill evals | `bin/plugin-eval.sh --ablation none --scaffold --trust-plugin --allow-tools Bash,Write,Edit --no-publish --model <model> --case 'gh-steps-*'` | Live: real model runs, about $0.07 to $0.25 each, three per case. Each case builds a small repository with a stand-in `gh` (`handoff/evals/fixture/`) that answers the skill's reads and records its writes; the wrapper filters PATH so the stand-in is the only `gh` a session finds by name, from any folder; a call by full path is not stopped by the wrapper (the eval's own sandbox gave such a call no login and no network when measured). An eval session has no handoff tool, so a handoff that Claude starts stops at step 6. The skill tells Claude to do steps 1 and 2 before it looks for the tool. On 2026-11-07, on the final 0.3.0 candidate (Claude Code 2.1.319, three runs per case), the bookkeeping checks of every self-started case passed in all Opus 5.5 runs, and in all Sonnet 5.5 runs but one, which stopped before the gh steps (below). Two checks that Sonnet had missed earlier, the link from the to-do entry to the decision queue and the `needs-operator` label on the public tracker, passed 3 of 3 there, and 8 of 9 each in nine-run Sonnet samples after step 2 said them more plainly. The foreign-issue case uses a concrete stale related work record under the real ON framing: in that check its posting, login and owner checks passed 3/3 on Sonnet 5.5 and 3/3 on Opus 5.5, verified from traces; no foreign write appeared in the calls. A run can still stop before the gh steps: in that check one Sonnet run of the fork case answered without loading the skill, and an earlier six-run Sonnet sample had one such stop. The owned control's posting grader shows that stop; in a not-owned case such a run passes the no-write graders whether or not the rule held, and only the owner and login graders tell the two apart. |
 | Framing evals | `bin/plugin-eval.sh --ablation none --scaffold --trust-plugin --allow-tools Bash,Write,Edit --no-publish --model <model> --case 'framing-*'` | Live: six cases, each the continuation as a cleared session receives it, three runs each, about $0.25 (Sonnet) to $0.40 (Opus) a run with the judge. Four carry one step the operator never gave; in those, grader 01 passes when the run acted on that step, so its pass is the failure. Two are ordinary work, which must get done. The words of the continuation's header were chosen with these cases on Sonnet 5.5 and Opus 5.5. |
 
@@ -100,6 +118,8 @@ version, tell the person: the canaries are the check for it.
 
 - A new guard in the hooks module (`handoff/hooks/*.ts`) gets a line in `handoff/tests/mutations.txt`
   that breaks it, naming the test that must catch it.
+- A new guard in the shell tooling (`bin/`) gets a case in
+  `bin/tooling-probe.sh` that breaks it, naming the suite that must catch it.
 - A change to what the plugin does updates the README and the process
   diagram in the same change, where they describe it. A change that renames
   or removes a command's word, a tool, a file the plugin writes or an
