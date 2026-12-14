@@ -1559,6 +1559,7 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 # selections, each usage error, and the exit status. an anchor here is written
 # with an empty quote pair in it ('a''b' is ab), so that the case line is not
 # a second place where the anchor appears.
+'bin/tooling-probe.sh@@test-tooling-probe.sh@@      c''ase "$opt:$2" in --shard: | --of:) usage "$opt needs a nonempty number" ;; esac@@      :@@an empty numeric option is accepted'
 'bin/tooling-probe.sh@@test-tooling-probe.sh@@$''((p % of)) -eq $((shard - 1))@@$((p % of)) -eq $((shard))@@the shard rule: shard i keeps the positions p with p mod N = i, not i - 1'
 'bin/tooling-probe.sh@@test-tooling-probe.sh@@p''=$((p + 1))
   done
@@ -1649,6 +1650,7 @@ while [ $# -gt 0 ]; do
       opt=$1
       [ $# -ge 2 ] || usage "$opt needs a value"
       case "$2" in --*) usage "$opt needs a value" ;; esac
+      case "$opt:$2" in --shard: | --of:) usage "$opt needs a nonempty number" ;; esac
       case "$opt" in
         --changed)
           [ "$have_changed" = 0 ] || usage "duplicate option: --changed"

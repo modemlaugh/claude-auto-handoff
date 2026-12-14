@@ -48,6 +48,7 @@ jobs:
       - name: Plan the matrices
         id: plan
         env:
+          PROBE_EVENT: ${{ github.event_name }}
           FULL: ${{ inputs.suite == 'full-suite' || contains(github.event.pull_request.labels.*.name, 'full-suite') }}
         # the measurement settings live here, each in one place: the mutation
         # shard count, the tooling probe's shard count for each mode, and the
@@ -72,9 +73,12 @@ jobs:
           # the tooling probe: how many shards each mode splits its cases
           # into, and the runner (ubuntu-latest, or macos-latest).
           probe_counts = {"everyday": 4, "full-suite": 24}
+          if os.environ["PROBE_EVENT"] != "pull_request":
+              probe_counts["everyday"] = probe_counts["full-suite"]
           probe_runner = "ubuntu-latest"
           probe_matrix = [
-              {"mode": mode, "shard": shard, "of": probe_counts[mode]}
+              {"mode": mode, "shard": shard, "of": probe_counts[mode],
+               "minutes": 350 if mode == "full-suite" or os.environ["PROBE_EVENT"] != "pull_request" else 60}
               for mode in modes
               for shard in range(1, probe_counts[mode] + 1)
           ]
@@ -285,7 +289,7 @@ jobs:
     name: probe (${{ matrix.mode }}, ${{ matrix.shard }})
     runs-on: ${{ fromJSON(needs.plan.outputs.probe_runner) }}
     # the full-suite backstop can take hours; stay near the six-hour limit.
-    timeout-minutes: ${{ matrix.mode == 'full-suite' && 350 || 60 }}
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.probe_parallel) }}
@@ -320,7 +324,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y graphviz jq pandoc
+          sudo apt-get install -y graphviz jq pandoc locales
+          sudo locale-gen en_US.UTF-8
           dot -V
           jq --version
           pandoc --version | head -n 1
@@ -355,29 +360,29 @@ jobs:
       # on a machine that has them, see CLAUDE.md).
       - name: Run the shard
         env:
-          MODE: ${{ matrix.mode }}
-          SHARD: ${{ matrix.shard }}
-          COUNT: ${{ matrix.of }}
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          PUSH_SHA: ${{ github.sha }}
+          PROBE_MODE: ${{ matrix.mode }}
+          PROBE_SHARD: ${{ matrix.shard }}
+          PROBE_COUNT: ${{ matrix.of }}
+          PROBE_EVENT: ${{ github.event_name }}
+          PROBE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PROBE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PROBE_BEFORE_SHA: ${{ github.event.before }}
+          PROBE_PUSH_SHA: ${{ github.sha }}
         run: |
-          args=(--skip-suite test-typecheck.sh --shard "$SHARD" --of "$COUNT")
+          args=(--skip-suite test-typecheck.sh --shard "$PROBE_SHARD" --of "$PROBE_COUNT")
           changed="$RUNNER_TEMP/changed-paths.txt"
-          if [ "$MODE" = everyday ]; then
-            case "$EVENT" in
+          if [ "$PROBE_MODE" = everyday ]; then
+            case "$PROBE_EVENT" in
               pull_request)
-                git diff --name-only "$BASE_SHA...$HEAD_SHA" >"$changed"
+                git diff --no-renames --name-only "$PROBE_BASE_SHA...$PROBE_HEAD_SHA" >"$changed"
                 args+=(--changed "$changed")
                 ;;
               push)
                 # a branch with no commit before it (all zeros), and a commit
                 # that a force push removed from the history, have no diff to
                 # read: every case runs.
-                if [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] \
-                  && git diff --name-only "$BEFORE_SHA" "$PUSH_SHA" >"$changed"; then
+                if [ "$PROBE_BEFORE_SHA" != 0000000000000000000000000000000000000000 ] \
+                  && git diff --no-renames --name-only "$PROBE_BEFORE_SHA" "$PROBE_PUSH_SHA" >"$changed"; then
                   args+=(--changed "$changed")
                 fi
                 ;;

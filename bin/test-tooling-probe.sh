@@ -112,7 +112,8 @@ EOF
 
 # -- the real case list, read only --
 
-penv=()
+mkdir -p "$WORK/list-only"
+penv=("TOOLING_PROBE_SEED=$WORK/list-only" "MUTATION_PROBE_TIMEOUT=1")
 run_probe --list
 real=$out
 expect_rc "--list on the real cases exits 0" 0
@@ -216,10 +217,17 @@ usage_err "--changed given twice" --list --changed "$WORK/one-path" --changed "$
 usage_err "--changed with file names" --list --changed "$WORK/one-path" docs-check.py
 usage_err "--changed with a file that does not exist" --list --changed "$WORK/no-such-file"
 usage_err "--changed with a folder" --list --changed "$WORK"
+usage_err "empty shard" --list --shard ''
+usage_err "empty count" --list --of ''
+usage_err "both empty" --list --shard '' --of ''
+usage_err "empty shard repeated" --list --shard '' --shard 1 --of 3
+usage_err "empty count repeated" --list --of '' --of 3 --shard 1
+usage_err "signed count" --list --shard 1 --of +3
+usage_err "signed shard" --list --shard +1 --of 3
 # leading zeros are a whole number, read as decimal.
-run_probe --list --shard 03 --of 07
+run_probe --list --shard 08 --of 09
 shard_zeros=$out
-run_probe --list --shard 3 --of 7
+run_probe --list --shard 8 --of 9
 expect_eq "leading zeros in --shard and --of are read as decimal" "$out" "$shard_zeros"
 
 # -- the selection on made-up cases (the seam), with --list --
@@ -424,6 +432,11 @@ if [ "$tools_ok" = 1 ]; then
   expect_rc "the render case without Graphviz exits 1" 1
   expect_in "the render case without Graphviz is an error that names dot" "ERROR:    bin/docs-check.py: Graphviz (dot) is not on PATH, so the suite skips this case and nothing was probed: render records no digest" "$out"
   expect_in "a case that does not need Graphviz still runs without it" "SURVIVED: test-miss.sh did not catch: another case" "$out"
+  head -n 2 "$WORK/v.sh" >"$WORK/render.sh"
+  echo ')' >>"$WORK/render.sh"
+  penv=("TOOLING_PROBE_CASES=$WORK/render.sh" "TOOLING_PROBE_SEED=$seed" "PATH=$nodot")
+  run_probe
+  expect_rc "render alone without Graphviz fails" 1
   mkdir -p "$WORK/stubdot"
   printf '#!/bin/sh\nexit 0\n' >"$WORK/stubdot/dot"
   chmod +x "$WORK/stubdot/dot"
@@ -431,6 +444,22 @@ if [ "$tools_ok" = 1 ]; then
   run_probe
   expect_in "the render case with dot on PATH runs" "SURVIVED: test-miss.sh did not catch: render records no digest" "$out"
 fi
+
+# A control suite removes a listed input before the next copy is seeded.
+cp -R "$seed" "$WORK/broken-seed"
+printf '#!/bin/bash\nrm -f "%s/bin/dup.txt"\n' "$WORK/broken-seed" >"$WORK/broken-seed/bin/test-miss.sh"
+printf '%s\n' 'cases=(' "'bin/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@seed failure'" ')' >"$WORK/seed-failure.sh"
+penv=("TOOLING_PROBE_CASES=$WORK/seed-failure.sh" "TOOLING_PROBE_SEED=$WORK/broken-seed")
+run_probe
+expect_rc "a failed case copy fails the probe" 1
+expect_in "a failed case copy is reported" "cannot seed a copy" "$out"
+
+# With no seed override, a made-up case reads a published repository file.
+printf '%s\n' 'cases=(' "'bin/tooling-probe.sh@@no-such-suite.sh@@absent@@other@@default seed'" ')' >"$WORK/default.sh"
+penv=("TOOLING_PROBE_CASES=$WORK/default.sh" "MUTATION_PROBE_TIMEOUT=1")
+run_probe
+expect_rc "the default seed can be copied" 1
+expect_in "the default seed reaches its made-up suite" "UNCHANGED copy (rc=127)" "$out"
 
 # setup errors of the seam.
 penv=("TOOLING_PROBE_CASES=$WORK/no-such-cases.sh")
