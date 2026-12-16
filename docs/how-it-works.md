@@ -834,5 +834,6 @@ that is not denied; the unit tests (`gauge-guidance.test.ts`) pin that choice.
 ## Checks
 
 `CLAUDE.md` lists each check and how to run it: the unit tests, the type
-check, plugin validation, the mutation gate, the shell suites and the
-canaries.
+check, plugin validation, the mutation gate, the shell suites, the tooling
+probe (which checks that those suites fail when the shell tooling breaks) and
+the canaries.

@@ -48,14 +48,20 @@ The plugin's tests run locally with `claude plugin test handoff`. The
 mutation gate, `bin/test-auto-handoff-mutations.sh`, plants each bug in
 `handoff/tests/mutations.txt` into a copy of the plugin and requires the
 test named for it to fail. It reads each line of the list as data, never as
-code, and refuses a line that is not a plain substitution. `CLAUDE.md`
-lists every check and how to run it, in three groups: the checks to run on
+code, and refuses a line that is not a plain substitution. The tooling
+probe, `bin/tooling-probe.sh`, does the same for the shell tooling: each of
+its cases changes one line of one file in a copy of the published files and
+requires that file's suite to fail. CI runs it in shards: a pull request
+runs the cases whose file or suite it changes, and the `full-suite` label
+runs every case. `CLAUDE.md`
+lists every check and how to run it, in four groups: the checks to run on
 every change; the mutation gate, run on every change to the plugin's code,
-tests or mutation list (it runs locally and pays for nothing); and the live
+tests or mutation list (it runs locally and pays for nothing); the tooling
+probe, run for each file of the shell tooling that a change touches; and the live
 and paid checks, run only when the person running the session asks, or
-when that person's own instructions say to: the live canaries, which start
-Claude Code sessions, and the skill and framing evals, which pay for model
-runs.
+when that person's own instructions say to: the live canaries and release
+install check, which start Claude Code sessions, and the skill and framing
+evals, which pay for model runs.
 
 A change from someone else is read in full, in a separate clone, before
 any check runs on it, because the checks run its code, tests and scripts

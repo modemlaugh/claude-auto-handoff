@@ -972,7 +972,7 @@ if [ -e "$s/fail-on-off" ]; then
     "$plugins"/store-backup-*/*.json) mkdir -p "${last%/*}/on-off.txt" ;;
   esac
 fi
-exec "$STUB_CP" "$@"
+exec -a cp "$STUB_CP" "$@"
 EOF
 cat >"$WORK/stub/jq" <<'EOF'
 #!/usr/bin/env bash

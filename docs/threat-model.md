@@ -396,7 +396,7 @@ checks read the change's prose and code.
 Outer trust zones: Candidate change, Other accounts
 Inner trust zone: Check environment
 Entry points: mutation list; test processes; declarations path; document checks
-Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
+Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/test-tooling-probe.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-release-install-check.sh`, `bin/test-command-hint.sh`, `bin/test-eval-gh.sh`, `bin/test-skill-gh-writes.sh`, `bin/test-skill-hint.sh`, `bin/test-skill-print-path.sh`, `bin/test-skill-sources.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
 
 #### Eval and canary sessions
 
@@ -406,7 +406,7 @@ live session execution and result checking. Other accounts can read or alter wor
 Outer trust zones: Candidate change, Other accounts
 Inner trust zone: Check environment
 Entry points: eval cases; stand-in tools; canary model and ref; transcript rows
-Files: `bin/plugin-eval.sh`, `handoff/evals/`, `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh`, `bin/canary-lib.sh`, `bin/goal-path-check.py`, `bin/goal-record-check.py`, `bin/peer-message-rows.py`, `bin/transcript_rows.py`
+Files: `bin/plugin-eval.sh`, `handoff/evals/`, `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh`, `bin/release-install-check.sh`, `bin/canary-lib.sh`, `bin/goal-path-check.py`, `bin/goal-record-check.py`, `bin/peer-message-rows.py`, `bin/transcript_rows.py`
 
 #### Public repository gate
 
@@ -430,11 +430,15 @@ when a check fails. Pull requests, npm's version list and the pricing page
 meet the checks here, and the text written into failure issues. A run on an
 outside contributor's pull request starts only after the maintainer
 approves it. No workflow reads a secret or runs the canaries or the evals.
+`checks.yml` also runs the tooling probe, `bin/tooling-probe.sh`, in shards:
+it copies the published files of the pull request's tree into scratch
+folders, changes one line in each copy, and runs the tree's own shell suites
+there, as the other jobs run the tree's own suites.
 
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: pull request runs; version lists; pricing page; failure reports
-Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
 
 #### Status line
 
