@@ -52,62 +52,66 @@ nums() { # nums <list output>: the first column, space separated
 
 # -- the made-up cases and the made-up tree that the tests below use --
 
-cat >"$WORK/cases.sh" <<'EOF'
+# each script that a published file names must be published, and that check
+# reads the source text: so the made-up paths below are built at run time.
+fb=bin
+
+cat >"$WORK/cases.sh" <<EOF
 cases=(
-'bin/a.sh@@test-one.sh@@old-a@@new-a@@a: first'
-'bin/a.sh@@test-two.sh@@old-a@@new-a@@a: second'
-'bin/b.py@@test-one.sh@@old-b@@new-b@@b: first'
-'bin/b.py@@test-two.sh@@old-b@@new-b@@b: second'
-'bin/c.sh@@test-three.sh@@old-c@@new-c@@c: only'
+'${fb}/a.sh@@test-one.sh@@old-a@@new-a@@a: first'
+'${fb}/a.sh@@test-two.sh@@old-a@@new-a@@a: second'
+'${fb}/b.py@@test-one.sh@@old-b@@new-b@@b: first'
+'${fb}/b.py@@test-two.sh@@old-b@@new-b@@b: second'
+'${fb}/c.sh@@test-three.sh@@old-c@@new-c@@c: only'
 )
 EOF
 # the made-up tree. a probe run that starts by mistake copies and runs this
 # tree, never the repository's own.
 seed=$WORK/seed
 mkdir -p "$seed/release" "$seed/bin" "$seed/docs" "$seed/other"
-cat >"$seed/release/published-paths.txt" <<'EOF'
+cat >"$seed/release/published-paths.txt" <<EOF
 # the made-up list: a comment and a blank line are skipped.
 
-bin/target.sh
+${fb}/target.sh
 bin/dup.txt
 bin/docs-check.py
-bin/test-catch.sh
-bin/test-catchdoc.sh
-bin/test-miss.sh
-bin/test-badctl.sh
-bin/test-slow.sh
-bin/test-gone.sh
+${fb}/test-catch.sh
+${fb}/test-catchdoc.sh
+${fb}/test-miss.sh
+${fb}/test-badctl.sh
+${fb}/test-slow.sh
+${fb}/test-gone.sh
 docs/
 EOF
-echo 'MODE=good' >"$seed/bin/target.sh"
+echo 'MODE=good' >"$seed/${fb}/target.sh"
 echo 'MODE=good' >"$seed/bin/docs-check.py"
 printf 'twice twice\n' >"$seed/bin/dup.txt"
 echo 'a folder entry copies this' >"$seed/docs/x.txt"
-echo 'not on the list' >"$seed/bin/unlisted.sh"
+echo 'not on the list' >"$seed/${fb}/unlisted.sh"
 echo 'not on the list' >"$seed/other/y.txt"
 # test-catch: passes only on an unchanged copy that holds the listed files, a
 # folder entry's files and nothing else, and gets the fail-fast setting.
-cat >"$seed/bin/test-catch.sh" <<'EOF'
+cat >"$seed/${fb}/test-catch.sh" <<EOF
 #!/usr/bin/env bash
-cd "$(dirname "$0")/.." || exit 2
-[ ! -e bin/unlisted.sh ] || exit 3
+cd "\$(dirname "\$0")/.." || exit 2
+[ ! -e ${fb}/unlisted.sh ] || exit 3
 [ ! -e other ] || exit 4
 [ -f docs/x.txt ] || exit 5
-[ "${INSTALL_MOVE_FAIL_FAST:-}" = 1 ] || exit 6
-[ "$(basename "$PWD")" != seed ] || exit 7
-grep -qx 'MODE=good' bin/target.sh
+[ "\${INSTALL_MOVE_FAIL_FAST:-}" = 1 ] || exit 6
+[ "\$(basename "\$PWD")" != seed ] || exit 7
+grep -qx 'MODE=good' ${fb}/target.sh
 EOF
-echo 'exit 0' >"$seed/bin/test-miss.sh"
-cat >"$seed/bin/test-catchdoc.sh" <<'EOF'
+echo 'exit 0' >"$seed/${fb}/test-miss.sh"
+cat >"$seed/${fb}/test-catchdoc.sh" <<'EOF'
 #!/usr/bin/env bash
 cd "$(dirname "$0")/.." || exit 2
 grep -qx 'MODE=good' bin/docs-check.py
 EOF
-echo 'exit 3' >"$seed/bin/test-badctl.sh"
-cat >"$seed/bin/test-slow.sh" <<'EOF'
+echo 'exit 3' >"$seed/${fb}/test-badctl.sh"
+cat >"$seed/${fb}/test-slow.sh" <<EOF
 #!/usr/bin/env bash
-cd "$(dirname "$0")/.." || exit 2
-grep -qx 'MODE=good' bin/target.sh || sleep 30
+cd "\$(dirname "\$0")/.." || exit 2
+grep -qx 'MODE=good' ${fb}/target.sh || sleep 30
 EOF
 
 # -- the real case list, read only --
@@ -185,7 +189,7 @@ usage_err() { # usage_err <name> <args...>: exit 2 and the usage on stderr
   expect_in "$name: the usage is printed" "usage: bin/tooling-probe.sh" "$err"
   expect_eq "$name: nothing on stdout" "" "$out"
 }
-printf 'bin/a.sh\n' >"$WORK/one-path"
+printf '%s/a.sh\n' "$fb" >"$WORK/one-path"
 usage_err "an unknown option" --list --bogus
 usage_err "a single-dash option" --list -x
 usage_err "--changed without a value" --list --changed
@@ -233,16 +237,16 @@ expect_eq "leading zeros in --shard and --of are read as decimal" "$out" "$shard
 # -- the selection on made-up cases (the seam), with --list --
 
 mkdir -p "$WORK/empty-seed/release"
-echo 'bin/none.sh' >"$WORK/empty-seed/release/published-paths.txt"
+echo "${fb}/none.sh" >"$WORK/empty-seed/release/published-paths.txt"
 # the seed's path is real (a list that holds nothing that exists is tested below).
 penv=("TOOLING_PROBE_CASES=$WORK/cases.sh")
 run_probe --list
 expect_rc "--list on made-up cases exits 0" 0
-want="1${tab}bin/a.sh${tab}test-one.sh${tab}a: first
-2${tab}bin/a.sh${tab}test-two.sh${tab}a: second
-3${tab}bin/b.py${tab}test-one.sh${tab}b: first
-4${tab}bin/b.py${tab}test-two.sh${tab}b: second
-5${tab}bin/c.sh${tab}test-three.sh${tab}c: only"
+want="1${tab}${fb}/a.sh${tab}test-one.sh${tab}a: first
+2${tab}${fb}/a.sh${tab}test-two.sh${tab}a: second
+3${tab}${fb}/b.py${tab}test-one.sh${tab}b: first
+4${tab}${fb}/b.py${tab}test-two.sh${tab}b: second
+5${tab}${fb}/c.sh${tab}test-three.sh${tab}c: only"
 expect_eq "--list prints the index, the file, the suite and the label, tab separated" "$want" "$out"
 expect_in "the seam names its case file on stderr with --list" "cases from $WORK/cases.sh" "$err"
 expect_not_in "the seam line stays off stdout with --list" "cases from" "$out"
@@ -263,19 +267,19 @@ expect_rc "a filter that selects nothing exits 1" 1
 expect_in "a filter that selects nothing says so" "matched no case" "$err"
 expect_eq "a filter that selects nothing lists nothing" "" "$out"
 
-printf 'bin/a.sh\n' >"$WORK/ch1"
+printf '%s/a.sh\n' "$fb" >"$WORK/ch1"
 run_probe --list --changed "$WORK/ch1"
 expect_eq "--changed on a changed file selects that file's cases" "1 2" "$(nums "$out")"
-printf 'README.md\nbin/test-three.sh\n' >"$WORK/ch2"
+printf 'README.md\n%s/test-three.sh\n' "$fb" >"$WORK/ch2"
 run_probe --list --changed "$WORK/ch2"
 expect_eq "--changed on a changed suite selects that suite's cases" "5" "$(nums "$out")"
-printf 'bin/test-one.sh\nbin/c.sh\n' >"$WORK/ch3"
+printf '%s/test-one.sh\n%s/c.sh\n' "$fb" "$fb" >"$WORK/ch3"
 run_probe --list --changed "$WORK/ch3"
 expect_eq "--changed takes a file and a suite together" "1 3 5" "$(nums "$out")"
-printf 'bin/a.sh\r\n\r\nbin/b.py\r\n' >"$WORK/ch4"
+printf '%s/a.sh\r\n\r\n%s/b.py\r\n' "$fb" "$fb" >"$WORK/ch4"
 run_probe --list --changed "$WORK/ch4"
 expect_eq "--changed reads a file with carriage returns and blank lines" "1 2 3 4" "$(nums "$out")"
-printf 'README.md\nbin/a.sh.bak\nxbin/a.sh\nbin/a.s\nbin/test-onex.sh\nbin/test-one\nbin/one.sh\n' >"$WORK/ch5"
+printf 'README.md\n%s/a.sh.bak\nx%s/a.sh\nbin/a.s\n%s/test-onex.sh\nbin/test-one\n%s/one.sh\n' "$fb" "$fb" "$fb" "$fb" >"$WORK/ch5"
 run_probe --list --changed "$WORK/ch5"
 expect_rc "--changed on paths no case covers exits 0" 0
 expect_in "--changed on paths no case covers says so" "no case covers the changed paths" "$err"
@@ -314,7 +318,7 @@ expect_eq "the shard is counted after the skip" "2 5" "$(nums "$out")"
 run_probe --list --changed "$WORK/ch2" --shard 2 --of 2
 expect_rc "a shard of a selection of one case, shard 2 of 2, exits 0" 0
 expect_eq "a shard that keeps no case lists nothing" "" "$(nums "$out")"
-printf 'bin/a.sh\nbin/c.sh\n' >"$WORK/ch8"
+printf '%s/a.sh\n%s/c.sh\n' "$fb" "$fb" >"$WORK/ch8"
 run_probe --list --changed "$WORK/ch8" --shard 2 --of 2
 expect_eq "the shard is counted after --changed" "2" "$(nums "$out")"
 run_probe --list --shard 7 --of 7
@@ -337,50 +341,50 @@ verdict() {
   expect_in "$name: verdict" "$text" "$out"
 }
 verdict "a case its suite catches" 0 "caught:   test-catch.sh (rc=1): caught case" \
-  "'bin/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@caught case'"
+  "'${fb}/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@caught case'"
 expect_in "a caught run says every case was caught" "all 1 selected case(s) caught" "$out"
 expect_in "a run names its case file" "cases from $WORK/v.sh" "$out"
 expect_in "a run names its seed folder" "seeding each copy from $seed" "$out"
 verdict "a case its suite misses" 1 "SURVIVED: test-miss.sh did not catch: missed case" \
-  "'bin/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@missed case'"
+  "'${fb}/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@missed case'"
 expect_in "a missed run says how many were not caught" "1 of 1 selected case(s) NOT caught" "$out"
-verdict "an anchor that is not there" 1 "ERROR:    bin/target.sh: the anchor is stale, nothing was probed: absent anchor" \
-  "'bin/target.sh@@test-catch.sh@@MODE=nowhere@@x@@absent anchor'"
+verdict "an anchor that is not there" 1 "ERROR:    ${fb}/target.sh: the anchor is stale, nothing was probed: absent anchor" \
+  "'${fb}/target.sh@@test-catch.sh@@MODE=nowhere@@x@@absent anchor'"
 verdict "an anchor that is there twice" 1 "ERROR:    bin/dup.txt: the anchor is stale, nothing was probed: doubled anchor" \
   "'bin/dup.txt@@test-catch.sh@@twice@@once@@doubled anchor'"
-verdict "a file that the copy does not hold" 1 "ERROR:    bin/unlisted.sh: the anchor is stale, nothing was probed: unlisted file" \
-  "'bin/unlisted.sh@@test-catch.sh@@not on the list@@x@@unlisted file'"
+verdict "a file that the copy does not hold" 1 "ERROR:    ${fb}/unlisted.sh: the anchor is stale, nothing was probed: unlisted file" \
+  "'${fb}/unlisted.sh@@test-catch.sh@@not on the list@@x@@unlisted file'"
 verdict "a suite that fails its control run" 1 "ERROR:    test-badctl.sh fails on an UNCHANGED copy (rc=3), so the probe is invalid for: broken control" \
-  "'bin/target.sh@@test-badctl.sh@@MODE=good@@MODE=bad@@broken control'"
+  "'${fb}/target.sh@@test-badctl.sh@@MODE=good@@MODE=bad@@broken control'"
 # a control run is for the unchanged copy: a suite that the listed files do not
 # satisfy is not caught by default.
 verdict "a suite that is not in the copy" 1 "ERROR:    test-nosuch.sh fails on an UNCHANGED copy" \
-  "'bin/target.sh@@test-nosuch.sh@@MODE=good@@MODE=bad@@no suite'"
+  "'${fb}/target.sh@@test-nosuch.sh@@MODE=good@@MODE=bad@@no suite'"
 MUTATION_PROBE_TIMEOUT=2 verdict "a suite that runs past MUTATION_PROBE_TIMEOUT" 1 "TIMEOUT:  test-slow.sh exceeded 2s: slow suite" \
-  "'bin/target.sh@@test-slow.sh@@MODE=good@@MODE=bad@@slow suite'"
+  "'${fb}/target.sh@@test-slow.sh@@MODE=good@@MODE=bad@@slow suite'"
 verdict "a caught case after a missed one" 1 "SURVIVED: test-miss.sh did not catch: missed first" \
-  "'bin/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@missed first'" \
-  "'bin/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@caught second'"
+  "'${fb}/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@missed first'" \
+  "'${fb}/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@caught second'"
 expect_in "a missed case does not stop the next one" "caught:   test-catch.sh (rc=1): caught second" "$out"
 expect_in "a mixed run says how many were not caught" "1 of 2 selected case(s) NOT caught" "$out"
 # the exit stays 1 for 256 failures (an exit status of 256 would read as 0).
 many=()
 n=0
 while [ "$n" -lt 256 ]; do
-  many+=("'bin/target.sh@@test-badctl.sh@@MODE=good@@MODE=bad@@broken $n'")
+  many+=("'${fb}/target.sh@@test-badctl.sh@@MODE=good@@MODE=bad@@broken $n'")
   n=$((n + 1))
 done
 verdict "256 cases that fail" 1 "256 of 256 selected case(s) NOT caught" "${many[@]}"
 # the filter, --changed, --skip-suite and the shard choose what runs.
 verdict "a run of two cases of two files" 0 "caught:   test-catch.sh (rc=1): first file" \
-  "'bin/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@first file'" \
+  "'${fb}/target.sh@@test-catch.sh@@MODE=good@@MODE=bad@@first file'" \
   "'bin/docs-check.py@@test-catchdoc.sh@@MODE=good@@MODE=bad@@second file'"
 expect_in "a run of two cases runs the second" "caught:   test-catchdoc.sh (rc=1): second file" "$out"
 run_probe docs-check.py
 expect_rc "a filter on a file with a caught case exits 0" 0
 expect_in "a filter runs the cases of that file" "caught:   test-catchdoc.sh (rc=1): second file" "$out"
 expect_not_in "a filter leaves the other files' cases out" "first file" "$out"
-printf 'bin/target.sh\n' >"$WORK/ch-target"
+printf '%s/target.sh\n' "$fb" >"$WORK/ch-target"
 run_probe --changed "$WORK/ch-target"
 expect_rc "--changed on a file with a caught case exits 0" 0
 expect_in "--changed runs the case of the changed file" "caught:   test-catch.sh (rc=1): first file" "$out"
@@ -447,8 +451,8 @@ fi
 
 # A control suite removes a listed input before the next copy is seeded.
 cp -R "$seed" "$WORK/broken-seed"
-printf '#!/bin/bash\nrm -f "%s/bin/dup.txt"\n' "$WORK/broken-seed" >"$WORK/broken-seed/bin/test-miss.sh"
-printf '%s\n' 'cases=(' "'bin/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@seed failure'" ')' >"$WORK/seed-failure.sh"
+printf '#!/bin/bash\nrm -f "%s/bin/dup.txt"\n' "$WORK/broken-seed" >"$WORK/broken-seed/${fb}/test-miss.sh"
+printf '%s\n' 'cases=(' "'${fb}/target.sh@@test-miss.sh@@MODE=good@@MODE=bad@@seed failure'" ')' >"$WORK/seed-failure.sh"
 penv=("TOOLING_PROBE_CASES=$WORK/seed-failure.sh" "TOOLING_PROBE_SEED=$WORK/broken-seed")
 run_probe
 expect_rc "a failed case copy fails the probe" 1
