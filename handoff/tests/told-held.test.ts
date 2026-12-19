@@ -10,8 +10,8 @@
 // operator to it sends the operator to a step that fails.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
-import type { Seen } from './harness'
-import { CONTEXT, EARLIER, LONG_LIMIT, OPERATOR, TELL, arm, begin, command, end, flush, handoffTurnText, note, session, switchLine, typed, use } from './harness'
+import type { Options, Seen } from './harness'
+import { CONTEXT, EARLIER, HOLD, LONG_LIMIT, OPERATOR, TELL, arm, begin, command, end, flush, handoffTurnText, note, offElsewhere, session, settle, switchLine, typed, use } from './harness'
 
 // the sentences of a text, and the clauses of each: a clause ends at , ; or :
 // (as told-cap.test.ts reads them).
@@ -231,5 +231,80 @@ describe('with auto-handoff off, a permission rule on the handoff tool', () => {
     expect(places.map(([where, text]) => ({ where, types: TYPE_HANDOFF.test(text), rule: TELLS_DENY.test(text), every: EVERY_HANDOFF.test(text) }))).toEqual(
       places.map(([where]) => ({ where, types: false, rule: true, every: true })),
     )
+  })
+})
+
+// claude's own handoff, armed with no rule on the handoff tool, found off at
+// its turn end (another session of the project turned auto-handoff off)
+// after `rule` was set, as a change to the operator's settings makes while a
+// handoff is armed: the message that tells claude it was cancelled. the
+// harness reads its options at each permission query, so the rule set here
+// holds from the next query on. a test plugin's hooks load on their own, so
+// one could not read a rule the test sets.
+async function cancelledUnder($: Engine, on: Parameters<typeof session>[1], rule: Options['check']): Promise<string> {
+  const options: Options = {}
+  const seen = await session($, on, options)
+  const turnId = await begin($)
+  expect((await arm($)).deny).toBeUndefined()
+  options.check = rule
+  offElsewhere(seen)
+  await end($, turnId)
+  await seen.clock.advance(HOLD)
+  await settle($, () => seen.submits.length > 0)
+  expect({ compacts: seen.compacts, submits: seen.submits.length }).toEqual({ compacts: [], submits: 1 })
+  return seen.submits[0] ?? ''
+}
+// the message with no rule: claude tells the operator past the ceiling that
+// they can type /handoff.
+const CANCELLED = `Your handoff was cancelled: auto-handoff is off for this project. Keep working; once the context reaches 65% of the window, ${TELL}.`
+// the deny's held text, as the notes and the context tool give it.
+const DENY_HELD =
+  "A permission rule denies the handoff tool, so the mod refuses every handoff while it is set, the operator's too. " +
+  'Start no handoff steps of your own; keep working, and tell the operator in one line that the rule stops every handoff.'
+// what the switch's off state means to the operator with no rule.
+const OFF_MEANS = 'Claude hands off only when you type /handoff'
+// the text tells the operator that Claude hands off when they type /handoff.
+const YOU_TYPE = /\bwhen you type\b[^.]{0,20}\/handoff\b/i
+// the switch's answers to the operator with auto-handoff off: the flip's,
+// and the status's first sentence.
+async function offAnswers($: Engine): Promise<{ flipped: string; status: string }> {
+  const flipped = (await command($, 'off')).text ?? ''
+  const status = sentences((await command($, 'status')).text ?? '')[0] ?? ''
+  return { flipped, status }
+}
+
+describe("with auto-handoff off, the texts that name the operator's /handoff, under a rule on the handoff tool", () => {
+  test("under a rule that denies the handoff tool, set after claude armed, the message that its handoff was cancelled at the turn end says what the deny's held text says, not that the operator can type /handoff", { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const text = await cancelledUnder($, on, 'deny')
+    expect({ types: TYPE_HANDOFF.test(text), rule: TELLS_DENY.test(text), every: EVERY_HANDOFF.test(text) }).toEqual({ types: false, rule: true, every: true })
+    expect(text).toBe(`Your handoff was cancelled: auto-handoff is off for this project. ${DENY_HELD}`)
+  })
+
+  test("with no rule, the message that claude's handoff was cancelled at the turn end is as before: the operator can type /handoff", { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await cancelledUnder($, on, undefined)).toBe(CANCELLED)
+  })
+
+  test('under a rule that asks, set after claude armed, the message that its handoff was cancelled at the turn end is the one with no rule', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await cancelledUnder($, on, 'ask-rule')).toBe(CANCELLED)
+  })
+
+  test("under a rule that denies the handoff tool, turning auto-handoff off and the status say that the rule stops every handoff, the operator's too, and not that Claude hands off when they type /handoff", { plugins: [DENY_HANDOFF], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on)
+    const answers = await offAnswers($)
+    expect([answers.flipped.startsWith('Auto-handoff is now OFF for this project: '), answers.status.startsWith('Auto-handoff is OFF: ')]).toEqual([true, true])
+    const places = Object.entries(answers)
+    expect(places.map(([where, text]) => ({ where, types: YOU_TYPE.test(text) || TYPE_HANDOFF.test(text), rule: TELLS_DENY.test(text), every: EVERY_HANDOFF.test(text) }))).toEqual(
+      places.map(([where]) => ({ where, types: false, rule: true, every: true })),
+    )
+  })
+
+  test('with no rule, turning auto-handoff off and the status say that Claude hands off only when the operator types /handoff, as before', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on)
+    expect(await offAnswers($)).toEqual({ flipped: `Auto-handoff is now OFF for this project: ${OFF_MEANS}.`, status: `Auto-handoff is OFF: ${OFF_MEANS}.` })
+  })
+
+  test('under a rule that asks, turning auto-handoff off and the status are the ones with no rule', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on, { check: 'ask-rule' })
+    expect(await offAnswers($)).toEqual({ flipped: `Auto-handoff is now OFF for this project: ${OFF_MEANS}.`, status: `Auto-handoff is OFF: ${OFF_MEANS}.` })
   })
 })

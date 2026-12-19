@@ -59,7 +59,13 @@
 #   the check before the steps and the steps' order each name the deny
 #   among the refusals that skip the steps. with auto-handoff off, the
 #   skill sends the operator to type /handoff; the bullet that says so
-#   names the deny, which stops every handoff, the operator's too.
+#   names the deny, and the sentence that names it says that the rule stops
+#   every handoff, the operator's own too; no sentence of that bullet sends
+#   the operator to type /handoff beside the deny, or says that they can
+#   still type it. the README's rows for /auto-handoff off and
+#   /auto-handoff default off tell the operator that Claude hands off only
+#   when they type /handoff, so each names the deny rule, which stops every
+#   handoff, theirs too.
 # - the shape: the mod takes a shape named with /handoff clear or
 #   /handoff compact; a shape the operator named in words reaches it only as
 #   the tool's `shape`, so the skill says to pass it, and no longer says the
@@ -83,8 +89,9 @@
 # as it stood before these rules (the commit in BASE_REV), where each must
 # fail.
 #
-# env: SKILL names another file to read (default: this repository's skill).
-# BASE_REV is the commit whose handoff/SKILL.md every check must fail on
+# env: SKILL names another file to read (default: this repository's skill),
+# and README another README (default: this repository's). BASE_REV is the
+# commit whose handoff/SKILL.md and README.md every check must fail on
 # (default 827aa39265b9, the v0.3.0 release, before these rules). the
 # negative run is skipped when that commit is not in this clone (a shallow
 # clone), unless REQUIRE_BASE_REV=1: then it fails. CI sets it, and checks
@@ -95,6 +102,7 @@ cd "$(dirname "$0")/.." || exit 1
 fails=0
 pub=$PWD
 SKILL="${SKILL:-$pub/handoff/SKILL.md}"
+README="${README:-$pub/README.md}"
 BASE_REV="${BASE_REV:-827aa39265b9}"
 
 pass() { echo "PASS: $1"; }
@@ -342,6 +350,15 @@ CONTINUATION='\bcontinuation\b'
 OWN_NOTE="\\b(this|the)\\s+session\\x27?s\\s+own\\b|\\byour\\s+own\\s+(note|plan|work\\s+plan)\\b"
 # a permission rule that denies the handoff tool.
 DENY_RULE='\bpermission\s+rule\b[^.]*\bden(y|ies)\b|\bdeny\s+rule\b'
+# every handoff, the operator's own named after it: as the skill speaks to
+# Claude ("theirs"), and as the README speaks to the operator ("yours").
+# read with "+": "not every handoff, theirs" says no such thing.
+OPERATORS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(the\\s+operator\\x27?s|theirs|their\\s+own)\\b"
+YOURS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(yours|your\\s+own)\\b"
+# the operator sent to type /handoff ("+": "do not tell them to type" is
+# none), and the word that they can still type it.
+TYPE_HANDOFF='\btyp(e|es|ed|ing)\b[^.]{0,30}/handoff\b'
+STILL_TYPE='\bstill\b[^.]{0,30}\btyp(e|es|ed|ing)\b[^.]{0,30}/handoff\b'
 # the instruction files' form of a record is no request to include content.
 INSTRUCTIONS="\\binstruction\\s+files?\\b|\\bproject\\x27?s\\s+(own\\s+)?instructions\\b"
 NO_REQUEST='\bno\s+such\s+request\b|\bnot\s+(a|such\s+a|that\s+kind\s+of)\s+request\b|\bnot\s+(a\s+)?requests?\s+to\s+include\b'
@@ -616,13 +633,33 @@ run_checks() {
     fail "deny: the first paragraph of \"## Steps\" does not skip steps 1 and 2 while a permission rule denies the tool$(lists "DENY_RULE or SKIP_STEPS")"
   fi
   # the bullet of auto-handoff off, in "Who starts a handoff": it sends the
-  # operator to type /handoff, which a deny refuses too.
+  # operator to type /handoff, which a deny refuses too. the sentence that
+  # names the deny says that it stops the operator's own handoff too; a
+  # sentence that names the deny and sends the operator to type /handoff, or
+  # one that says they can still type it, puts the refused step back.
   off=$(items_with '\bauto-handoff\s+is\s+off\b' <<<"$who")
-  if some_sentence "$DENY_RULE" "$ALWAYS" <<<"$off"; then
-    pass "deny: the bullet of auto-handoff off says that a permission rule that denies the tool stops every handoff, the operator's too"
+  bad=$(
+    sentences <<<"$off" | grep_all "$DENY_RULE" "+$TYPE_HANDOFF"
+    sentences <<<"$off" | grep_all "+$STILL_TYPE"
+  )
+  if [ -z "$bad" ] && some_sentence "$DENY_RULE" "+$OPERATORS_TOO" <<<"$off"; then
+    pass "deny: the bullet of auto-handoff off says that a permission rule that denies the tool stops every handoff, the operator's too, and not that they can still type /handoff"
+  elif [ -n "$bad" ]; then
+    fail "deny: the bullet of auto-handoff off (\"Who starts a handoff\") says that the operator can type /handoff while a permission rule denies the tool, which refuses it: $(head -n 1 <<<"$bad")$(lists "TYPE_HANDOFF or STILL_TYPE")"
   else
-    fail "deny: the bullet of auto-handoff off (\"Who starts a handoff\") sends the operator to type /handoff and does not say that a permission rule that denies the tool stops every handoff, the operator's too$(lists "DENY_RULE or ALWAYS")"
+    fail "deny: the bullet of auto-handoff off (\"Who starts a handoff\") sends the operator to type /handoff, and no sentence of it that names a permission rule that denies the tool says that the rule stops every handoff, the operator's own too$(lists "DENY_RULE or OPERATORS_TOO")"
   fi
+  # the README's rows for /auto-handoff off and /auto-handoff default off:
+  # each says that Claude hands off only when the operator types /handoff,
+  # which a deny rule refuses too.
+  for word in 'off' 'default off'; do
+    row=$(grep -F "| \`/auto-handoff $word\` |" "$README")
+    if some_sentence "$DENY_RULE" "+$YOURS_TOO" <<<"$row"; then
+      pass "deny: the README's row for /auto-handoff $word says that a deny rule stops every handoff, the operator's too"
+    else
+      fail "deny: the README's row for /auto-handoff $word tells the operator that Claude hands off when they type /handoff, and no sentence of it says that a deny rule stops every handoff, theirs too$(lists "DENY_RULE or YOURS_TOO")"
+    fi
+  done
 
   # --- the shape: "Clear or compact", the bullet of a named shape.
   bullet=$(items_with '\bname\s+the\s+shape\b|\bnamed\b' <<<"$shp")
@@ -636,22 +673,24 @@ run_checks() {
   fi
 }
 
-echo "== $SKILL"
+echo "== $SKILL, $README"
 run_checks
 
-# the negative run: on the skill before these rules, every check must fail.
+# the negative run: on the skill and the README before these rules, every
+# check must fail.
 work=$(mktemp -d "${TMPDIR:-/tmp}/skill-sources.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 if git cat-file -e "$BASE_REV:handoff/SKILL.md" 2>/dev/null; then
   git show "$BASE_REV:handoff/SKILL.md" >"$work/SKILL.md" || exit 1
+  git show "$BASE_REV:README.md" >"$work/README.md" || exit 1
   # the checks run in a subshell: their count of failures stays there.
-  out=$(SKILL="$work/SKILL.md" run_checks)
+  out=$(SKILL="$work/SKILL.md" README="$work/README.md" run_checks)
   total=$(grep -c -E '^(PASS|FAIL): ' <<<"$out")
   passed=$(grep -E '^PASS: ' <<<"$out")
   if [ -z "$passed" ] && [ "$total" -gt 1 ]; then
-    pass "each of the $total checks fails on the skill at $BASE_REV, before these rules"
+    pass "each of the $total checks fails on the skill and the README at $BASE_REV, before these rules"
   else
-    fail "a check passes on the skill at $BASE_REV, before these rules: $(tr '\n' ' ' <<<"$passed")"
+    fail "a check passes on the skill and the README at $BASE_REV, before these rules: $(tr '\n' ' ' <<<"$passed")"
   fi
 elif [ "${REQUIRE_BASE_REV:-}" = 1 ]; then
   fail "the negative run: $BASE_REV is not in this clone, and REQUIRE_BASE_REV=1 requires it"

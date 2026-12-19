@@ -144,7 +144,7 @@ ignored and left out when the setting is saved again.
 | `/handoff` | anyone | Hand off now, whether auto-handoff is on or off, at any context size; only a deny rule stops it. Claude picks the shape. |
 | `/handoff clear`, `/handoff compact` | anyone | Hand off now with that shape. |
 | `/auto-handoff on` | you | Claude may hand off on its own, at a clean seam. |
-| `/auto-handoff off` | you | Claude hands off only when you type `/handoff`. Turning it off cancels a handoff Claude armed on its own. |
+| `/auto-handoff off` | you | Claude hands off only when you type `/handoff`. While a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff, yours too. Turning it off cancels a handoff Claude armed on its own. |
 | `/auto-handoff` or `/auto-handoff status` | anyone | Shows the switch, the idle handoff, the context target (auto or fixed, and when it last changed), any armed handoff, and the context's size against the figures below. |
 | `/auto-handoff idle on` | you | The default. When Claude Code is about to compact the session because it has sat idle (see Troubleshooting), Claude hands off instead, so the summary keeps what Claude chooses. Works only while auto-handoff is on. |
 | `/auto-handoff idle off` | you | Claude Code's idle compaction runs on its own, with its own summary. |
@@ -152,7 +152,7 @@ ignored and left out when the setting is saved again.
 | `/auto-handoff context-target auto` | you | The default. The plugin calibrates the context size Claude hands off around from this project's own handoffs (see below). |
 | `/auto-handoff context-target <size>` | you | Sets a fixed context size Claude hands off around for this project, such as `300K`, `300k` or `300000`, and turns calibration off until `context-target auto`. A bare number under 1,000 counts as thousands. The least is 100K. |
 | `/auto-handoff context-target` | anyone | Shows the target: auto or fixed, its figure, and when it last changed. |
-| `/auto-handoff default off` | you | In each project where you have not set auto-handoff yourself, Claude hands off only when you type `/handoff`. Your `/auto-handoff on`, `off`, `idle` or `context-target` in a project gives it a setting of its own, which decides there. |
+| `/auto-handoff default off` | you | In each project where you have not set auto-handoff yourself, Claude hands off only when you type `/handoff`; while a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff there, yours too. Your `/auto-handoff on`, `off`, `idle` or `context-target` in a project gives it a setting of its own, which decides there. |
 | `/auto-handoff default on` | you | The default: a project with no setting of its own has auto-handoff on. |
 | `/auto-handoff default` | anyone | Shows the default for projects with no setting of their own. |
 | `/auto-handoff metrics` | anyone | Shows how the calibrated figure comes about: the cost table, its inputs, and where each price weight comes from. It changes nothing, and works with calibration on or off. |

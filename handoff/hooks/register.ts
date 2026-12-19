@@ -671,6 +671,11 @@ const KEEP_WORKING = `Keep working; once the context reaches ${CEILING_PERCENT}%
 const DENIED = `Auto-handoff is off, and the operator did not type ${SKILL} for this turn, so you cannot hand off. ${KEEP_WORKING}`
 
 const CANCELLED = `Your handoff was cancelled: auto-handoff is off for this project. ${KEEP_WORKING}`
+// the same under a permission rule that denies the handoff tool (offRefused):
+// the rule refuses the operator's /handoff too, so the message says what the
+// deny's held text says, in place of KEEP_WORKING's word that the operator
+// can type /handoff.
+const CANCELLED_DENIED = `Your handoff was cancelled: auto-handoff is off for this project. ${heldText('deny')}`
 
 // claude's own handoff past the run (RUN_LIMIT).
 const RUN_DENIED =
@@ -784,6 +789,17 @@ const QUOTE_MAX = 160
 // the switch's states, spelled out, so "off" never reads as "the plugin is off".
 const ON_MEANS = 'Claude may hand off on its own at a clean seam'
 const OFF_MEANS = `Claude hands off only when you type ${SKILL}`
+// the off state under a permission rule that denies the handoff tool
+// (offRefused): the rule refuses the operator's /handoff too, so the text
+// says that the rule stops every handoff, in place of sending the operator
+// to a /handoff that fails.
+const OFF_DENIED_MEANS =
+  'Claude does not hand off on its own, and a permission rule denies the handoff tool, which stops every handoff ' +
+  'while it is set, yours too'
+// what off means: held is offRefused's word.
+function offMeans(held: 'deny' | null): string {
+  return held === 'deny' ? OFF_DENIED_MEANS : OFF_MEANS
+}
 const USAGE =
   `Usage: /auto-handoff on|off|status, /auto-handoff ${IDLE_WORD} on|off, ` +
   `/auto-handoff ${TARGET_WORD} <size>|${AUTO_WORD}, ` +
@@ -1651,7 +1667,7 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   const { value: held, version } = await $.state.get(pending)
   if (arg === '' || arg === 'status') {
     const setting = await readSetting($)
-    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${OFF_MEANS}.`, idleState(setting)]
+    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${offMeans(await offRefused($))}.`, idleState(setting)]
     if (setting.source === 'default') {
       lines.push(`This project has no setting of its own; your default (/auto-handoff ${DEFAULT_WORD} on|off) decides.`)
     }
@@ -1700,10 +1716,11 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   if (arg === 'off' && retrying?.held.by === 'claude') await clearRetry($)
   // the line as the system prompt states it.
   const setting = await readSetting($)
-  const line = switchText(setting, await readFigures($, setting), setting.enabled ? null : await offRefused($))
+  const refused = setting.enabled ? null : await offRefused($)
+  const line = switchText(setting, await readFigures($, setting), refused)
   return {
     text:
-      `Auto-handoff is now ${arg.toUpperCase()} for this project: ${arg === 'on' ? ON_MEANS : OFF_MEANS}.` +
+      `Auto-handoff is now ${arg.toUpperCase()} for this project: ${arg === 'on' ? ON_MEANS : offMeans(refused)}.` +
       (cancelled ? " Claude's pending handoff is cancelled." : '') +
       unwrittenNote(unwritten),
     context: [
@@ -2084,9 +2101,10 @@ async function ownRefused($: EngineInterface): Promise<Held | null> {
 
 // with auto-handoff off, claude hands off only for the operator's /handoff,
 // and of the mod's refusals only a permission rule that denies the handoff
-// tool stops that one: 'deny' then, so the line, the notes and the context
-// tool say so in place of sending the operator to it; null with no such
-// rule. its callers ask it only with auto-handoff off: with it on,
+// tool stops that one: 'deny' then, so the line, the notes, the context
+// tool, the message that claude's handoff was cancelled, and the switch's
+// answers (the flip's and the status's) say so in place of sending the
+// operator to it; null with no such rule. its callers ask it only with auto-handoff off: with it on,
 // ownRefused reads the rules.
 async function offRefused($: EngineInterface): Promise<'deny' | null> {
   const verdict = await permissionDenied($, TOOL, {})
@@ -5014,7 +5032,7 @@ async function crossIfIdle($: EngineInterface) {
   if (!held?.isHeldOver || held.turnId !== null) return
   if (!(await $.state.set(pending, null, { ifVersion: version })).isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, cancelOwn($, held))
+    await deliver($, await cancelOwn($, held))
     return
   }
   await deliver($, await cross($, held, '', 'timer'))
@@ -5024,13 +5042,17 @@ async function crossIfIdle($: EngineInterface) {
 // turned off since the arm, in another session of the project too. claude
 // ended its turn for the handoff, so it is told the handoff is off, by the
 // letter this returns for its caller to deliver; after an idle handoff it is
-// not (null): that message would start a turn with the operator away.
-function cancelOwn($: EngineInterface, held: PendingHandoff): Letter | null {
+// not (null): that message would start a turn with the operator away. the
+// rules are read here, at the cancel, not at the arm: a rule that denies the
+// handoff tool set since the arm refuses the operator's /handoff too, and
+// the message then says so (CANCELLED_DENIED).
+async function cancelOwn($: EngineInterface, held: PendingHandoff): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
     return null
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
+  if ((await offRefused($)) === 'deny') return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
   return { kind: 'message', text: CANCELLED, what: 'the message that the handoff was cancelled', fill: null }
 }
 
@@ -5631,7 +5653,7 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
     return result
   }
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, cancelOwn($, held))
+    await deliver($, await cancelOwn($, held))
     return result
   }
   // Esc: the operator stopped it, so it is never retried.
