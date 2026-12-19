@@ -183,9 +183,9 @@ describe('input queued at the crossing', () => {
     expect(seen.submits).toEqual([])
   })
 
-  // the operator's prompt command, as Claude Code stores its record (a
-  // probe): its row carries the continuation.
-  const COMMAND = '<command-name>/probe-say</command-name>'
+  // the operator's prompt command, in the form a live session stored its
+  // record: its row carries the continuation.
+  const COMMAND = '<command-name>/say-hello</command-name>'
   function command($: Engine) {
     return $.session.append({
       message: { type: 'user', content: [{ type: 'text', text: COMMAND }] },

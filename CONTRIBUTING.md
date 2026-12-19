@@ -87,7 +87,12 @@ its own:
 CLAUDE_CONFIG_DIR=<folder> claude --plugin-dir <clone>/handoff
 ```
 
-`<folder>` is a folder that nothing else uses (`mktemp -d` makes one). In
+`<folder>` is a folder that nothing else uses, under a folder that only
+your account can write: `mktemp -d ~/.claude-review.XXXXXX` makes one in
+your home folder. Do not let `mktemp -d` pick the place: on Linux it uses
+`/tmp`, which every account can write, so once the folder is gone (after a
+reboot or a cleanup) another account can make one of the same name, and
+your next session would load its settings and hooks. In
 your usual configuration folder, an installed copy of the plugin would load
 beside the change, and what Claude Code does with two copies of the plugin
 in one session is not known. A folder of its own also keeps the session's

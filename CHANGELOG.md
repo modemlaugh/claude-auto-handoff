@@ -56,13 +56,14 @@
   between `<continuation>` tags, as the prompt box gets it after a
   compaction; the transcript's line says to send it with its lead and its
   tags.
-- A `/handoff` that another sender sends (a schedule, another session, a
-  channel or a plugin) reaches Claude with only its shape word, `clear` or
-  `compact`, when that word is its whole argument, and with no words
-  otherwise. It still hands off, in the shape it names, as before. The
-  words after the shape no longer reach Claude with the command, where
-  Claude could take them as yours. Your own `/handoff` passes
-  on its words as you typed them.
+- In an interactive session, a `/handoff` that another sender sends (a
+  schedule, another session, a channel or a plugin) reaches Claude with
+  only its shape word, `clear` or `compact`, when that word is its whole
+  argument, and with no words otherwise. It still hands off, in the shape
+  it names, as before. The words after the shape no longer reach Claude
+  with the command, where Claude could take them as yours. Your own
+  `/handoff` passes on its words as you typed them. Under `claude -p`,
+  where the plugin stays out of the way, a `/handoff` keeps every word.
 - Where the plugin cannot run (`claude -p`), the handoff skill's printed
   prompts are safer to paste. The continuation prompt comes in one code
   block behind a lead line that calls it Claude's note, not your

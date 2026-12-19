@@ -24,9 +24,9 @@ describe('the first turn after the crossing', () => {
   // a prompt the operator types after the compaction: it takes the
   // continuation beside it, as the plugin's context.
   const TYPED = 'typed after the compaction'
-  // a custom prompt command's record from the operator, as Claude Code stores
-  // it (a probe): its row carries the continuation.
-  const COMMAND = '<command-name>/probe-say</command-name>'
+  // a custom prompt command's record from the operator, in the form a live
+  // session stored it: its row carries the continuation.
+  const COMMAND = '<command-name>/say-hello</command-name>'
   // the start of the lead the continuation carries when other input started the turn.
   const LEAD = 'The auto-handoff plugin: this input started the first turn after the handoff'
   // the spare copy's drop, as the queue above the mod logs it (the
