@@ -14,7 +14,7 @@ expect() {
   fi
 }
 expect 'success none' success '' success '' success success
-expect 'failure shell-suites (bin/test-example.sh)' failure 'shell-suites (bin/test-example.sh)' success '' success success
+expect 'failure shell-suites (suites/test-example.sh)' failure 'shell-suites (suites/test-example.sh)' success '' success success
 expect 'failure setup' failure '' success '' success success
 expect 'failure unit-tests' success '' failure unit-tests success success
 expect 'failure setup' success '' failure '' success success
