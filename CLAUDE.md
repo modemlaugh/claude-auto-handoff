@@ -71,6 +71,15 @@ type check's declarations: run it locally on a change to the plugin's code.
 | Docs check | `python3 bin/docs-check.py` | Each name that the README and the process diagram cite (a file, a tool, a command's word, a file the plugin writes, an environment variable, a marker the plugin prints) must be in the code, and the SVG must record the digest of the current `.dot`. After an edit to the `.dot`, draw the SVG again with `python3 bin/docs-check.py render` (it needs Graphviz). It checks that the names exist, not that the words around them are true. |
 | shellcheck | `shellcheck bin/*.sh examples/*.sh` | |
 
+The separate `.github/workflows/new-claude-code.yml` checks the exact new
+Claude Code version every six hours or by hand. Everyday checks run on
+Linux, the mutation gate runs in twelve Linux shards, and macOS runs a short
+install, validation and unit-test check. An aggregate requires every job and
+complete mutation coverage. Failed checks and checks with no verdict open
+one issue per version and failed step. A successful report records a failure
+for that version and commit, so the schedule skips it until a new commit or
+a manual run with `force`; a pass is recorded per version.
+
 ### Run on every change to the plugin's code, tests or mutation list
 
 CI runs it in shards on every pull request; a change to `handoff/hooks/`,

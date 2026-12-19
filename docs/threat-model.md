@@ -426,7 +426,13 @@ own tree and its own copy of the workflow, on each push to `main`, and by
 hand. `new-claude-code.yml` runs every six hours and by hand, with the tree
 of the branch it runs on, `main` on the schedule: it checks each new Claude
 Code version that npm lists, and the pricing page, and opens a public issue
-when a check fails. Pull requests, npm's version list and the pricing page
+when a check fails or ends with no verdict. The exact version runs the
+everyday checks on Linux, twelve Linux mutation shards, and a short macOS
+install, validation and unit-test check. The aggregate requires every job
+and complete shard coverage; cancelled, skipped or absent results report
+`no-verdict`. A failure record is saved only after the issue report succeeds,
+so the schedule skips a reported failure on the same commit, but retries a
+failed report. Pull requests, npm's version list and the pricing page
 meet the checks here, and the text written into failure issues. A run on an
 outside contributor's pull request starts only after the maintainer
 approves it. No workflow reads a secret or runs the canaries or the evals.
@@ -438,7 +444,7 @@ there, as the other jobs run the tree's own suites.
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: pull request runs; version lists; pricing page; failure reports
-Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
 
 #### Status line
 
@@ -1091,8 +1097,8 @@ Checked by: a live measurement on Claude Code 2.1.340 and 2.1.341: a fresh insta
 
 The CI scripts validate version arguments, put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax.
 
-Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
-Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
+Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
+Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
 
 #### Status data validation
 

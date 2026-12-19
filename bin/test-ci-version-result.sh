@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# the aggregate must fail closed, preserve step names and name absent verdicts.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+fails=0
+expect() {
+  local want=$1 out
+  shift
+  if out=$(bash bin/ci-version-result.sh "$@") && [ "$out" = "$want" ]; then
+    echo "ok    $*"
+  else
+    echo "FAIL  $*: $out"
+    fails=$((fails + 1))
+  fi
+}
+expect 'success none' success '' success '' success success
+expect 'failure shell-suites (bin/test-example.sh)' failure 'shell-suites (bin/test-example.sh)' success '' success success
+expect 'failure setup' failure '' success '' success success
+expect 'failure unit-tests' success '' failure unit-tests success success
+expect 'failure setup' success '' failure '' success success
+expect 'failure mutation-gate' success '' success '' failure success
+expect 'failure mutation-gate' success '' success '' success failure
+# every missing result, including an unexpected value, takes precedence.
+for status in cancelled skipped '' unknown; do
+  expect 'failure no-verdict' "$status" '' success '' success success
+  expect 'failure no-verdict' failure validate "$status" '' success success
+  expect 'failure no-verdict' success '' success '' "$status" failure
+  expect 'failure no-verdict' success '' success '' success "$status"
+done
+for count in 0 5 7; do
+  args=()
+  for ((i=0; i<count; i++)); do args+=(success); done
+  bash bin/ci-version-result.sh "${args[@]}" >/dev/null 2>&1
+  if [ "$?" -eq 2 ]; then echo "ok    arity $count"; else fails=$((fails + 1)); fi
+done
+[ "$fails" -eq 0 ]

@@ -1,15 +1,19 @@
 # the checks of each new Claude Code version, and of the pricing page. every
 # 6 hours this workflow asks npm for the latest version of Claude Code; when
-# no passing run is recorded for it, it installs that exact version on macOS
-# and runs bin/ci-checks.sh with the mutation gate. a failing step opens one
-# public issue that names the version and the step. on every run, whatever it
-# decides about the version, a second job checks that the plugin can still
+# no passing run is recorded for it, it installs that exact version on Linux
+# for the everyday checks and twelve mutation shards, and on macOS for a
+# short install, validation and unit-test check. the aggregate requires every
+# job and every shard result. a failure opens one public issue naming the
+# version and step; cancelled, skipped or absent results use no-verdict.
+# only a successful report saves a failure record, so a reporting outage is
+# tried again. on every run, whatever it decides about the version, prices
+# checks that the plugin can still
 # read the pricing page. github runs this file from .github/workflows/.
 #
 # the record of what ran is the Actions cache, one entry per version: the
 # key ci-passed-<version> after a pass, and ci-failed-<version>-<commit> after
-# a failure. without the failure key, a version that fails would run the macOS
-# job again every 6 hours with nothing changed, and be reported again; a new
+# a failure or no verdict. without the failure key, that version would run the
+# checks again every 6 hours with nothing changed, and be reported again; a new
 # commit on main gives a new key, so a fix gets its check. a failure that is
 # not the version's own (a network error while the tools install, say) is run
 # again by hand, with force. an evicted entry only means one more run.
@@ -40,6 +44,11 @@ on:
 # the default token only reads; the jobs that open issues say so.
 permissions:
   contents: read
+
+# serialize runs on a branch so simultaneous reports cannot create duplicates.
+concurrency:
+  group: new-claude-code-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # which version, and whether it needs a run.
@@ -98,12 +107,14 @@ jobs:
           echo "$line"
           echo "action=${line%% *}" >> "$GITHUB_OUTPUT"
 
-  # the checks, on the exact version.
+  # everyday checks on the exact version; the mutation gate has its own shards.
   check:
     needs: which
     if: needs.which.outputs.action == 'check'
-    runs-on: macos-latest
-    timeout-minutes: 60
+    # the move script suite has a known closed-stdout failure on Ubuntu 26.04;
+    # use the same image as the tooling probe until that failure is fixed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     outputs:
       step: ${{ steps.failed-step.outputs.step }}
     steps:
@@ -130,35 +141,18 @@ jobs:
           npm install -g typescript
           tsc --version
 
-      # the macOS image has no shellcheck, no GNU timeout (which several of the
-      # shell suites call; coreutils provides it), no Graphviz (whose dot the
-      # docs check's render case needs; without it that case is skipped) and
-      # only bash 3.2, under which one of the suites the mutation gate runs
-      # fails, so bash comes from Homebrew too. the shellcheck version is
-      # printed so that a note that only a newer shellcheck gives shows as such.
-      - name: Install shellcheck, coreutils, Graphviz and bash
+      - name: Install Linux tools
         run: |
-          brew install shellcheck coreutils graphviz bash
+          sudo apt-get update
+          sudo apt-get install -y shellcheck graphviz jq pandoc locales
+          sudo locale-gen en_US.UTF-8
           shellcheck --version
           command -v timeout
           dot -V
-          # Homebrew's folder goes first on the PATH of every later step, so
-          # that the suites' own "bash" is this one and not /bin/bash.
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          "$(brew --prefix)/bin/bash" --version
-
-      # the steps after the install see the new PATH; stop here, and say so,
-      # if the bash they find is still the image's 3.2. bash -c looks bash up
-      # on the PATH, as the checks do, whatever shell runs this step.
-      - name: Show the bash the checks use
-        run: |
-          command -v bash
-          bash --version
-          bash -c '[ "${BASH_VERSINFO[0]}" -ge 4 ]' || { echo "bash is older than 4: the PATH does not put Homebrew first" >&2; exit 1; }
 
       # the script writes the name of the step that failed to the file.
       - name: Run the checks
-        run: CI_FAILED_STEP_FILE="$RUNNER_TEMP/failed-step" bin/ci-checks.sh --mutation-gate
+        run: CI_FAILED_STEP_FILE="$RUNNER_TEMP/failed-step" bin/ci-checks.sh
 
       # a failed step skips the steps after it, so this one always runs. no
       # file, or an empty one, means a step before the script failed.
@@ -172,11 +166,157 @@ jobs:
           fi
           echo "step=${step:-setup}" >> "$GITHUB_OUTPUT"
 
+  # retain a short compatibility check of the installed version on macOS.
+  macos:
+    needs: which
+    if: needs.which.outputs.action == 'check'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    outputs:
+      step: ${{ steps.failed-step.outputs.step }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Claude Code declares node >=22 and runs an install script.
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install Claude Code
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$VERSION"
+          claude --version
+
+      # the script writes the name of the step that failed to the file.
+      - name: Run the checks
+        env:
+          CI_FAILED_STEP_FILE: ${{ runner.temp }}/failed-step
+        run: |
+          bin/ci-checks.sh --only validate
+          bin/ci-checks.sh --only unit-tests
+
+      # a failed step skips the steps after it, so this one always runs. no
+      # file, or an empty one, means a step before the script failed.
+      - name: Name the failed step
+        id: failed-step
+        if: always()
+        run: |
+          step=
+          if [ -f "$RUNNER_TEMP/failed-step" ]; then
+            step=$(head -n 1 "$RUNNER_TEMP/failed-step")
+          fi
+          echo "step=${step:-setup}" >> "$GITHUB_OUTPUT"
+
+  # the same everyday gate as checks.yml, with the selected exact version.
+  mutations:
+    needs: which
+    if: needs.which.outputs.action == 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install check tools
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+        run: |
+          npm install -g "@anthropic-ai/claude-code@$VERSION" typescript
+          claude --version
+          tsc --version
+          command -v timeout
+
+      - name: Run the shard
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+          SHARD: ${{ matrix.shard }}
+        run: bin/mutation-shard.sh --shard "$SHARD" --of 12 --out result.json
+
+      - name: Upload the shard result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: result.json
+          if-no-files-found: error
+
+  # always aggregate after an attempted check, even if a runner never started.
+  verdict:
+    needs: [which, check, macos, mutations]
+    if: always() && needs.which.outputs.action == 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.verdict.outputs.result }}
+      step: ${{ steps.verdict.outputs.step }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download shard results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-*
+          path: shards
+
+      # missing or partial artifacts fail the summary as well as failed jobs.
+      - name: Require complete mutation coverage
+        id: summary
+        continue-on-error: true
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          shopt -s nullglob
+          files=(shards/mutation-*/result.json)
+          python3 -I bin/mutation-summary.py --of 12 --commit "$COMMIT" "${files[@]}"
+
+      - name: Decide the verdict
+        id: verdict
+        if: always()
+        env:
+          CHECK: ${{ needs.check.result }}
+          CHECK_STEP: ${{ needs.check.outputs.step }}
+          MACOS: ${{ needs.macos.result }}
+          MACOS_STEP: ${{ needs.macos.outputs.step }}
+          MUTATIONS: ${{ needs.mutations.result }}
+          SUMMARY: ${{ steps.summary.outcome }}
+        run: |
+          line=$(bin/ci-version-result.sh "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS" "$SUMMARY")
+          echo "$line"
+          echo "result=${line%% *}" >> "$GITHUB_OUTPUT"
+          echo "step=${line#* }" >> "$GITHUB_OUTPUT"
+
+      - name: Require a pass
+        if: always()
+        env:
+          RESULT: ${{ steps.verdict.outputs.result }}
+        run: test "$RESULT" = success
+
   # what ran, for the next run's lookup. the job has no checkout: the marker
   # is written here, and the cache saves it.
   record:
-    needs: [which, check]
-    if: always() && (needs.check.result == 'success' || needs.check.result == 'failure')
+    needs: [which, verdict, report]
+    if: always() && needs.which.outputs.action == 'check' && (needs.verdict.result == 'success' || needs.report.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -191,13 +331,13 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-record/marker
-          key: ${{ needs.check.result == 'success' && format('ci-passed-{0}', needs.which.outputs.version) || format('ci-failed-{0}-{1}', needs.which.outputs.version, github.sha) }}
+          key: ${{ needs.verdict.result == 'success' && format('ci-passed-{0}', needs.which.outputs.version) || format('ci-failed-{0}-{1}', needs.which.outputs.version, github.sha) }}
 
-  # the public issue for a failed check. a job whose needs failed is skipped
-  # unless its condition holds a status function, hence always().
+  # report failed checks and absent verdicts. always() lets the job run even
+  # when an upstream job failed, was cancelled or could not get a runner.
   report:
-    needs: [which, check]
-    if: always() && needs.check.result == 'failure'
+    needs: [which, verdict]
+    if: always() && needs.which.outputs.action == 'check' && needs.verdict.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # job-level permissions replace the top-level ones, so contents: read is
@@ -217,7 +357,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.which.outputs.version }}
-          STEP: ${{ needs.check.outputs.step }}
+          STEP: ${{ needs.verdict.result == 'failure' && needs.verdict.outputs.step || 'no-verdict' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
