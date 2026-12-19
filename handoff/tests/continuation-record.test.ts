@@ -63,9 +63,9 @@ const TYPED_DROPPED = 'DROP: typed after the compaction'
 const NOTICE = '<task-notification>the helper finished</task-notification>'
 const SECOND = '<task-notification>the second helper finished</task-notification>'
 const TASK: PromptOrigin = { kind: 'task-notification' }
-// a custom prompt command's record from the operator, as Claude Code stores
-// it (a probe): its row carries the continuation.
-const COMMAND = '<command-name>/probe-say</command-name>'
+// a custom prompt command's record from the operator, in the form a live
+// session stored it: its row carries the continuation.
+const COMMAND = '<command-name>/say-hello</command-name>'
 // the write a test refuses fails with this reason, beneath the mod.
 const REFUSED = 'the write failed in the test'
 // the kit's own words for a prompt no hook answered: what a prompt that
