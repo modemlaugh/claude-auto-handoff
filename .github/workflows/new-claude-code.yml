@@ -2,8 +2,8 @@
 # 6 hours this workflow asks npm for the latest version of Claude Code; when
 # no passing run is recorded for it, it installs that exact version on Linux
 # for the everyday checks and twelve mutation shards, and on macOS for a
-# short install, validation and unit-test check. the aggregate requires every
-# job and every shard result. a failure opens one public issue naming the
+# short install, validation and unit-test check, plus shellcheck. the aggregate
+# requires every job and every shard result. a failure opens one public issue naming the
 # version and step; cancelled, skipped or absent results use no-verdict.
 # only a successful report saves a failure record, so a reporting outage is
 # tried again. on every run, whatever it decides about the version, prices
@@ -107,7 +107,7 @@ jobs:
           echo "$line"
           echo "action=${line%% *}" >> "$GITHUB_OUTPUT"
 
-  # everyday checks on the exact version; the mutation gate has its own shards.
+  # everyday checks except shellcheck; the mutation gate has its own shards.
   check:
     needs: which
     if: needs.which.outputs.action == 'check'
@@ -144,15 +144,19 @@ jobs:
       - name: Install Linux tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck graphviz jq pandoc locales
+          sudo apt-get install -y graphviz jq pandoc locales
           sudo locale-gen en_US.UTF-8
-          shellcheck --version
           command -v timeout
           dot -V
 
       # the script writes the name of the step that failed to the file.
       - name: Run the checks
-        run: CI_FAILED_STEP_FILE="$RUNNER_TEMP/failed-step" bin/ci-checks.sh
+        env:
+          CI_FAILED_STEP_FILE: ${{ runner.temp }}/failed-step
+        run: |
+          for step in validate unit-tests mutation-list shell-suites docs-check; do
+            bin/ci-checks.sh --only "$step"
+          done
 
       # a failed step skips the steps after it, so this one always runs. no
       # file, or an empty one, means a step before the script failed.
@@ -166,7 +170,7 @@ jobs:
           fi
           echo "step=${step:-setup}" >> "$GITHUB_OUTPUT"
 
-  # retain a short compatibility check of the installed version on macOS.
+  # retain a short compatibility check and the pull request's shellcheck.
   macos:
     needs: which
     if: needs.which.outputs.action == 'check'
@@ -193,6 +197,14 @@ jobs:
           npm install -g "@anthropic-ai/claude-code@$VERSION"
           claude --version
 
+      # match checks.yml: Ubuntu 24.04's ShellCheck 0.9.0 reports notes that
+      # Homebrew's 0.12.0 does not (measured in the version check and PR CI).
+      # keep this fast check here so later Homebrew updates follow PR CI too.
+      - name: Install shellcheck
+        run: |
+          brew install shellcheck
+          shellcheck --version
+
       # the script writes the name of the step that failed to the file.
       - name: Run the checks
         env:
@@ -200,6 +212,7 @@ jobs:
         run: |
           bin/ci-checks.sh --only validate
           bin/ci-checks.sh --only unit-tests
+          bin/ci-checks.sh --only shellcheck
 
       # a failed step skips the steps after it, so this one always runs. no
       # file, or an empty one, means a step before the script failed.

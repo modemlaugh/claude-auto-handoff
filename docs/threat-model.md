@@ -427,8 +427,9 @@ hand. `new-claude-code.yml` runs every six hours and by hand, with the tree
 of the branch it runs on, `main` on the schedule: it checks each new Claude
 Code version that npm lists, and the pricing page, and opens a public issue
 when a check fails or ends with no verdict. The exact version runs the
-everyday checks on Linux, twelve Linux mutation shards, and a short macOS
-install, validation and unit-test check. The aggregate requires every job
+everyday checks on Linux except shellcheck, twelve Linux mutation shards,
+and a short macOS install, validation and unit-test check, plus the same
+Homebrew shellcheck as pull request CI. The aggregate requires every job
 and complete shard coverage; cancelled, skipped or absent results report
 `no-verdict`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a

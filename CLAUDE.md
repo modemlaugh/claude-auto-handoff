@@ -73,8 +73,9 @@ type check's declarations: run it locally on a change to the plugin's code.
 
 The separate `.github/workflows/new-claude-code.yml` checks the exact new
 Claude Code version every six hours or by hand. Everyday checks run on
-Linux, the mutation gate runs in twelve Linux shards, and macOS runs a short
-install, validation and unit-test check. An aggregate requires every job and
+Linux except shellcheck, the mutation gate runs in twelve Linux shards, and
+macOS runs a short install, validation and unit-test check, plus the same
+Homebrew shellcheck as pull request CI. An aggregate requires every job and
 complete mutation coverage. Failed checks and checks with no verdict open
 one issue per version and failed step. A successful report records a failure
 for that version and commit, so the schedule skips it until a new commit or
