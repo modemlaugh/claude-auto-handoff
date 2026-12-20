@@ -3,11 +3,14 @@
 # no passing run is recorded for it, it installs that exact version on Linux
 # for the everyday checks and twelve mutation shards, and on macOS for a
 # short install, validation and unit-test check, plus shellcheck. the aggregate
-# requires every job and every shard result. a failure opens one public issue naming the
-# version and failed step, ahead of any missing answer. only the eighth
-# consecutive no-answer run reports no-verdict; earlier tries save no failure
-# record and retry on the schedule. a run
-# whose first job fails to find or look up the version opens one issue too,
+# requires every job and every shard result. a failed job opens one public
+# issue at once, naming the version and the failed step, even when another job
+# or the verdict gave no answer. a run with no answer and no failed job opens
+# no issue and saves no failure record, so the schedule tries again; the
+# eighth such run in a row for the version and commit opens one no-verdict
+# issue, and so does each later one (a run forced by hand, or one that follows
+# an eighth whose report failed) while the answers stay missing. a run whose
+# first job fails to find or look up the version opens one issue too,
 # for the step "version lookup", with the version "unknown" when it has none;
 # the same title keeps a lookup that keeps failing to one open issue. it
 # saves no record, since it has no version to key one on.
@@ -16,15 +19,17 @@
 # the lookup of the version fails), prices checks that the plugin can still
 # read the pricing page. github runs this file from .github/workflows/.
 #
-# the record of what ran is the Actions cache, one entry per version: the
-# key ci-passed-<version> after a pass, and ci-failed-<version>-<commit> after
-# a failure or the eighth no-answer run. row state is scoped to version and
-# commit under ci-noanswer-<version>-<commit>-<run>-<attempt>; unique suffixes
-# avoid immutable cache collisions. the latest entry supplies the count. a
-# verdict saves zero; a forced run after eight counts on. without the failure
-# key, that version would run the checks again every 6 hours with nothing
-# changed, and be reported again; a new
-# commit on main gives a new key, so a fix gets its check. a failure that is
+# the record of what ran is the Actions cache: the key ci-passed-<version>
+# after a pass, and ci-failed-<version>-<commit> after a failure or the eighth
+# no-answer run in a row. the count of no-answer runs is kept apart from the
+# record, one entry per run that attempted the checks, under
+# ci-noanswer-<version>-<commit>-<run>-<attempt>: the cache never replaces an
+# entry, so each run saves a new one and the next run restores the latest by
+# its prefix. a verdict saves a zero; a forced run after eight counts on. a
+# new commit on main has no row, so its count starts again. without the
+# failure key, that version would run the checks again every 6 hours with
+# nothing changed, and be reported again; a new commit on main gives a new key,
+# so a fix gets its check. a failure that is
 # not the version's own (a network error while the tools install, say) is run
 # again by hand, with force. an evicted entry only means one more run.
 #
@@ -366,20 +371,33 @@ jobs:
           RESULT: ${{ steps.verdict.outputs.result }}
         run: test "$RESULT" = success
 
-  # restore the latest row state before deciding whether to report or record.
-  retry:
-    needs: [which, verdict]
+  # what the run reports and records, decided by bin/ci-version-retry.sh from
+  # the verdict, or from the check jobs' own results when the verdict job left
+  # none: a failed job reports at once, a run with no answer only on the
+  # limit. the row's state is restored and saved here, so no job but this one
+  # has to answer for a failed check to be reported. always() lets the job
+  # run even when an upstream job failed, was cancelled or could not get a
+  # runner.
+  report:
+    needs: [which, check, macos, mutations, verdict]
     if: always() && needs.which.outputs.action == 'check'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # job-level permissions replace the top-level ones, so contents: read is
+    # named again for the checkout.
+    permissions:
+      contents: read
+      issues: write
     outputs:
-      report: ${{ steps.decide.outputs.report }}
       record: ${{ steps.decide.outputs.record }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # the latest row of this version and commit; the key is unique to the
+      # run, the prefix finds the one before it.
       - name: Restore the row
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -387,6 +405,7 @@ jobs:
           key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-
+
       - name: Decide and write the row
         id: decide
         env:
@@ -394,24 +413,45 @@ jobs:
           COMMIT: ${{ github.sha }}
           RESULT: ${{ needs.verdict.outputs.result }}
           STEP: ${{ needs.verdict.outputs.step || 'no-verdict' }}
+          CHECK: ${{ needs.check.result }}
+          CHECK_STEP: ${{ needs.check.outputs.step }}
+          MACOS: ${{ needs.macos.result }}
+          MACOS_STEP: ${{ needs.macos.outputs.step }}
+          MUTATIONS: ${{ needs.mutations.result }}
+          CI_VERSION_STEP_FILE: ${{ runner.temp }}/issue-step
         run: |
           marker=$(cat .ci-record/marker 2>/dev/null || true)
-          line=$(bin/ci-version-retry.sh "$VERSION" "$COMMIT" "$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker")
+          line=$(bin/ci-version-retry.sh "$VERSION" "$COMMIT" "$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker" "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS")
           for field in $line; do echo "$field" >> "$GITHUB_OUTPUT"; done
+          echo "step=$(head -n 1 "$CI_VERSION_STEP_FILE")" >> "$GITHUB_OUTPUT"
           count=${line##*count=}
           mkdir -p .ci-record
           printf '%s %s %s\n' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
+
       - name: Save the row
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-record/marker
           key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # what ran, for the next run's lookup. the job has no checkout: the marker
-  # is written here, and the cache saves it.
+      # the step name holds spaces and parentheses when a suite fails, so it
+      # comes through the environment and is quoted.
+      - name: Open the issue
+        if: steps.decide.outputs.report == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.which.outputs.version }}
+          STEP: ${{ steps.decide.outputs.step }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
+
+  # what ran, for the next run's lookup: a pass, or a failure that the issue
+  # reported (or the eighth run with no answer). the job has no checkout: the
+  # marker is written here, and the cache saves it.
   record:
-    needs: [which, verdict, retry, report]
-    if: always() && needs.which.outputs.action == 'check' && needs.retry.outputs.record == 'true' && (needs.verdict.result == 'success' || needs.report.result == 'success')
+    needs: [which, verdict, report]
+    if: always() && needs.which.outputs.action == 'check' && needs.report.result == 'success' && needs.report.outputs.record == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -427,35 +467,6 @@ jobs:
         with:
           path: .ci-record/marker
           key: ${{ needs.verdict.result == 'success' && format('ci-passed-{0}', needs.which.outputs.version) || format('ci-failed-{0}-{1}', needs.which.outputs.version, github.sha) }}
-
-  # report failed checks and absent verdicts. always() lets the job run even
-  # when an upstream job failed, was cancelled or could not get a runner.
-  report:
-    needs: [which, verdict, retry]
-    if: always() && needs.which.outputs.action == 'check' && needs.retry.outputs.report == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # job-level permissions replace the top-level ones, so contents: read is
-    # named again for the checkout.
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # the step name holds spaces and parentheses when a suite fails, so it
-      # comes through the environment and is quoted.
-      - name: Open the issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.which.outputs.version }}
-          STEP: ${{ needs.verdict.result == 'failure' && needs.verdict.outputs.step || 'no-verdict' }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
 
   # the pricing page, on every run, whatever the version gate decided, and
   # when the lookup failed too. it has no version then, and its report names

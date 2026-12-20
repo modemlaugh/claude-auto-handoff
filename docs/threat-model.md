@@ -396,7 +396,7 @@ checks read the change's prose and code.
 Outer trust zones: Candidate change, Other accounts
 Inner trust zone: Check environment
 Entry points: mutation list; test processes; declarations path; document checks
-Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/test-tooling-probe.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-release-install-check.sh`, `bin/test-command-hint.sh`, `bin/test-eval-gh.sh`, `bin/test-skill-gh-writes.sh`, `bin/test-skill-hint.sh`, `bin/test-skill-print-path.sh`, `bin/test-skill-sources.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
+Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/test-tooling-probe.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-version-workflow.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-release-install-check.sh`, `bin/test-command-hint.sh`, `bin/test-eval-gh.sh`, `bin/test-skill-gh-writes.sh`, `bin/test-skill-hint.sh`, `bin/test-skill-print-path.sh`, `bin/test-skill-sources.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
 
 #### Eval and canary sessions
 
@@ -426,10 +426,13 @@ own tree and its own copy of the workflow, on each push to `main`, and by
 hand. `new-claude-code.yml` runs every six hours and by hand, with the tree
 of the branch it runs on, `main` on the schedule: it checks each new Claude
 Code version that npm lists, and the pricing page, and opens a public issue
-when a job fails, or on the eighth consecutive run with no answer and no
-failed job for the same version and commit. Earlier no-answer runs save only
-the count and retry on the schedule. A verdict resets the count; a forced
-run after eight counts on. The exact version runs the
+when a check job fails (the pricing check's setup or fetch error, exit 2,
+fails its job and opens none), or on the eighth consecutive run with no
+answer and no failed job for the same version and commit, and on each later
+such run (a forced one, or one after an eighth whose report failed). Earlier
+no-answer runs save only the count and retry on the schedule. A verdict
+resets the count. A failed check job reports at once, even when the verdict
+job or a later job gives no answer. The exact version runs the
 everyday checks on Linux except shellcheck, twelve Linux mutation shards,
 and a short macOS install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. The aggregate requires every job
@@ -1103,7 +1106,7 @@ Checked by: a live measurement on Claude Code 2.1.340 and 2.1.341: a fresh insta
 The CI scripts validate version arguments, put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax.
 
 Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
-Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
+Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-version-workflow.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
 
 #### Status data validation
 

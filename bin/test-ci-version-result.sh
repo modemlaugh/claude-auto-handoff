@@ -25,6 +25,9 @@ for status in cancelled skipped '' unknown; do
   expect 'failure no-verdict' "$status" '' success '' success success
   expect 'failure validate' failure validate "$status" '' success success
   expect 'failure mutation-gate' success '' success '' "$status" failure
+  expect 'failure mutation-gate' "$status" '' success '' failure success
+  expect 'failure mutation-gate' success '' "$status" '' failure success
+  expect 'failure mutation-gate' "$status" '' "$status" '' failure failure
   expect 'failure no-verdict' success '' success '' success "$status"
 done
 for count in 0 5 7; do
