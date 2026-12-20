@@ -849,39 +849,97 @@ section instead. If it found both, ask the operator which to keep first.
 
 ### Update a link install
 
-1. Run `git -C <clone> fetch`. If it fails, stop and give the operator
-   git's error message; for an authentication error, ask the operator to run
-   `gh auth setup-git` in a terminal of their own, then try again.
-2. Read the installed version
+1. Check the clone's branch: `git -C <clone> branch --show-current`.
+   It must print `stable`. If it prints anything else (including nothing
+   for a detached HEAD), stop and offer "Move from a link install",
+   "Run the move", followed by "Check the move". Do not switch branches
+   in this live clone: running sessions load what is checked out there.
+2. Fetch the release: `git -C <clone> fetch origin stable`. If it fails,
+   stop and give the operator git's error message; for an authentication
+   error, ask the operator to run `gh auth setup-git` in a terminal of
+   their own, then try again.
+3. Read the installed version
    (`jq -r .version <clone>/handoff/.claude-plugin/plugin.json`) and the
-   versions newer than it in the fetched changelog
-   (`git -C <clone> show @{u}:CHANGELOG.md`). Tell the operator what
-   changes. If no version is newer, say so and stop.
-3. Run `git -C <clone> pull --ff-only`. If it fails, stop and give the
-   operator git's error message.
-4. Running sessions load the new version by themselves, with no restart:
+   versions newer than it in the fetched release changelog
+   (`git -C <clone> show FETCH_HEAD:CHANGELOG.md`). Tell the operator what
+   changes. If no version is newer, say so and stop. If either read fails,
+   stop and give the operator the error.
+4. Run `git -C <clone> pull --ff-only origin stable`. If it fails, stop
+   and give the operator git's error message.
+5. Running sessions load the new version by themselves, with no restart:
    a session at work loads it when its turn ends. The operator can also
    type `/reload-plugins`.
 
-**Check:** the version in `<clone>/handoff/.claude-plugin/plugin.json` is
-the newest version in the CHANGELOG, and the check in "Load the plugin and
-check it runs" passes.
+**Check:** `git -C <clone> branch --show-current` still prints `stable`,
+the version in `<clone>/handoff/.claude-plugin/plugin.json` is the newest
+version in the fetched release CHANGELOG, and the check in "Load the
+plugin and check it runs" passes.
 
 ### Update a marketplace install
 
 1. Read the installed version: the `Version` line under
-   `auto-handoff@claude-auto-handoff` in `claude plugin list`.
+   `auto-handoff@claude-auto-handoff` in `claude plugin list`. Then read
+   its install declarations:
+
+   ```
+   jq '.plugins["auto-handoff@claude-auto-handoff"][] | {scope, projectPath, version, entryDeclarations}' ~/.claude/plugins/installed_plugins.json
+   ```
+
+   Use the record for `<scope>` and, for `project` or `local`, the project
+   the install was made in. If its `entryDeclarations` has `relativeSource`
+   (the old value is `./handoff`), note that it needs a one-time reinstall
+   in step 4: an update alone keeps following `main`. A current record
+   has `sourceIsExternal: true` and no `relativeSource`. If the read fails,
+   no record matches, or the declaration has neither form, stop and give
+   the operator the output. Step 1 of this guide requires
+   `CLAUDE_CONFIG_DIR` to be unset, so this is the configuration folder
+   already checked there.
 2. Refresh the marketplace from GitHub:
    `claude plugin marketplace update claude-auto-handoff`. For an
    authentication error, ask the operator to sign in with `gh auth login`
-   in a terminal of their own, then try again.
-3. Read the versions newer than the installed one in the refreshed
-   changelog (`~/.claude/plugins/marketplaces/claude-auto-handoff/CHANGELOG.md`).
-   Tell the operator what changes. If no version is newer, say so and stop.
-4. Update the plugin:
-   `claude plugin update auto-handoff@claude-auto-handoff --scope <scope>`.
-   When `<scope>` is `project` or `local`, run it in the project the
-   install was made in.
+   in a terminal of their own, then try again. On any other failure, stop
+   and give the operator the error.
+3. Read the release changelog from `stable`. The marketplace clone can
+   be shallow and fetch only `main`; its working copy's CHANGELOG can
+   describe versions an update cannot deliver. Run these in order, and
+   stop on either failure with git's error (for authentication, use step
+   2's sign-in and try again):
+
+   ```
+   git -C ~/.claude/plugins/marketplaces/claude-auto-handoff fetch --depth 1 origin stable
+   git -C ~/.claude/plugins/marketplaces/claude-auto-handoff show FETCH_HEAD:CHANGELOG.md
+   ```
+
+   Read the versions newer than the installed one in that output. Tell
+   the operator what changes. If no version is newer and no reinstall is needed,
+   say so and stop. Otherwise go on, even at the same version when step 1
+   found the old declaration.
+4. Update the plugin. When `<scope>` is `project` or `local`, run every
+   command here in the project the install was made in. For a current
+   declaration, run:
+
+   ```
+   claude plugin update auto-handoff@claude-auto-handoff --scope <scope>
+   ```
+
+   For the old `relativeSource` declaration, reinstall once instead, in
+   order, stopping if either command fails:
+
+   ```
+   claude plugin uninstall auto-handoff@claude-auto-handoff --scope <scope>
+   claude plugin install auto-handoff@claude-auto-handoff --scope <scope>
+   ```
+
+   Keep the marketplace and the plugin's records; do not run the Uninstall
+   section's cleanup. The reinstall preserves the plugin's records file.
+   On a command failure, stop and give the operator its error; if the
+   install failed after the uninstall succeeded, tell them the plugin is
+   now uninstalled. Run step 1's `jq` command again.
+
+   **Check:** the matching record has `entryDeclarations.sourceIsExternal`
+   set to `true`, with no `relativeSource`. If it still has the old
+   declaration, stop and give the operator the output; do not repeat the
+   reinstall.
 5. Claude Code applies a plugin update at a restart. Ask the operator to
    restart Claude Code (each session that should run the new version), and
    to ask the new session to go on with INSTALL.md in
@@ -889,8 +947,8 @@ check it runs" passes.
    and check it runs", step 2.
 
 **Check:** before the restart, `claude plugin list` shows, under
-`auto-handoff@claude-auto-handoff`, the newest version in the refreshed
-changelog. After it, in the new session, the check in "Load the plugin
+`auto-handoff@claude-auto-handoff`, the newest version in the fetched
+`stable` changelog. After it, in the new session, the check in "Load the plugin
 and check it runs" passes.
 
 ## Uninstall

@@ -132,6 +132,33 @@ RUN_MOVE=$(section '##' 'Move from a link install' <"$INSTALL_MD" | section '###
 STEP2=$(printf '%s\n' "$RUN_MOVE" | item 2)
 STEP3=$(printf '%s\n' "$RUN_MOVE" | item 3)
 
+# --- Update follows the release branch, including installs whose old
+# declaration otherwise keeps them on the marketplace clone's branch.
+UPDATE_LINK=$(section '###' 'Update a link install' <"$INSTALL_MD")
+UPDATE_MARKET=$(section '###' 'Update a marketplace install' <"$INSTALL_MD")
+update_has() {
+  if need "$1" "$2"; then
+    if printf '%s\n' "$2" | flat | grep -Fq -- "$3"; then pass "$1"
+    else fail "$1" "missing release rule: $3"; fi
+  fi
+}
+update_has 'update: link branch checked before fetch' "$(printf '%s\n' "$UPDATE_LINK" | item 1)" 'branch --show-current'
+# shellcheck disable=SC2016 # the backquotes are literal Markdown.
+update_has 'update: link requires stable' "$(printf '%s\n' "$UPDATE_LINK" | item 1)" 'must print `stable`'
+update_has 'update: other link branches offered the move' "$(printf '%s\n' "$UPDATE_LINK" | item 1)" 'Run the move'
+update_has 'update: link fetches stable explicitly' "$UPDATE_LINK" 'fetch origin stable'
+update_has 'update: link pulls stable explicitly' "$UPDATE_LINK" 'pull --ff-only origin stable'
+update_has 'update: marketplace fetches stable even in a shallow main clone' "$UPDATE_MARKET" 'fetch --depth 1 origin stable'
+update_has 'update: marketplace reads the fetched release changelog' "$UPDATE_MARKET" 'show FETCH_HEAD:CHANGELOG.md'
+update_has 'update: marketplace reads install declarations' "$UPDATE_MARKET" 'installed_plugins.json'
+update_has 'update: marketplace detects old declaration' "$(printf '%s\n' "$UPDATE_MARKET" | item 1)" 'relativeSource'
+update_has 'update: no-new-version stop allows migration' "$(printf '%s\n' "$UPDATE_MARKET" | item 3)" 'no reinstall is needed'
+update_has 'update: old declaration uninstalled at same scope' "$(printf '%s\n' "$UPDATE_MARKET" | item 4)" 'claude plugin uninstall auto-handoff@claude-auto-handoff --scope <scope>'
+update_has 'update: old declaration installed at same scope' "$(printf '%s\n' "$UPDATE_MARKET" | item 4)" 'claude plugin install auto-handoff@claude-auto-handoff --scope <scope>'
+update_has 'update: migration verifies external source' "$(printf '%s\n' "$UPDATE_MARKET" | item 4)" 'sourceIsExternal'
+# shellcheck disable=SC2016 # the backquotes are literal Markdown.
+update_has 'update: final check uses stable' "$UPDATE_MARKET" 'newest version in the fetched `stable` changelog'
+
 # --- each hand-off to a new session names where the guide is. A session
 # started in another folder finds a file of that folder by the bare name.
 p='hand-off: INSTALL.md "Load the plugin and check it runs", step 1'
