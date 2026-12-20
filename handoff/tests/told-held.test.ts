@@ -11,7 +11,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { Options, Seen } from './harness'
-import { CONTEXT, EARLIER, HOLD, IN_FLIGHT, LONG_LIMIT, OPERATOR, PRESENTATION, SESSION_ID, TELL, arm, begin, command, drain, end, flush, handoffTurnText, note, offElsewhere, refusals, refuse, session, settle, switchLine, typed, use } from './harness'
+import { CONTEXT, EARLIER, HOLD, IN_FLIGHT, LONG_LIMIT, OPERATOR, PRESENTATION, SESSION_ID, TELL, arm, begin, command, drain, end, flush, handoffCommand, handoffPrompt, handoffTurnText, note, offElsewhere, refusals, refuse, session, settle, switchLine, typed, use } from './harness'
 
 // the sentences of a text, and the clauses of each: a clause ends at , ; or :
 // (as told-cap.test.ts reads them).
@@ -588,5 +588,127 @@ describe("the message that claude's handoff was cancelled, while the session end
     await flush($)
     expect(seen.submits).toEqual([])
     expect(seen.logs.some(line => line.startsWith('the message that the handoff was cancelled is not sent'))).toBe(true)
+  })
+})
+
+// what the default's answers add under a rule that denies the handoff tool:
+// the default speaks of other projects, whose rules may differ, so the
+// qualification holds wherever such a rule is set.
+const DENY_ANYWHERE = 'wherever a permission rule denies the handoff tool, that rule stops every handoff while it is set, yours too'
+
+describe("the default's answers, under a rule on the handoff tool", () => {
+  const OFF_NOW = 'The default is now OFF: in a project with no setting of its own, Claude hands off only when you type /handoff'
+  const ON_NOW = 'The default is now ON: in a project with no setting of its own, Claude may hand off on its own at a clean seam'
+  const OFF_SHOWN = 'The default is OFF: in a project with no setting of its own, Claude hands off only when you type /handoff'
+  const ON_SHOWN = 'The default is ON: in a project with no setting of its own, Claude may hand off on its own at a clean seam'
+  async function answers($: Engine) {
+    return {
+      off: (await command($, 'default off')).text,
+      shownOff: (await command($, 'default')).text,
+      on: (await command($, 'default on')).text,
+      shownOn: (await command($, 'default')).text,
+    }
+  }
+
+  test("under a rule that denies the handoff tool, setting the default and showing it say, word for word, that a rule that denies the handoff tool stops every handoff, the operator's too", { plugins: [DENY_HANDOFF], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on)
+    expect(await answers($)).toEqual({
+      off: `${OFF_NOW}, but ${DENY_ANYWHERE}.`,
+      shownOff: `${OFF_SHOWN}, but ${DENY_ANYWHERE}.`,
+      on: `${ON_NOW}, but ${DENY_ANYWHERE}.`,
+      shownOn: `${ON_SHOWN}, but ${DENY_ANYWHERE}.`,
+    })
+  })
+
+  test('with no rule, setting the default and showing it are as before', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on)
+    expect(await answers($)).toEqual({ off: `${OFF_NOW}.`, shownOff: `${OFF_SHOWN}.`, on: `${ON_NOW}.`, shownOn: `${ON_SHOWN}.` })
+  })
+
+  test('under a rule that asks, setting the default and showing it are as with no rule', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on, { check: 'ask-rule' })
+    expect(await answers($)).toEqual({ off: `${OFF_NOW}.`, shownOff: `${OFF_SHOWN}.`, on: `${ON_NOW}.`, shownOn: `${ON_SHOWN}.` })
+  })
+})
+
+// what the operator is told when their /handoff does not hand off, under a
+// rule that denies the handoff tool: the retry that the text with no rule
+// asks for is refused too.
+const RULE_STOPS = 'a permission rule denies the handoff tool, which stops every handoff while it is set, yours too'
+const REFUSED_WRITE = 'the write failed in the test'
+
+// the operator's /handoff compact, lost three ways: its prompt dropped
+// beneath the mod, failed on its way, and the grant's mark failing. what
+// the operator is told (the toast, the log's line about the /handoff).
+async function lostTexts($: Engine, on: Parameters<typeof session>[1], options: Options = {}) {
+  // a hook of the test's, set before the first call: it refuses the mark of a grant while isRefusing.
+  let isRefusing = false
+  on('state.set', { plugin: 'auto-handoff' }, async (_$, e, next) => {
+    if (isRefusing && e.key === 'grant' && (e.value as { isEntering?: boolean } | null)?.isEntering === true) return { deny: REFUSED_WRITE } as never
+    return next(e)
+  })
+  const seen = await session($, on, options)
+  const told: Record<string, { toasts: string[]; log: string[] }> = {}
+  const at = () => ({ logged: seen.logs.length, toasted: seen.toasts.length })
+  const since = (from: { logged: number; toasted: number }) => ({
+    toasts: seen.toasts.slice(from.toasted),
+    log: seen.logs.slice(from.logged).filter(line => line.startsWith('Your /handoff')),
+  })
+  await handoffCommand($, OPERATOR, 'compact')
+  let from = at()
+  await handoffPrompt($, OPERATOR, 'compact', 'handoff', { text: '/handoff compact DROP' })
+  told.dropped = since(from)
+  await handoffCommand($, OPERATOR, 'compact')
+  seen.failing.add('/handoff compact')
+  from = at()
+  await handoffPrompt($, OPERATOR, 'compact').catch(() => undefined)
+  told.failed = since(from)
+  await handoffCommand($, OPERATOR, 'compact')
+  isRefusing = true
+  from = at()
+  await handoffPrompt($, OPERATOR, 'compact').catch(() => undefined)
+  isRefusing = false
+  told.unmarked = since(from)
+  return told
+}
+
+describe("with a rule on the handoff tool, what the operator is told when their /handoff does not hand off", () => {
+  const WHAT = {
+    dropped: 'did not reach Claude (blocked in the test), so it does not hand off',
+    failed: 'failed on its way to Claude (no implementation for prompt.submit), so it does not hand off',
+  }
+  const STOPPED = `A ${RULE_STOPS.slice(2)}`
+  const UNMARKED = `could not take your permission (auto-handoff: $.state.set: ${REFUSED_WRITE}), so it does not hand off as yours`
+
+  test("under a rule that denies the handoff tool, a dropped, a failed and an unmarked /handoff are said to be stopped by the rule, which stops every handoff, and the operator is not told to type it again", { plugins: [DENY_HANDOFF], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const told = await lostTexts($, on)
+    expect(told).toEqual({
+      dropped: {
+        toasts: [`/handoff compact did not go through: ${RULE_STOPS}`],
+        log: [`Your /handoff compact ${WHAT.dropped}. ${STOPPED}, so typing it again would be refused.`],
+      },
+      failed: {
+        toasts: [`/handoff compact did not go through: ${RULE_STOPS}`],
+        log: [`Your /handoff compact ${WHAT.failed}. ${STOPPED}, so typing it again would be refused.`],
+      },
+      unmarked: {
+        toasts: [],
+        log: [`Your /handoff compact ${UNMARKED}. ${STOPPED}, so typing it again would be refused.`],
+      },
+    })
+  })
+
+  const AGAIN = {
+    dropped: { toasts: ['/handoff compact did not go through: type it again'], log: [`Your /handoff compact ${WHAT.dropped}. Type /handoff compact again.`] },
+    failed: { toasts: ['/handoff compact did not go through: type it again'], log: [`Your /handoff compact ${WHAT.failed}. Type /handoff compact again.`] },
+    unmarked: { toasts: [], log: [`Your /handoff compact ${UNMARKED}. Type /handoff compact again.`] },
+  }
+
+  test('with no rule, they stay as they are: type it again', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await lostTexts($, on)).toEqual(AGAIN)
+  })
+
+  test('under a rule that asks, they stay as they are: type it again', { timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await lostTexts($, on, { check: 'ask-rule' })).toEqual(AGAIN)
   })
 })

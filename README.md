@@ -258,8 +258,12 @@ and the context tool say so, and Claude tells you to type `/handoff`,
 which still works: in the turn of your `/handoff`, the notes and the
 context tool send Claude to hand off as usual. A deny rule stops Claude's
 handoffs and yours; while one is set, the notes and the context tool say
-so, with auto-handoff on or off (and, with it off, the system-prompt line),
-and Claude starts none of the handoff steps for one of its own. Your
+so, with auto-handoff on or off (and, with it off, the system-prompt line,
+the message that Claude's handoff was cancelled, the answers of
+`/auto-handoff off` and `status`, the answers of `/auto-handoff default`,
+and the lines that tell you a dropped or failed `/handoff` did not go
+through, which then do not ask you to type it again), and Claude starts
+none of the handoff steps for one of its own. Your
 PreToolUse hooks are not asked about the plugin's tools.
 
 ### How the figure is calibrated

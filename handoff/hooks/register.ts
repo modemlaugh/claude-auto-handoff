@@ -1860,7 +1860,7 @@ async function idleCommand($: EngineInterface, value: string, isOperator: boolea
 async function defaultCommand($: EngineInterface, value: string, isOperator: boolean): Promise<{ text: string }> {
   if (value === '') {
     const enabled = (await operatorDefault($)) ?? true
-    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled)}.` }
+    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled, await offRefused($))}.` }
   }
   if (value !== 'on' && value !== 'off') return { text: USAGE }
   if (!isOperator) return { text: 'Refused: only the operator can set the default.' }
@@ -1869,13 +1869,19 @@ async function defaultCommand($: EngineInterface, value: string, isOperator: boo
   } catch (error) {
     return { text: `Could not save the default in the plugin's store: ${reason(error)}. It has not changed; /auto-handoff ${DEFAULT_WORD} shows it.` }
   }
-  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on')}.` }
+  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on', await offRefused($))}.` }
 }
 
-// what the default means, after "The default is ON:" or "OFF:".
-function defaultMeans(enabled: boolean): string {
-  return `in a project with no setting of its own, ${enabled ? ON_MEANS : OFF_MEANS}`
+// what the default means, after "The default is ON:" or "OFF:". held:
+// offRefused's word: the default speaks of other projects, whose rules may
+// differ, so under a deny it adds what holds wherever such a rule is set,
+// not that this session's rule holds in each of them.
+function defaultMeans(enabled: boolean, held: 'deny' | null): string {
+  const means = `in a project with no setting of its own, ${enabled ? ON_MEANS : OFF_MEANS}`
+  return held === 'deny' ? `${means}, but ${DENY_ANYWHERE}` : means
 }
+// what a rule that denies the handoff tool does, said of any project.
+const DENY_ANYWHERE = 'wherever a permission rule denies the handoff tool, that rule stops every handoff while it is set, yours too'
 
 // why this session's figure is not the target: the ceiling caps it, or a
 // fresh context's size lifts it. '' when it is the target.
@@ -4225,7 +4231,7 @@ type Written = { isSet: boolean; version: number }
 //   before the claim's, with the mark's answer, as `lost` has it.
 type PromptSteps = {
   before?: () => Promise<Written>
-  unmarked?: (error: unknown) => void
+  unmarked?: (error: unknown) => Promise<void>
   enter: (lead: string | null) => ReturnType<Hook<'prompt.submit'>>
   lost?: (error: unknown, marked: Written | undefined) => Promise<void>
   after?: () => Promise<void>
@@ -4332,7 +4338,7 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
     try {
       marked = await steps.before()
     } catch (error) {
-      if (steps.unmarked !== undefined) steps.unmarked(error)
+      if (steps.unmarked !== undefined) await steps.unmarked(error)
       if (copyHold !== null) await giveBackCopy($, copyHold)
       await giveBack(`the operator's prompt that was to carry the continuation could not take it: ${reason(error)}`)
       throw error
@@ -4769,8 +4775,31 @@ const dropStaleAsk: Hook<'prompt.submit'> = async ($, e, next) => {
 async function handoffLost($: EngineInterface, args: string | undefined, version: number | null, what: string, when = '') {
   if (version !== null) await $.state.set(grant, null, { ifVersion: version })
   const again = typedAgain(args)
+  // under a permission rule that denies the handoff tool, typing it again
+  // is refused too: the texts say that the rule stops every handoff.
+  if (await isDenied($)) {
+    $.ui.toast(`${again} did not go through: ${RULE_STOPS}`)
+    log($, `Your ${again} ${what}. ${RULE_STOPS_SENTENCE}, so typing it again would be refused.`)
+    return
+  }
   $.ui.toast(`${again} did not go through: type it again`)
   log($, `Your ${again} ${what}. Type ${again} again${when}.`)
+}
+
+// what the lost-command texts say under a rule that denies the handoff
+// tool, which refuses the operator's /handoff too.
+const RULE_STOPS = 'a permission rule denies the handoff tool, which stops every handoff while it is set, yours too'
+const RULE_STOPS_SENTENCE = `A ${RULE_STOPS.slice(2)}`
+
+// whether a rule denies the handoff tool, for a text that tells the
+// operator what became of their /handoff: a rules read that throws counts
+// as no deny, so the operator is still told.
+async function isDenied($: EngineInterface): Promise<boolean> {
+  try {
+    return (await offRefused($)) === 'deny'
+  } catch {
+    return false
+  }
 }
 
 // the /handoff to type again: with the shape it named, if it named one.
@@ -4787,9 +4816,10 @@ function typedAgain(args: string | undefined): string {
 // is left waiting, unmarked, with no write (the store just failed one): no
 // turn takes it, and the next /handoff replaces it and marks it again. so
 // the operator is told, with the line to type, as handoffLost tells them.
-function handoffUnmarked($: EngineInterface, args: string | undefined, error: unknown) {
+async function handoffUnmarked($: EngineInterface, args: string | undefined, error: unknown) {
   const again = typedAgain(args)
-  log($, `Your ${again} could not take your permission (${storedReason(reason(error))}), so it does not hand off as yours. Type ${again} again.`)
+  const told = `Your ${again} could not take your permission (${storedReason(reason(error))}), so it does not hand off as yours.`
+  log($, `${told} ${(await isDenied($)) ? `${RULE_STOPS_SENTENCE}, so typing it again would be refused.` : `Type ${again} again.`}`)
 }
 
 // the prompt hook's read of the grant, for its one Promise.all: the engine's
@@ -4810,7 +4840,7 @@ type GrantSeen = Awaited<ReturnType<typeof grantRead>>
 // - intoTurn: admit's tail, for a prompt that came into a running turn.
 type GrantSteps = {
   before: (() => Promise<Written>) | undefined
-  unmarked: ((error: unknown) => void) | undefined
+  unmarked: ((error: unknown) => Promise<void>) | undefined
   lost: (error: unknown, marked: Written | undefined) => Promise<void>
   dropped: (why: string, marked: Written | undefined) => Promise<void>
   intoTurn: () => Promise<void>
