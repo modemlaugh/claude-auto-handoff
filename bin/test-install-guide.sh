@@ -165,7 +165,9 @@ update_has 'update: final check uses stable' "$UPDATE_MARKET" 'newest version in
 # reads_stable <name> <text> <git prefix>: the text names no working copy's
 # CHANGELOG.md (a path that ends in /CHANGELOG.md, in its prose or its
 # code), and among its pieces of code a fetch of `stable` by <git prefix>
-# comes before the read of the fetched changelog by the same prefix.
+# comes before the read of the fetched changelog by the same prefix. No
+# piece of code names a changelog in any other way (HEAD's, a working copy's
+# by cat, a path without the slash): each is exactly that read.
 reads_stable() {
   local pieces f s
   need "$1" "$2" || return
@@ -174,6 +176,11 @@ reads_stable() {
     return
   fi
   pieces=$(printf '%s\n' "$2" | code)
+  s=$(printf '%s\n' "$pieces" | grep -i 'changelog' | grep -vxF -- "$3 show FETCH_HEAD:CHANGELOG.md" | head -n 1)
+  if [ -n "$s" ]; then
+    fail "$1" "a piece of code names a changelog and is not '$3 show FETCH_HEAD:CHANGELOG.md': $s"
+    return
+  fi
   f=$(printf '%s\n' "$pieces" | grep -nF -- "$3 fetch " | grep -E 'origin stable$' | head -n 1 | cut -d: -f1)
   s=$(printf '%s\n' "$pieces" | grep -nxF -- "$3 show FETCH_HEAD:CHANGELOG.md" | head -n 1 | cut -d: -f1)
   if [ -z "$f" ] || [ -z "$s" ]; then fail "$1" "no fetch of stable with '$3' followed by its read of FETCH_HEAD:CHANGELOG.md"
