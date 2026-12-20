@@ -1676,7 +1676,7 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   const { value: held, version } = await $.state.get(pending)
   if (arg === '' || arg === 'status') {
     const setting = await readSetting($)
-    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${offMeans(await offRefused($))}.`, idleState(setting)]
+    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${offMeans((await isDenied($)) ? 'deny' : null)}.`, idleState(setting)]
     if (setting.source === 'default') {
       lines.push(`This project has no setting of its own; your default (/auto-handoff ${DEFAULT_WORD} on|off) decides.`)
     }
@@ -1860,7 +1860,7 @@ async function idleCommand($: EngineInterface, value: string, isOperator: boolea
 async function defaultCommand($: EngineInterface, value: string, isOperator: boolean): Promise<{ text: string }> {
   if (value === '') {
     const enabled = (await operatorDefault($)) ?? true
-    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled, await offRefused($))}.` }
+    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled, (await isDenied($)) ? 'deny' : null)}.` }
   }
   if (value !== 'on' && value !== 'off') return { text: USAGE }
   if (!isOperator) return { text: 'Refused: only the operator can set the default.' }
@@ -1869,7 +1869,7 @@ async function defaultCommand($: EngineInterface, value: string, isOperator: boo
   } catch (error) {
     return { text: `Could not save the default in the plugin's store: ${reason(error)}. It has not changed; /auto-handoff ${DEFAULT_WORD} shows it.` }
   }
-  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on', await offRefused($))}.` }
+  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on', (await isDenied($)) ? 'deny' : null)}.` }
 }
 
 // what the default means, after "The default is ON:" or "OFF:". held:
@@ -2119,8 +2119,8 @@ async function ownRefused($: EngineInterface): Promise<Held | null> {
 // tool stops that one: 'deny' then, so the line, the notes, the context
 // tool, the message that claude's handoff was cancelled, and the switch's
 // answers (the flip's and the status's) say so in place of sending the
-// operator to it; null with no such rule. its callers ask it only with auto-handoff off: with it on,
-// ownRefused reads the rules.
+// operator to it; null with no such rule. The default also asks with ON,
+// since it describes projects whose rules may differ.
 async function offRefused($: EngineInterface): Promise<'deny' | null> {
   const verdict = await permissionDenied($, TOOL, {})
   return verdict !== null && 'deny' in verdict ? 'deny' : null
@@ -4218,8 +4218,8 @@ type Written = { isSet: boolean; version: number }
 //   then skips this hook, and the hooks beneath take the prompt as it came,
 //   so it goes on without the continuation beside it.
 // - unmarked: the operator's line when `before` threw, first in its catch,
-//   before the give-backs: a log, with no engine call to wait for, so it is
-//   said whatever they do. never awaited.
+//   before the give-backs: awaited for its rules read before logging, so
+//   the line is said before the give-backs run.
 // - enter: the hooks beneath, with `lead` (the carried continuation, or
 //   null) added as the prompt's last piece of context.
 // - lost: the thrown /handoff's loss, only after `enter` threw and both
@@ -4792,7 +4792,7 @@ const RULE_STOPS = 'a permission rule denies the handoff tool, which stops every
 const RULE_STOPS_SENTENCE = `A ${RULE_STOPS.slice(2)}`
 
 // whether a rule denies the handoff tool, for a text that tells the
-// operator what became of their /handoff: a rules read that throws counts
+// operator about a handoff or setting: a rules read that throws counts
 // as no deny, so the operator is still told.
 async function isDenied($: EngineInterface): Promise<boolean> {
   try {
@@ -5103,12 +5103,12 @@ async function cancelOwn($: EngineInterface, held: PendingHandoff, armed: number
     return null
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
-  const refused = await offRefused($)
+  const denied = await isDenied($)
   if (armsMade !== armed) {
     log($, 'the message that the handoff was cancelled is not sent: a newer handoff was armed, or the session ended, since it was taken to cancel.')
     return null
   }
-  if (refused === 'deny') return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
+  if (denied) return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
   return { kind: 'message', text: CANCELLED, what: 'the message that the handoff was cancelled', fill: null }
 }
 
