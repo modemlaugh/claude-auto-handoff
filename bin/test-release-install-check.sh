@@ -170,7 +170,8 @@ export PROMPT_PANE=' Bash command
 # run <case> <screen at start: no, ready or stuck> [no-cross] [unlisted]
 #   [held] [prompt=<line>] [at=<seconds>] [dies=<line>] [blind=<line>]
 #   [markets=<json>] [plugins=<json>] [markets-fail] [plugins-fail]
-#   [on-disk] [store] [config=<folder>] [default-config] [py-fails] [keep]
+#   [on-disk] [store] [config=<folder>] [default-config] [home=<folder>]
+#   [py-fails] [keep]
 # — runs the check on the stubs, with HOME the case's own folder; its output
 # in $WORK/<case>.out, its keys in .state/keys and its claude calls in
 # .state/claude-calls. unlisted: claude plugin list does not show the
@@ -182,10 +183,11 @@ export PROMPT_PANE=' Bash command
 # with --json (default []). markets-fail, plugins-fail: that list fails.
 # on-disk: the config holds the marketplace's folder. store: it holds the
 # plugin's store. config: CLAUDE_CONFIG_DIR (default $WORK/<case>.config).
-# default-config: CLAUDE_CONFIG_DIR is unset. py-fails: python3 fails.
+# default-config: CLAUDE_CONFIG_DIR is unset. home: HOME is <folder> (default
+# $WORK/<case>.home). py-fails: python3 fails.
 # keep: KEEP=1.
 run() {
-  local name=$1 state="$WORK/$1.state" opt config="$WORK/$1.config" keep=0 store=0 disk=0 given=()
+  local name=$1 state="$WORK/$1.state" opt config="$WORK/$1.config" home="$WORK/$1.home" keep=0 store=0 disk=0 given=()
   mkdir -p "$state" && echo 0 >"$state/clock" && echo "$2" >"$state/screen" && echo 0 >"$state/prompt-at"
   for opt in "${@:3}"; do
     case "$opt" in
@@ -204,18 +206,19 @@ run() {
       store) store=1 ;;
       config=*) config=${opt#config=} ;;
       default-config) config="" ;;
+      home=*) home=${opt#home=} ;;
       py-fails) : >"$state/py-fails" ;;
       keep) keep=1 ;;
     esac
   done
-  local cfg=${config:-$WORK/$name.home/.claude}
+  local cfg=${config:-$home/.claude}
   [ "$disk" -eq 0 ] || mkdir -p "$cfg/plugins/marketplaces/claude-auto-handoff"
   if [ "$store" -eq 1 ]; then
     mkdir -p "$cfg/plugins/store" && echo '{}' >"$cfg/plugins/store/auto-handoff_claude-auto-handoff-ef85af157a73.json"
   fi
   [ -z "$config" ] || given=("CLAUDE_CONFIG_DIR=$config")
   env -u CLAUDE_CONFIG_DIR ${given[@]+"${given[@]}"} PATH="$WORK/stub:$PATH" STUB_STATE="$state" \
-    HOME="$WORK/$name.home" KEEP="$keep" CHECK_TMP="$WORK/$name.work_dir.x" CHECK_WAIT=10 \
+    HOME="$home" KEEP="$keep" CHECK_TMP="$WORK/$name.work_dir.x" CHECK_WAIT=10 \
     timeout 60 bash "$CHECK" some/market >"$WORK/$name.out" 2>&1
 }
 # expect <case> <got exit> <want exit> <line>
@@ -270,6 +273,11 @@ made_and_removed default-config "$WORK/default-config.home/.claude"
 odd="$WORK/odd config's \$folder"
 run odd-config ready "config=$odd"; expect odd-config $? 0 'PASS on Claude Code 9.9.9'
 made_and_removed odd-config "$odd"
+# the same with CLAUDE_CONFIG_DIR unset: the home the command passes needs
+# quoting too, and the session's config is the default under that home.
+odd_home="$WORK/odd home's \$folder"
+run odd-home ready default-config "home=$odd_home"; expect odd-home $? 0 'PASS on Claude Code 9.9.9'
+made_and_removed odd-home "$odd_home/.claude"
 # KEEP=1 leaves the install and the store, and says how to remove them in
 # the check's config.
 run keep ready keep; expect keep $? 0 'PASS on Claude Code 9.9.9'
