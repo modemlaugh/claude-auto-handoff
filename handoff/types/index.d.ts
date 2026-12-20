@@ -420,6 +420,8 @@ declare module 'claude-code' {
   interface PluginState {
     'auto-handoff': {
       pending: PendingHandoff | null
+      // version binding for a cancel waiting on the setting or permission rules.
+      cancelBinding: null
       // the operator typed /handoff.
       grant: OperatorGrant | null
       // the running main turn's id, from turn.start; null between turns.

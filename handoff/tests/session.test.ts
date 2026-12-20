@@ -7,6 +7,7 @@ import { SESSION_ID, session } from './harness'
 // value the contract gains fails tsc here until this table names it.
 const AT_END: { [K in keyof PluginState['auto-handoff']]: PluginState['auto-handoff'][K] } = {
   pending: null,
+  cancelBinding: null,
   grant: null,
   turn: null,
   failures: null,

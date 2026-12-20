@@ -133,6 +133,9 @@ import {
 const TOOL = 'mcp__auto-handoff__handoff'
 const CONTEXT_TOOL = 'mcp__auto-handoff__context'
 const pending = { plugin: 'auto-handoff', key: 'pending' } as const
+// Only its version matters: arm attempts, session ends and a landed cancel
+// check move it. Together with pending, it binds a cancel waiting on reads.
+const cancelBinding = { plugin: 'auto-handoff', key: 'cancelBinding' } as const
 const grant = { plugin: 'auto-handoff', key: 'grant' } as const
 const turn = { plugin: 'auto-handoff', key: 'turn' } as const
 const failures = { plugin: 'auto-handoff', key: 'failures' } as const
@@ -348,6 +351,15 @@ let isTurnEnding = false
 // own number, so only its own end acts on the record: a turn end the engine
 // went on without, whose hook returns late, leaves a later one's record.
 let turnEndsBegun = 0
+// the handoffs armed since the module loaded, and the ends of a session
+// (which reset its state), counted: one of the two signs, with the moved
+// version of the pending handoff, that a cancel message waiting on late reads
+// was overtaken (cancelOwn). a module variable, as entering is, for a
+// waiting dispatch to see another's count at once; a reload starts it over,
+// and the binding in the session state (cancelBinding) holds across one.
+let armsMade = 0
+// A session end decides alone before its first await, even if state is refused.
+let sessionEnds = 0
 // when the main loop last moved, by the mod's clock: a prompt that starts a
 // turn got through the mod's prompt hook, or a main turn ended; null until
 // the first since the module loaded. a module variable, as entering is: a
@@ -671,6 +683,11 @@ const KEEP_WORKING = `Keep working; once the context reaches ${CEILING_PERCENT}%
 const DENIED = `Auto-handoff is off, and the operator did not type ${SKILL} for this turn, so you cannot hand off. ${KEEP_WORKING}`
 
 const CANCELLED = `Your handoff was cancelled: auto-handoff is off for this project. ${KEEP_WORKING}`
+// the same under a permission rule that denies the handoff tool (offRefused):
+// the rule refuses the operator's /handoff too, so the message says what the
+// deny's held text says, in place of KEEP_WORKING's word that the operator
+// can type /handoff.
+const CANCELLED_DENIED = `Your handoff was cancelled: auto-handoff is off for this project. ${heldText('deny')}`
 
 // claude's own handoff past the run (RUN_LIMIT).
 const RUN_DENIED =
@@ -784,6 +801,17 @@ const QUOTE_MAX = 160
 // the switch's states, spelled out, so "off" never reads as "the plugin is off".
 const ON_MEANS = 'Claude may hand off on its own at a clean seam'
 const OFF_MEANS = `Claude hands off only when you type ${SKILL}`
+// the off state under a permission rule that denies the handoff tool
+// (offRefused): the rule refuses the operator's /handoff too, so the text
+// says that the rule stops every handoff, in place of sending the operator
+// to a /handoff that fails.
+const OFF_DENIED_MEANS =
+  'Claude does not hand off on its own, and a permission rule denies the handoff tool, which stops every handoff ' +
+  'while it is set, yours too'
+// what off means: held is offRefused's word.
+function offMeans(held: 'deny' | null): string {
+  return held === 'deny' ? OFF_DENIED_MEANS : OFF_MEANS
+}
 const USAGE =
   `Usage: /auto-handoff on|off|status, /auto-handoff ${IDLE_WORD} on|off, ` +
   `/auto-handoff ${TARGET_WORD} <size>|${AUTO_WORD}, ` +
@@ -1651,7 +1679,7 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   const { value: held, version } = await $.state.get(pending)
   if (arg === '' || arg === 'status') {
     const setting = await readSetting($)
-    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${OFF_MEANS}.`, idleState(setting)]
+    const lines = [setting.enabled ? `Auto-handoff is ON: ${ON_MEANS}.` : `Auto-handoff is OFF: ${offMeans((await isDenied($)) ? 'deny' : null)}.`, idleState(setting)]
     if (setting.source === 'default') {
       lines.push(`This project has no setting of its own; your default (/auto-handoff ${DEFAULT_WORD} on|off) decides.`)
     }
@@ -1700,10 +1728,11 @@ const switchCommand: MatchedHook<'command.run', { command: 'auto-handoff' }> = a
   if (arg === 'off' && retrying?.held.by === 'claude') await clearRetry($)
   // the line as the system prompt states it.
   const setting = await readSetting($)
-  const line = switchText(setting, await readFigures($, setting), setting.enabled ? null : await offRefused($))
+  const refused = setting.enabled ? null : await offRefused($)
+  const line = switchText(setting, await readFigures($, setting), refused)
   return {
     text:
-      `Auto-handoff is now ${arg.toUpperCase()} for this project: ${arg === 'on' ? ON_MEANS : OFF_MEANS}.` +
+      `Auto-handoff is now ${arg.toUpperCase()} for this project: ${arg === 'on' ? ON_MEANS : offMeans(refused)}.` +
       (cancelled ? " Claude's pending handoff is cancelled." : '') +
       unwrittenNote(unwritten),
     context: [
@@ -1834,7 +1863,7 @@ async function idleCommand($: EngineInterface, value: string, isOperator: boolea
 async function defaultCommand($: EngineInterface, value: string, isOperator: boolean): Promise<{ text: string }> {
   if (value === '') {
     const enabled = (await operatorDefault($)) ?? true
-    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled)}.` }
+    return { text: `The default is ${enabled ? 'ON' : 'OFF'}: ${defaultMeans(enabled, (await isDenied($)) ? 'deny' : null)}.` }
   }
   if (value !== 'on' && value !== 'off') return { text: USAGE }
   if (!isOperator) return { text: 'Refused: only the operator can set the default.' }
@@ -1843,13 +1872,19 @@ async function defaultCommand($: EngineInterface, value: string, isOperator: boo
   } catch (error) {
     return { text: `Could not save the default in the plugin's store: ${reason(error)}. It has not changed; /auto-handoff ${DEFAULT_WORD} shows it.` }
   }
-  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on')}.` }
+  return { text: `The default is now ${value.toUpperCase()}: ${defaultMeans(value === 'on', (await isDenied($)) ? 'deny' : null)}.` }
 }
 
-// what the default means, after "The default is ON:" or "OFF:".
-function defaultMeans(enabled: boolean): string {
-  return `in a project with no setting of its own, ${enabled ? ON_MEANS : OFF_MEANS}`
+// what the default means, after "The default is ON:" or "OFF:". held:
+// offRefused's word: the default speaks of other projects, whose rules may
+// differ, so under a deny it adds what holds wherever such a rule is set,
+// not that this session's rule holds in each of them.
+function defaultMeans(enabled: boolean, held: 'deny' | null): string {
+  const means = `in a project with no setting of its own, ${enabled ? ON_MEANS : OFF_MEANS}`
+  return held === 'deny' ? `${means}, but ${DENY_ANYWHERE}` : means
 }
+// what a rule that denies the handoff tool does, said of any project.
+const DENY_ANYWHERE = 'wherever a permission rule denies the handoff tool, that rule stops every handoff while it is set, yours too'
 
 // why this session's figure is not the target: the ceiling caps it, or a
 // fresh context's size lifts it. '' when it is the target.
@@ -2084,10 +2119,11 @@ async function ownRefused($: EngineInterface): Promise<Held | null> {
 
 // with auto-handoff off, claude hands off only for the operator's /handoff,
 // and of the mod's refusals only a permission rule that denies the handoff
-// tool stops that one: 'deny' then, so the line, the notes and the context
-// tool say so in place of sending the operator to it; null with no such
-// rule. its callers ask it only with auto-handoff off: with it on,
-// ownRefused reads the rules.
+// tool stops that one: 'deny' then, so the line, the notes, the context
+// tool, the message that claude's handoff was cancelled, and the switch's
+// answers (the flip's and the status's) say so in place of sending the
+// operator to it; null with no such rule. The default also asks with ON,
+// since it describes projects whose rules may differ.
 async function offRefused($: EngineInterface): Promise<'deny' | null> {
   const verdict = await permissionDenied($, TOOL, {})
   return verdict !== null && 'deny' in verdict ? 'deny' : null
@@ -2801,8 +2837,17 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
           ...(shape === 'clear' ? { compactingInstead: heldOver.compactingInstead ?? HELD_OVER_WHY } : {}),
         }),
   }
+  // the binding moves before the handoff is published, so a consume that
+  // sees this handoff also sees this write (cancelOwn). another plugin's
+  // hook may refuse the write: the arm goes on, as it did before the binding.
+  try {
+    await $.state.set(cancelBinding, null)
+  } catch (error) {
+    log($, `could not move the cancel message's binding in the session state: ${reason(error)}. The arm goes on.`)
+  }
   const { isSet } = await $.state.set(pending, armed, { ifVersion: version })
   if (!isSet) return { deny: 'Another handoff call landed at the same moment. Call it again.' }
+  armsMade += 1
   const agents = await runningAgents($)
   return {
     result:
@@ -4184,8 +4229,8 @@ type Written = { isSet: boolean; version: number }
 //   then skips this hook, and the hooks beneath take the prompt as it came,
 //   so it goes on without the continuation beside it.
 // - unmarked: the operator's line when `before` threw, first in its catch,
-//   before the give-backs: a log, with no engine call to wait for, so it is
-//   said whatever they do. never awaited.
+//   before the give-backs: awaited for its rules read before logging, so
+//   the line is said before the give-backs run.
 // - enter: the hooks beneath, with `lead` (the carried continuation, or
 //   null) added as the prompt's last piece of context.
 // - lost: the thrown /handoff's loss, only after `enter` threw and both
@@ -4197,7 +4242,7 @@ type Written = { isSet: boolean; version: number }
 //   before the claim's, with the mark's answer, as `lost` has it.
 type PromptSteps = {
   before?: () => Promise<Written>
-  unmarked?: (error: unknown) => void
+  unmarked?: (error: unknown) => Promise<void>
   enter: (lead: string | null) => ReturnType<Hook<'prompt.submit'>>
   lost?: (error: unknown, marked: Written | undefined) => Promise<void>
   after?: () => Promise<void>
@@ -4304,7 +4349,7 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
     try {
       marked = await steps.before()
     } catch (error) {
-      if (steps.unmarked !== undefined) steps.unmarked(error)
+      if (steps.unmarked !== undefined) await steps.unmarked(error)
       if (copyHold !== null) await giveBackCopy($, copyHold)
       await giveBack(`the operator's prompt that was to carry the continuation could not take it: ${reason(error)}`)
       throw error
@@ -4741,8 +4786,31 @@ const dropStaleAsk: Hook<'prompt.submit'> = async ($, e, next) => {
 async function handoffLost($: EngineInterface, args: string | undefined, version: number | null, what: string, when = '') {
   if (version !== null) await $.state.set(grant, null, { ifVersion: version })
   const again = typedAgain(args)
+  // under a permission rule that denies the handoff tool, typing it again
+  // is refused too: the texts say that the rule stops every handoff.
+  if (await isDenied($)) {
+    $.ui.toast(`${again} did not go through: ${RULE_STOPS}`)
+    log($, `Your ${again} ${what}. ${RULE_STOPS_SENTENCE}, so typing it again would be refused.`)
+    return
+  }
   $.ui.toast(`${again} did not go through: type it again`)
   log($, `Your ${again} ${what}. Type ${again} again${when}.`)
+}
+
+// what the lost-command texts say under a rule that denies the handoff
+// tool, which refuses the operator's /handoff too.
+const RULE_STOPS = 'a permission rule denies the handoff tool, which stops every handoff while it is set, yours too'
+const RULE_STOPS_SENTENCE = `A ${RULE_STOPS.slice(2)}`
+
+// whether a rule denies the handoff tool, for a text that tells the
+// operator about a handoff or setting: a rules read that throws counts
+// as no deny, so the operator is still told.
+async function isDenied($: EngineInterface): Promise<boolean> {
+  try {
+    return (await offRefused($)) === 'deny'
+  } catch {
+    return false
+  }
 }
 
 // the /handoff to type again: with the shape it named, if it named one.
@@ -4759,9 +4827,10 @@ function typedAgain(args: string | undefined): string {
 // is left waiting, unmarked, with no write (the store just failed one): no
 // turn takes it, and the next /handoff replaces it and marks it again. so
 // the operator is told, with the line to type, as handoffLost tells them.
-function handoffUnmarked($: EngineInterface, args: string | undefined, error: unknown) {
+async function handoffUnmarked($: EngineInterface, args: string | undefined, error: unknown) {
   const again = typedAgain(args)
-  log($, `Your ${again} could not take your permission (${storedReason(reason(error))}), so it does not hand off as yours. Type ${again} again.`)
+  const told = `Your ${again} could not take your permission (${storedReason(reason(error))}), so it does not hand off as yours.`
+  log($, `${told} ${(await isDenied($)) ? `${RULE_STOPS_SENTENCE}, so typing it again would be refused.` : `Type ${again} again.`}`)
 }
 
 // the prompt hook's read of the grant, for its one Promise.all: the engine's
@@ -4782,7 +4851,7 @@ type GrantSeen = Awaited<ReturnType<typeof grantRead>>
 // - intoTurn: admit's tail, for a prompt that came into a running turn.
 type GrantSteps = {
   before: (() => Promise<Written>) | undefined
-  unmarked: ((error: unknown) => void) | undefined
+  unmarked: ((error: unknown) => Promise<void>) | undefined
   lost: (error: unknown, marked: Written | undefined) => Promise<void>
   dropped: (why: string, marked: Written | undefined) => Promise<void>
   intoTurn: () => Promise<void>
@@ -5009,12 +5078,19 @@ async function holdOver($: EngineInterface, held: PendingHandoff, why: string): 
 // record before it is submitted; turn.start ends what is owed.
 async function crossIfIdle($: EngineInterface) {
   holdTimer = null
+  // what a cancel message binds to, before the setting or rules can wait
+  // (cancelOwn): the counts, then the handoff and binding. An
+  // arm moves the binding before it publishes its handoff.
+  const made = armsMade
+  const ended = sessionEnds
   // a handoff bound to the turn that won waits for that turn's end.
   const { value: held, version } = await $.state.get(pending)
+  const binding = await bindingVersion($)
   if (!held?.isHeldOver || held.turnId !== null) return
-  if (!(await $.state.set(pending, null, { ifVersion: version })).isSet) return
+  const consumed = await $.state.set(pending, null, { ifVersion: version })
+  if (!consumed.isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, cancelOwn($, held))
+    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding, ended }))
     return
   }
   await deliver($, await cross($, held, '', 'timer'))
@@ -5024,14 +5100,89 @@ async function crossIfIdle($: EngineInterface) {
 // turned off since the arm, in another session of the project too. claude
 // ended its turn for the handoff, so it is told the handoff is off, by the
 // letter this returns for its caller to deliver; after an idle handoff it is
-// not (null): that message would start a turn with the operator away.
-function cancelOwn($: EngineInterface, held: PendingHandoff): Letter | null {
+// not (null): that message would start a turn with the operator away. the
+// rules are read here, at the cancel, not at the arm: a rule that denies the
+// handoff tool set since the arm refuses the operator's /handoff too, and
+// the message then says so (CANCELLED_DENIED). that read asks the
+// permission system, whose plugin hooks may answer late, and the caller's
+// read of the setting before it may answer late too; meanwhile the
+// operator's /handoff can arm, cross and finish a newer handoff. its message,
+// which says to keep working, would then come after that newer one, so it is
+// not sent (null). `bound` is what the caller read as it consumed the
+// handoff (Bound); isOvertaken compares it with this copy's counts as they
+// stand after its own awaits. This copy's session end moves its own count
+// before its first await and decides alone. A newer arm must move two signs:
+// pending's version and the binding or this copy's arm count. A late hold-over
+// moves only the first; this handoff's own late arm count moves only the
+// second. Across a reload, a session end moves the binding early but pending
+// only at its reset: an old copy's waiting cancel is not invalidated until
+// both have moved.
+async function cancelOwn($: EngineInterface, held: PendingHandoff, bound: Bound): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
     return null
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
+  const denied = await isDenied($)
+  if (await isOvertaken($, bound)) {
+    log($, 'the message that the handoff was cancelled is not sent: a newer handoff was armed, or the session ended, since it was taken to cancel.')
+    return null
+  }
+  if (denied) return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
   return { kind: 'message', text: CANCELLED, what: 'the message that the handoff was cancelled', fill: null }
+}
+
+// what a caller of cancelOwn read as it consumed the handoff: this copy's
+// counts of arms and session ends, read first; the pending
+// handoff's version before the consume, and the version the consume's own
+// write left; the binding's version, read after the handoff (null when that
+// read was refused).
+type Bound = { made: number; before: number; own: number; binding: number | null; ended: number }
+
+// the binding's version for a consume; null when another plugin's hook
+// refused the read, and the count stands in for it (isOvertaken).
+async function bindingVersion($: EngineInterface): Promise<number | null> {
+  try {
+    return (await $.state.get(cancelBinding)).version
+  } catch (error) {
+    log($, `could not read the cancel message's binding in the session state: ${reason(error)}`)
+    return null
+  }
+}
+
+// whether a newer arm or the session's end came since the consume (cancelOwn).
+// this copy's counts are read where they decide, after the await before them:
+// a session end or an arm of this copy that comes while the probe or the
+// binding check waits is counted. a session end decides alone, after the
+// probe, whose answer cannot show it (the session end resets the pending
+// handoff last); the arm count, read last, moves at a session end too, so it
+// covers the binding check's wait. then the pending handoff: a write with its
+// version from before the consume cannot land (the consume moved it on, and
+// versions only go up), so it changes nothing and refuses no arm, and it
+// answers the version that stands now, live where this dispatch's reads hold
+// an older moment (the declarations, on $.state.set). an arm moves the binding
+// before it publishes its handoff, so a handoff seen moved here has its arm's
+// binding moved too. a refused operation of either is caught: with the probe
+// refused, the count alone decides, as it did before the binding; with the
+// binding refused or unread, the count stands in for the binding.
+async function isOvertaken($: EngineInterface, bound: Bound): Promise<boolean> {
+  let pendingMoved: boolean
+  try {
+    pendingMoved = (await $.state.set(pending, null, { ifVersion: bound.before })).version !== bound.own
+  } catch (error) {
+    log($, `could not read the pending handoff's version for the cancel message: ${reason(error)}`)
+    return armsMade !== bound.made
+  }
+  if (sessionEnds !== bound.ended) return true
+  if (!pendingMoved) return false
+  if (bound.binding !== null) {
+    try {
+      if (!(await $.state.set(cancelBinding, null, { ifVersion: bound.binding })).isSet) return true
+    } catch (error) {
+      log($, `could not check the cancel message's binding in the session state: ${reason(error)}`)
+    }
+  }
+  return armsMade !== bound.made
 }
 
 // the note for the turn that won a turn end, on its first main-thread tool
@@ -5582,7 +5733,11 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   if (e.usage !== undefined && (e.reason === 'answer' || e.reason === 'refusal')) await measure($)
   await writeReading($)
   await settleWatch($, e.turnId, e.reason)
-  const { value: held, version } = await $.state.get(pending)
+  // what a cancel message binds to, before the late reads (crossIfIdle):
+  // the count first; inside this dispatch the two reads hold one moment.
+  const made = armsMade
+  const ended = sessionEnds
+  const [{ value: held, version }, binding] = await Promise.all([$.state.get(pending), bindingVersion($)])
   // the outbox's step for this turn end comes first, so a message the lines
   // below hold back waits for the next turn, not for this one's end. every
   // letter this turn end makes is held as the turn end is under way
@@ -5612,8 +5767,8 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   // dropped below.
   if (next.signal.aborted && held.turnId !== e.turnId && (held.turnId === running || held.turnId === lastStarted)) return result
   // consume the arm before crossing, so it runs at most once.
-  const { isSet } = await $.state.set(pending, null, { ifVersion: version })
-  if (!isSet) return result
+  const consumed = await $.state.set(pending, null, { ifVersion: version })
+  if (!consumed.isSet) return result
 
   if (held.turnId !== e.turnId) {
     log($, `dropped a stale handoff: it was armed in turn ${held.turnId ?? '(unknown)'}, not in the turn that ended.`)
@@ -5631,7 +5786,7 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
     return result
   }
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, cancelOwn($, held))
+    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding, ended }))
     return result
   }
   // Esc: the operator stopped it, so it is never retried.
@@ -5802,11 +5957,16 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
 }
 
 // the session ends, /clear included: every timer stops and the session's
-// state goes, so no late callback acts in the conversation that follows.
+// state goes. Timers stop before any await; this copy's waiting cancels
+// see the end count immediately, before the pending reset can wait.
 // the gauge has no reading until that conversation's first response. each
 // value of the state contract (types/index.d.ts) is set here; the test
 // "every value of the state contract is reset" holds this list to it.
 const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
+  // Invalidate this copy's waiting cancels immediately. Stop every timer
+  // before state hooks can wait; a refused binding write leaves the reset going.
+  sessionEnds += 1
+  armsMade += 1
   // a clear crossing waits for the clear's SessionStart; any other end drops it.
   if (e.reason !== 'clear') clearing = null
   stopSeen = null
@@ -5820,9 +5980,14 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   messageTimer = null
   clearTimer = null
   turnEndTimer = null
+  try {
+    await $.state.set(cancelBinding, null)
+  } catch (error) {
+    log($, `could not move the cancel message's binding in the session state: ${reason(error)}. The reset goes on.`)
+  }
   // a continuation still owed goes in the transcript (owedMoment). after the
   // timers stop, so none fires while this waits; before any state is
-  // cleared, because the whole end shares one short time bound.
+  // cleared below, because the whole end shares one short time bound.
   await owedMoment($, { ending: e.reason })
   // a clear crossing carries the run of claude's own handoffs past the
   // clear's reset of the state below (afterClear), from its count as the

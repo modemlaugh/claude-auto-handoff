@@ -897,6 +897,42 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
   permission rule denies the handoff tool, the mod refuses their
   `/handoff` too: in place of both, tell them that the rule stops every
   handoff, theirs too.@@@@the bullet of auto-handoff off sends the operator to type /handoff and does not say that a deny stops every handoff, theirs too'
+# the same bullet's deny sentence with the operator's own handoff left out,
+# beside a word that they can still type /handoff (in that sentence, and in
+# one of its own); and the README's rows for /auto-handoff off and
+# /auto-handoff default off with no deny rule, or with no word of the
+# operator's own handoff.
+'handoff/SKILL.md@@test-skill-sources.sh@@ While a
+  permission rule denies the handoff tool, the mod refuses their
+  `/handoff` too: in place of both, tell them that the rule stops every
+  handoff, theirs too.@@ While a
+  permission rule denies the handoff tool, the mod refuses every handoff
+  of your own.@@the deny sentence of the bullet of auto-handoff off says that a deny refuses every handoff of Claude'"'"'s own, and does not name the operator'"'"'s own'
+'handoff/SKILL.md@@test-skill-sources.sh@@ While a
+  permission rule denies the handoff tool, the mod refuses their
+  `/handoff` too: in place of both, tell them that the rule stops every
+  handoff, theirs too.@@ While a
+  permission rule denies the handoff tool, the mod refuses every handoff,
+  theirs too; they can still type `/handoff`.@@the deny sentence of the bullet of auto-handoff off says that the operator can still type /handoff'
+'handoff/SKILL.md@@test-skill-sources.sh@@ While a
+  permission rule denies the handoff tool, the mod refuses their
+  `/handoff` too: in place of both, tell them that the rule stops every
+  handoff, theirs too.@@ While a
+  permission rule denies the handoff tool, the mod refuses every handoff,
+  theirs too. They can still type `/handoff`.@@the bullet of auto-handoff off says, after its deny sentence, that the operator can still type /handoff'
+'README.md@@test-skill-sources.sh@@ While a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff, yours too. Turning it off@@ Turning it off@@the README'"'"'s row for /auto-handoff off does not say that a deny rule stops every handoff'
+'README.md@@test-skill-sources.sh@@ While a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff, yours too. Turning it off@@ While a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff of Claude'"'"'s own. Turning it off@@the README'"'"'s row for /auto-handoff off does not name the operator'"'"'s own handoff among those a deny rule stops'
+'README.md@@test-skill-sources.sh@@; while a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff there, yours too. Your@@. Your@@the README'"'"'s row for /auto-handoff default off does not say that a deny rule stops every handoff'
+# each of those three places with every handoff of one's own named, and
+# the operator's own named only to be left out ("not theirs", "not yours").
+'handoff/SKILL.md@@test-skill-sources.sh@@ While a
+  permission rule denies the handoff tool, the mod refuses their
+  `/handoff` too: in place of both, tell them that the rule stops every
+  handoff, theirs too.@@ While a
+  permission rule denies the handoff tool, the mod refuses every
+  handoff of your own, not theirs: tell them that the rule stops it.@@the deny sentence of the bullet of auto-handoff off says that a deny refuses every handoff of Claude'"'"'s own, not theirs'
+'README.md@@test-skill-sources.sh@@ the rule stops every handoff, yours too. Turning it off@@ the rule stops every handoff of Claude'"'"'s own, not yours. Turning it off@@the README'"'"'s row for /auto-handoff off says that a deny rule stops every handoff of Claude'"'"'s own, not yours'
+'README.md@@test-skill-sources.sh@@ the rule stops every handoff there, yours too. Your@@ the rule stops every handoff of Claude'"'"'s own there, not yours. Your@@the README'"'"'s row for /auto-handoff default off says that a deny rule stops every handoff of Claude'"'"'s own there, not yours'
 # the example status line: the session comparison, the dot's trust in the
 # context file, the worktree's folder.
 'examples/statusline.sh@@test-statusline-example.sh@@select(.sessionId == $id) | @@@@the example draws for a context file that names another session'

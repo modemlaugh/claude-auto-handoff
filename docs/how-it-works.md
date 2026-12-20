@@ -337,7 +337,15 @@ type `/handoff`, which an ask does not stop, and the context tool gives
 the guidance. Under a deny, which stops it, the three give the deny's
 words in their place, so no text sends the operator to a `/handoff` that
 the rule refuses; the line, and the line that `/auto-handoff off` and
-`context-target` restate, then move with the deny.
+`context-target` restate, then move with the deny. So do the message that
+Claude's handoff was cancelled (the one Claude gets at its turn end or
+from the hold timer), the answers of `/auto-handoff off` and `status`, the
+answers of `/auto-handoff default` (which speak of other projects, so they
+say that a deny rule stops every handoff wherever it is set, not that this
+session's rule holds in each), and the toast and log line that tell the
+operator a `/handoff` was dropped, failed on its way or could not take
+the operator's permission: they say the rule stops every handoff, in place
+of asking for a retry that the rule refuses.
 Any prompt or `/auto-handoff` command of the operator's, or a `/handoff`
 from any origin, sets the count back to 0 (a `/handoff` counts as the
 operator's, whoever sends it); other input from another sender does not.
@@ -495,7 +503,8 @@ compaction, and the turn end that holds a handoff over.
 
 `/auto-handoff on|off` sets, per project, whether Claude may hand off on its
 own. Off denies Claude's own handoffs and cancels one already armed; the
-operator's `/handoff` always runs. The setting lives in the plugin's store,
+operator's `/handoff` runs, unless a deny rule for the handoff tool is set,
+which refuses it too. The setting lives in the plugin's store,
 under the project's root, together with a fixed context target
 (`/auto-handoff context-target <size>`) and the idle handoff, and the store
 decides. A change is written to the store first; a store that refuses it
