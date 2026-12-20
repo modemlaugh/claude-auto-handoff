@@ -348,6 +348,15 @@ let isTurnEnding = false
 // own number, so only its own end acts on the record: a turn end the engine
 // went on without, whose hook returns late, leaves a later one's record.
 let turnEndsBegun = 0
+// the handoffs armed since the module loaded, and the ends of a session
+// (which reset its state), counted: a cancel message for claude's handoff
+// binds to the count at the moment that handoff was taken to cancel, and is
+// not sent once the count moved (cancelOwn). a module variable, as entering
+// is, not session state: the cancel's callers wait on calls whose answers
+// come late (the setting's read, the permission rules), and what another
+// dispatch wrote meanwhile must be seen at once, whatever moment a state
+// read of the waiting dispatch holds.
+let armsMade = 0
 // when the main loop last moved, by the mod's clock: a prompt that starts a
 // turn got through the mod's prompt hook, or a main turn ended; null until
 // the first since the module loaded. a module variable, as entering is: a
@@ -2821,6 +2830,7 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
   }
   const { isSet } = await $.state.set(pending, armed, { ifVersion: version })
   if (!isSet) return { deny: 'Another handoff call landed at the same moment. Call it again.' }
+  armsMade += 1
   const agents = await runningAgents($)
   return {
     result:
@@ -5027,12 +5037,15 @@ async function holdOver($: EngineInterface, held: PendingHandoff, why: string): 
 // record before it is submitted; turn.start ends what is owed.
 async function crossIfIdle($: EngineInterface) {
   holdTimer = null
+  // the arms made as the handoff is read, before the read: a newer arm after
+  // it moves the count, or fails the consume below.
+  const armed = armsMade
   // a handoff bound to the turn that won waits for that turn's end.
   const { value: held, version } = await $.state.get(pending)
   if (!held?.isHeldOver || held.turnId !== null) return
   if (!(await $.state.set(pending, null, { ifVersion: version })).isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, await cancelOwn($, held))
+    await deliver($, await cancelOwn($, held, armed))
     return
   }
   await deliver($, await cross($, held, '', 'timer'))
@@ -5046,22 +5059,23 @@ async function crossIfIdle($: EngineInterface) {
 // rules are read here, at the cancel, not at the arm: a rule that denies the
 // handoff tool set since the arm refuses the operator's /handoff too, and
 // the message then says so (CANCELLED_DENIED). that read asks the
-// permission system, whose plugin hooks may answer late; meanwhile the
-// operator's /handoff can arm, cross and finish a newer handoff. a write of
-// the arm since the read began (its version moved: a newer arm, or a reset
-// of the state) means the cancelled handoff is no longer the last one, and
-// its message, which says to keep working, would come after that newer one,
-// so it is not sent (null).
-async function cancelOwn($: EngineInterface, held: PendingHandoff): Promise<Letter | null> {
+// permission system, whose plugin hooks may answer late, and the caller's
+// read of the setting before it may answer late too; meanwhile the
+// operator's /handoff can arm, cross and finish a newer handoff. `armed` is
+// the count of arms (armsMade) when the caller read the handoff it consumed:
+// a count that moved since, a newer arm or the session's end, means the
+// cancelled handoff is no longer the last one, and its message, which says
+// to keep working, would come after that newer one, so it is not sent
+// (null).
+async function cancelOwn($: EngineInterface, held: PendingHandoff, armed: number): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
     return null
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
-  const { version: before } = await $.state.get(pending)
   const refused = await offRefused($)
-  if ((await $.state.get(pending)).version !== before) {
-    log($, 'the message that the handoff was cancelled is not sent: the arm changed while the rules were read.')
+  if (armsMade !== armed) {
+    log($, 'the message that the handoff was cancelled is not sent: a newer handoff was armed, or the session ended, since it was taken to cancel.')
     return null
   }
   if (refused === 'deny') return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
@@ -5616,6 +5630,8 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   if (e.usage !== undefined && (e.reason === 'answer' || e.reason === 'refusal')) await measure($)
   await writeReading($)
   await settleWatch($, e.turnId, e.reason)
+  // the arms made as the handoff is read, before the read (crossIfIdle).
+  const armed = armsMade
   const { value: held, version } = await $.state.get(pending)
   // the outbox's step for this turn end comes first, so a message the lines
   // below hold back waits for the next turn, not for this one's end. every
@@ -5665,7 +5681,7 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
     return result
   }
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, await cancelOwn($, held))
+    await deliver($, await cancelOwn($, held, armed))
     return result
   }
   // Esc: the operator stopped it, so it is never retried.
@@ -5841,6 +5857,9 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
 // value of the state contract (types/index.d.ts) is set here; the test
 // "every value of the state contract is reset" holds this list to it.
 const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
+  // the state below is reset: no cancel message of a handoff of this session
+  // is sent after it (cancelOwn).
+  armsMade += 1
   // a clear crossing waits for the clear's SessionStart; any other end drops it.
   if (e.reason !== 'clear') clearing = null
   stopSeen = null
