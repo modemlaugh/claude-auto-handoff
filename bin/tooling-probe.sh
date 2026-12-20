@@ -1493,7 +1493,6 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
   echo "failure no-verdict"
 elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$3" = failure ]; then@@elif [ "$3" = failure ] && [ "$1" = success ]; then@@a macos failure beside a missing answer loses its step'
-'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          rm -rf .ci-record@@          :@@restored links redirect the marker write'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  '"'"''"'"'|*[!0-9]*) exit 2 ;;@@  '"'"''"'"') exit 2 ;;@@nondecimal retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#limit}" -le 9 ] || exit 2@@:@@unbounded retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@    '"'"''"'"'|*[!0-9]*) ;;@@    '"'"''"'"') ;;@@cache expressions enter arithmetic'
@@ -1545,7 +1544,7 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@ && needs.report.outputs.record == '"'"'true'"'"'@@@@the record is saved whatever the script decided'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@ && needs.report.result == '"'"'success'"'"' &&@@ &&@@the record is saved when the issue failed'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@STEP: ${{ steps.decide.outputs.step }}@@STEP: no-verdict@@the issue always names no-verdict'
-'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@needs: [which, check, macos, mutations, verdict]@@needs: [which, verdict]@@the report job does not wait for the check jobs'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@needs: [which, row, check, macos, mutations, verdict]@@needs: [which, verdict]@@the report job does not wait for the check jobs'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@if: always() && needs.which.outputs.action == '"'"'check'"'"'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1561,6 +1560,51 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@"$MACOS_STEP" "$MUTATIONS")
 @@"$MACOS_STEP")
 @@the script is not told that a mutation shard failed'
+# the row is unpacked only where the token only reads; only its count leaves.
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # the marker is built from this run'"'"'s version and commit and the row
+@@      - name: Restore the row
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # the marker is built from this run'"'"'s version and commit and the row
+@@the report job, which may write issues, unpacks a cache entry'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@    outputs:
+      count: ${{ steps.prior.outputs.count }}@@    permissions:
+      contents: read
+      issues: write
+    outputs:
+      count: ${{ steps.prior.outputs.count }}@@the job that unpacks the row may write issues'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@permissions:
+  contents: read
+
+# serialize@@permissions:
+  contents: read
+  issues: write
+
+# serialize@@every job, the row job too, may write issues'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      count: ${{ steps.prior.outputs.count }}@@      count: ${{ steps.prior.outputs.count }}
+      marker: ${{ steps.prior.outputs.marker }}@@the row job passes on more than its count'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@"$marker" >> "$GITHUB_OUTPUT"@@"$marker"@@the row job never passes on its count, so the count never passes one'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@PRIOR: ${{ needs.row.outputs.count }}@@PRIOR: '"'"''"'"'@@the report job never gets the count of the row job'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@marker="$VERSION $COMMIT $PRIOR"@@marker=$(cat .ci-record/marker 2>/dev/null || true)@@the report job reads a marker that no job of it wrote'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@needs: [which, row, check, macos, mutations, verdict]@@needs: [which, check, macos, mutations, verdict]@@the report job does not wait for the row job, so it has no count'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@if: always() && needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # job-level@@if: always() && needs.row.result == '"'"'success'"'"' && needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # job-level@@a failed check job is not reported when the row job gave no answer'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@printf '"'"'%s %s %s\n'"'"' "$VERSION" "$COMMIT" "$count" > .ci-record/marker@@printf '"'"'%s %s %s\n'"'"' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
+          rm -rf .ci-record@@the marker is removed after it is written, so no row is saved'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          mkdir -p .ci-record
+          printf '"'"'%s %s %s\n'"'"' "$VERSION" "$COMMIT" "$count" > .ci-record/marker@@          printf '"'"'%s %s %s\n'"'"' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
+          mkdir -p .ci-record@@the marker is written before its folder is made'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ $# -eq 4 ] || exit 2@@:@@a prior count with a wrong argument count is accepted'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@if [ "${1:-}" = --prior ]; then@@if false; then@@the row job cannot read its count'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@printf '"'"'count=%s\n'"'"' "$count"@@printf '"'"'count=%s\n'"'"' 0@@the row job always passes on zero'
 # the version gate (bin/ci-version-gate.sh), by its suite: each guard.
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif false; then@@a recorded pass no longer skips the run'
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif [ -n "$passed" ]; then@@any non-empty pass lookup (false too) counts as a hit'

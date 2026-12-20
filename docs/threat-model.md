@@ -695,7 +695,7 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the two jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
+| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the three jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
 | T-41 | A network response or report field produces a misleading version check or failure issue. | Content that Claude reads | Tampering | low: Published content | low | mitigated: CI input handling validates versions used for checks and passes report values as quoted data rather than shell code; only the page publisher or an out-of-scope party on the network path can write the text. | CI input handling | none |
 | T-42 | A candidate check or network request consumes unbounded runner resources. | A contributor's pull request | Denial of service | medium: Check machine | low | mitigated: Workflow job deadlines and fetch limits bound each run, and a run on an outside contributor's pull request starts only after the maintainer approves it. | CI input handling; Pull request run limits | none |
 | T-61 | A contributor's pull request changes the workflow or the check scripts that its own run uses, since a pull request's run takes both from the pull request's tree, so that its checks pass without checking the change. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: Candidate review has the maintainer read the whole change, its workflows and check scripts included, before a check runs on it and before it merges, so a passing run is not what admits the change. | Candidate review | none |
@@ -1077,22 +1077,31 @@ that workflow runs only on the schedule and by hand, with the code of the
 branch it runs on, so no pull request's code runs with that token, and what
 reaches the issue is the version, the failed step's name and the run's
 address, handled by CI input handling. No workflow reads a secret, and each
-checkout keeps no credentials. Same-branch check jobs can write cache rows
-that the issue-writing report job restores. The retry script treats the
-version and commit as comparison data and accepts a cached count only as
-one to nine decimal digits before arithmetic, reading leading zeros as
-decimal. Invalid counts restart at zero. Restored fields are never evaluated
-as shell code. The report job removes restored paths before writing its new
-marker, so restored links cannot redirect that write. Job outputs reach commands through quoted environment
-variables, and the report script remains checkout code.
+checkout keeps no credentials. Same-branch check jobs can write cache rows.
+A cache entry is not verified, and its restore unpacks whatever its writer
+put in it, anywhere on the runner, so no job that may write issues unpacks
+one: in `new-claude-code.yml` the row of no-answer runs is restored only in
+the `row` job, whose token only reads, and the `report`, `report-lookup` and
+`prices` jobs restore no cache entry (the `report` job only saves the row it
+wrote itself). Only the row's count leaves the `row` job, as one to nine
+decimal digits, or zero when no row matches the run's version and commit.
+The `report` job builds its marker from its own version and commit and that
+count, and the retry script accepts the count again only as one to nine
+decimal digits before arithmetic, reading leading zeros as decimal; invalid
+counts restart at zero, and no field is evaluated as shell code. A writer
+that replaces the `row` job's code reaches the `report` job only through
+that count, which it could set by writing the row. When the `row` job gives no count, the run counts as if no
+row matched, and a failed check job still reports at once. Job outputs reach
+commands through quoted environment variables, and the scripts that the
+issue-writing jobs run are the checkout's.
 No workflow runs the canaries or the evals:
 `bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
 gate, the shell suites, whose canary and eval suites run on stand-ins, the
 document checks and shellcheck, on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
-Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
-Checked by: nothing: no suite reads the workflows' events, permissions or secrets; a change to them is read in review (Candidate review)
+Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
+Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own and passes on only its count, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
 
 #### Release branch source
 

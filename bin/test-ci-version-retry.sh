@@ -85,6 +85,34 @@ for value in nope '1+7' 1234567890; do
   bash bin/ci-version-retry.sh 1.2.3 abc '' no-verdict "$value" '' >/dev/null 2>&1
   if [ "$?" -ne 2 ]; then echo 'FAIL invalid limit'; fails=$((fails + 1)); fi
 done
+# the row job reads the cached marker with --prior and passes on only the
+# count for this version and commit; anything else gives zero.
+expect 'count=5' --prior 1.2.3 abc '1.2.3 abc 5'
+expect 'count=0' --prior 1.2.4 abc '1.2.3 abc 5'
+expect 'count=0' --prior 1.2.3 def '1.2.3 abc 5'
+expect 'count=0' --prior 1.2.3 abc ''
+expect 'count=8' --prior 1.2.3 abc '1.2.3 abc 08'
+expect 'count=7' --prior 1.2.3 abc '1.2.3 abc 0007'
+for value in nope -1 1+7 1234567890 '5 6' 'limit[$(echo executed >&2)]'; do
+  expect 'count=0' --prior 1.2.3 abc "1.2.3 abc $value"
+done
+expect 'count=0' --prior 1.2.3 abc "1.2.3 abc $payload"
+if [ -e "$sentinel" ]; then echo 'FAIL prior cache executed'; fails=$((fails + 1)); fi
+for n in 0 1 2 4; do
+  args=(--prior)
+  for ((i=0; i<n; i++)); do args+=(x); done
+  bash bin/ci-version-retry.sh "${args[@]}" >/dev/null 2>&1
+  code=$?
+  if [ "$code" -eq 2 ]; then echo "ok prior arity $n"; else echo "FAIL prior arity $n: $code"; fails=$((fails + 1)); fi
+done
+# the report job builds the marker from its own version and commit and the
+# row job's count, which is empty when the row job gave no answer: the run
+# counts as if no row matched, and a failed job still reports at once.
+expect 'report=false record=false count=6' 1.2.3 abc '' no-verdict 8 '1.2.3 abc 5' success '' cancelled '' success
+expect 'report=false record=false count=1' 1.2.3 abc '' no-verdict 8 '1.2.3 abc ' success '' cancelled '' success
+expect 'report=true record=true count=0' 1.2.3 abc '' no-verdict 8 '1.2.3 abc ' failure unit-tests success '' success
+expect 'report=true record=true count=0' 1.2.3 abc failure unit-tests 8 '1.2.3 abc '
+expect 'report=false record=true count=0' 1.2.3 abc success none 8 '1.2.3 abc '
 step_of 'shell-suites (suites/test-example.sh)' 1.2.3 abc failure 'shell-suites (suites/test-example.sh)' 8 ''
 step_of 'no-verdict' 1.2.3 abc '' no-verdict 8 ''
 step_of 'unit-tests' 1.2.3 abc '' no-verdict 8 '' success '' failure unit-tests success

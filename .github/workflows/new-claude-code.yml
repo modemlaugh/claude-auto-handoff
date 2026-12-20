@@ -26,7 +26,12 @@
 # ci-noanswer-<version>-<commit>-<run>-<attempt>: the cache never replaces an
 # entry, so each run saves a new one and the next run restores the latest by
 # its prefix. a verdict saves a zero; a forced run after eight counts on. a
-# new commit on main has no row, so its count starts again. without the
+# new commit on main has no row, so its count starts again. a cache entry is
+# not verified, and its restore can write any file of the runner, so no job
+# that may write issues unpacks one: the row job, whose token only reads,
+# restores the row and passes on only its count, and the report job checks
+# that count again. when the row job gives no count, the run counts as if no
+# row matched, and a failed job still reports at once. without the
 # failure key, that version would run the checks again every 6 hours with
 # nothing changed, and be reported again; a new commit on main gives a new key,
 # so a fix gets its check. a failure that is
@@ -152,6 +157,45 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
+
+  # the count of runs with no answer so far for this version and commit, from
+  # the latest row. a cache entry is not verified, and its restore unpacks
+  # whatever the entry's writer put in it, anywhere on the runner, so it runs
+  # here, with the workflow's token, which only reads, and never in a job that
+  # may write issues. only the count leaves this job, as one to nine decimal
+  # digits (or 0 when no row matches); the report job checks it again, so a
+  # writer that replaces this job's code reaches the report job only through
+  # the count, which it could set by writing the row. the key is unique to
+  # the run, the prefix finds the row before it.
+  row:
+    needs: which
+    if: needs.which.outputs.action == 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count: ${{ steps.prior.outputs.count }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the row
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-
+
+      - name: Read the row
+        id: prior
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          marker=$(cat .ci-record/marker 2>/dev/null || true)
+          bin/ci-version-retry.sh --prior "$VERSION" "$COMMIT" "$marker" >> "$GITHUB_OUTPUT"
 
   # everyday checks except shellcheck; the mutation gate has its own shards.
   check:
@@ -374,12 +418,14 @@ jobs:
   # what the run reports and records, decided by bin/ci-version-retry.sh from
   # the verdict, or from the check jobs' own results when the verdict job left
   # none: a failed job reports at once, a run with no answer only on the
-  # limit. the row's state is restored and saved here, so no job but this one
-  # has to answer for a failed check to be reported. always() lets the job
-  # run even when an upstream job failed, was cancelled or could not get a
-  # runner.
+  # limit. the count so far comes from the row job, and the new row is saved
+  # here, so no job but this one has to answer for a failed check to be
+  # reported. when the row job gave no count, the run counts as if no row
+  # matched: the count starts again at this run. this job restores no cache
+  # entry. always() lets the job run even when an upstream job failed, was
+  # cancelled or could not get a runner.
   report:
-    needs: [which, check, macos, mutations, verdict]
+    needs: [which, row, check, macos, mutations, verdict]
     if: always() && needs.which.outputs.action == 'check'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -396,16 +442,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # the latest row of this version and commit; the key is unique to the
-      # run, the prefix finds the one before it.
-      - name: Restore the row
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ci-record/marker
-          key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-
-
+      # the marker is built from this run's version and commit and the row
+      # job's count, so the script checks that count as it checks a cached one.
       - name: Decide and write the row
         id: decide
         env:
@@ -418,15 +456,14 @@ jobs:
           MACOS: ${{ needs.macos.result }}
           MACOS_STEP: ${{ needs.macos.outputs.step }}
           MUTATIONS: ${{ needs.mutations.result }}
+          PRIOR: ${{ needs.row.outputs.count }}
           CI_VERSION_STEP_FILE: ${{ runner.temp }}/issue-step
         run: |
-          marker=$(cat .ci-record/marker 2>/dev/null || true)
+          marker="$VERSION $COMMIT $PRIOR"
           line=$(bin/ci-version-retry.sh "$VERSION" "$COMMIT" "$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker" "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS")
           for field in $line; do echo "$field" >> "$GITHUB_OUTPUT"; done
           echo "step=$(head -n 1 "$CI_VERSION_STEP_FILE")" >> "$GITHUB_OUTPUT"
           count=${line##*count=}
-          # Discard restored links before writing any file in this workspace.
-          rm -rf .ci-record
           mkdir -p .ci-record
           printf '%s %s %s\n' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
 
