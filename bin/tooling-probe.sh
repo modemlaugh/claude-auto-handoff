@@ -1540,6 +1540,7 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 # line's tool, the cleanup's scope, a stranger's config only, the session's
 # config, and the lists it reads.
 'bin/canary-lib.sh@@test-release-install-check.sh@@HOME=$(quoted "$HOME")@@ @@release check: the default config follows the server home'
+'bin/canary-lib.sh@@test-release-install-check.sh@@HOME=$(quoted "$HOME")@@HOME=$HOME@@release check: the home passed to the session is not quoted, so a home with a space, a quote or a dollar sign breaks the session'"'"'s command'
 'bin/release-install-check.sh@@test-release-install-check.sh@@[ -z "${CLAUDE_CONFIG_DIR:-}" ] || printf -v prefix@@printf -v prefix@@release check: the default cleanup hint sets a config prefix'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@where = os.environ.get('"'"'PRIVACY_GATE_HOME'"'"') or git_config('"'"'privacy-gate.home'"'"')@@where = os.environ.get('"'"'PRIVACY_GATE_HOME'"'"') or git_config('"'"'privacy-gate.home'"'"'); where or sys.exit(0)@@the gate: text without a home is accepted'
 'bin/canary-lib.sh@@test-release-install-check.sh@@stop_if_prompted; echo "$pane" |grep -Eq '"'"'esc to interrupt|Compacting'"'"'@@pane=$(tmux capture-pane -p -t "$session"); echo "$pane" |grep -Eq '"'"'esc to interrupt|Compacting'"'"'@@wait_idle: a prompt while it waits is not seen, and the next line is typed into it'
