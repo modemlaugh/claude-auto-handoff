@@ -112,8 +112,10 @@ version=$(claude --version 2>/dev/null |awk '{print $1}')
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then
     say "KEEP=1: left the session $session, the install, the store and $WORK; remove them with:"
-    printf '  cd %q && CLAUDE_CONFIG_DIR=%q claude plugin uninstall %s --scope project && CLAUDE_CONFIG_DIR=%q claude plugin marketplace remove %s --scope project && rm -f %q\n' \
-      "$proj" "$CONFIG" "$PLUGIN" "$CONFIG" "$MARKET" "$STORE"
+    local prefix=""
+    [ -z "${CLAUDE_CONFIG_DIR:-}" ] || printf -v prefix 'CLAUDE_CONFIG_DIR=%q ' "$CONFIG"
+    printf '  cd %q && %sclaude plugin uninstall %s --scope project && %sclaude plugin marketplace remove %s --scope project && rm -f %q\n' \
+      "$proj" "$prefix" "$PLUGIN" "$prefix" "$MARKET" "$STORE"
     return
   fi
   tmux kill-session -t "$session" 2>/dev/null

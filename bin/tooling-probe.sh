@@ -1539,6 +1539,9 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 # the keys and waits, the trust dialog and the transcript folder, the first
 # line's tool, the cleanup's scope, a stranger's config only, the session's
 # config, and the lists it reads.
+'bin/canary-lib.sh@@test-release-install-check.sh@@HOME=$(quoted "$HOME")@@ @@release check: the default config follows the server home'
+'bin/release-install-check.sh@@test-release-install-check.sh@@[ -z "${CLAUDE_CONFIG_DIR:-}" ] || printf -v prefix@@printf -v prefix@@release check: the default cleanup hint sets a config prefix'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@where = os.environ.get('"'"'PRIVACY_GATE_HOME'"'"') or git_config('"'"'privacy-gate.home'"'"')@@where = os.environ.get('"'"'PRIVACY_GATE_HOME'"'"') or git_config('"'"'privacy-gate.home'"'"'); where or sys.exit(0)@@the gate: text without a home is accepted'
 'bin/canary-lib.sh@@test-release-install-check.sh@@stop_if_prompted; echo "$pane" |grep -Eq '"'"'esc to interrupt|Compacting'"'"'@@pane=$(tmux capture-pane -p -t "$session"); echo "$pane" |grep -Eq '"'"'esc to interrupt|Compacting'"'"'@@wait_idle: a prompt while it waits is not seen, and the next line is typed into it'
 'bin/release-install-check.sh@@test-release-install-check.sh@@send "/auto-handoff off"@@tmux send-keys -t "$session" -l "/auto-handoff off"; tmux send-keys -t "$session" Enter@@release check: a line sent with a bare tmux send-keys, no look first, is typed into a prompt'
 'bin/release-install-check.sh@@test-release-install-check.sh@@    stop_if_prompted; t=$(transcript)@@    t=$(transcript)@@release check: a prompt while it waits for an answer is seen only once the wait runs out'

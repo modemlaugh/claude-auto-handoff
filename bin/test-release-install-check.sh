@@ -74,11 +74,11 @@ shown() {
     awk -v c="$clock" -v f="$(cat "$s/prompt-from")" 'BEGIN { exit !(c >= f) }'
 }
 # the session's config: the one its command sets, else claude code's
-# default under HOME (the stub's HOME is the case's own).
+# default under the home passed to the session.
 session_config() {
   local c
   c=$(cat "$s/session-config" 2>/dev/null)
-  printf '%s' "${c:-$HOME/.claude}"
+  printf '%s' "${c:-$(cat "$s/session-home")/.claude}"
 }
 row() {
   local t
@@ -93,7 +93,8 @@ case "${1:-}" in
     # folder. only what the command itself sets before claude reaches the
     # session.
     cmd=${!#}
-    CLAUDE_CONFIG_DIR="$s/server-config" sh -c "${cmd%%claude --*}printenv CLAUDE_CONFIG_DIR" >"$s/session-config" || :
+    HOME="$s/server-home" CLAUDE_CONFIG_DIR="$s/server-config" sh -c "${cmd%%claude --*}printenv CLAUDE_CONFIG_DIR" >"$s/session-config" || :
+    HOME="$s/server-home" sh -c "${cmd%%claude --*}printenv HOME" >"$s/session-home"
     while [ $# -gt 0 ]; do
       if [ "$1" = -c ]; then printf '%s' "$2" >"$s/dir"; fi
       shift
@@ -279,6 +280,14 @@ if grep -qF "CLAUDE_CONFIG_DIR=$WORK/keep.config claude plugin uninstall auto-ha
   echo "PASS: keep (the install and the store stay, and the hint names the config and the store)"
 else
   echo "FAIL: keep: $(grep -A1 'KEEP=1' "$WORK/keep.out" |tr '\n' '|')"; fails=$((fails + 1))
+fi
+run keep-default ready keep default-config; expect keep-default $? 0 'PASS on Claude Code 9.9.9'
+if ! grep -qF 'CLAUDE_CONFIG_DIR=' "$WORK/keep-default.out" &&
+  grep -qF 'claude plugin uninstall auto-handoff@claude-auto-handoff --scope project' "$WORK/keep-default.out" &&
+  grep -qF 'claude plugin marketplace remove claude-auto-handoff --scope project' "$WORK/keep-default.out"; then
+  echo "PASS: keep-default hint preserves the unset config"
+else
+  echo "FAIL: keep-default hint preserves the unset config"; fails=$((fails + 1))
 fi
 run ready ready; expect ready $? 0 'PASS on Claude Code 9.9.9'
 if [ "$(tr '\n' '|' <"$WORK/ready.state/keys")" = "${want#Down|Enter|}" ]; then echo "PASS: with no trust dialog, no key before the first line"; else echo "FAIL: the keys with no dialog: $(tr '\n' '|' <"$WORK/ready.state/keys")"; fails=$((fails + 1)); fi
