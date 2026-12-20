@@ -591,10 +591,11 @@ describe("the message that claude's handoff was cancelled, while the session end
   })
 })
 
-// A fresh module's successful arm writes the session binding without moving
-// the old copy's module variables. Keep the old continuation running here:
-// acrossReload drops it. This models that shared-state effect, not the
-// host's unloading or delivery of the fresh copy's handoff.
+// A fresh module's successful arm writes the session binding, then its
+// handoff, without moving the old copy's module variables. Keep the old
+// continuation running here: acrossReload drops it. This models that
+// shared-state effect, not the host's unloading or delivery of the fresh
+// copy's handoff.
 describe('a cancellation waiting across a reload', () => {
   for (const window of ['rules', 'setting'] as const) {
     for (const path of ['timer', 'turn end'] as const) {
@@ -607,6 +608,7 @@ describe('a cancellation waiting across a reload', () => {
         if (path === 'timer') await refuse($)
         const turnId = await begin($)
         expect((await arm($)).deny).toBeUndefined()
+        const newer = { ...kept.state.get('auto-handoff/pending/').value, turnId: 'fresh-copy-turn' }
         if (path === 'timer') {
           await end($, turnId)
           await flush($)
@@ -622,6 +624,8 @@ describe('a cancellation waiting across a reload', () => {
         const key = 'auto-handoff/cancelBinding/'
         const version = kept.state.get(key)?.version ?? 0
         kept.state.set(key, { value: null, version: version + 1 })
+        const handoff = kept.state.get('auto-handoff/pending/')?.version ?? 0
+        kept.state.set('auto-handoff/pending/', { value: newer, version: handoff + 1 })
         const sent = seen.submits.length
         await plain($, window === 'rules' ? 'check-answer' : 'store-answer')
         await flush($)
