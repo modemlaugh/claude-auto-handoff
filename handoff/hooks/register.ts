@@ -5045,14 +5045,26 @@ async function crossIfIdle($: EngineInterface) {
 // not (null): that message would start a turn with the operator away. the
 // rules are read here, at the cancel, not at the arm: a rule that denies the
 // handoff tool set since the arm refuses the operator's /handoff too, and
-// the message then says so (CANCELLED_DENIED).
+// the message then says so (CANCELLED_DENIED). that read asks the
+// permission system, whose plugin hooks may answer late; meanwhile the
+// operator's /handoff can arm, cross and finish a newer handoff. a write of
+// the arm since the read began (its version moved: a newer arm, or a reset
+// of the state) means the cancelled handoff is no longer the last one, and
+// its message, which says to keep working, would come after that newer one,
+// so it is not sent (null).
 async function cancelOwn($: EngineInterface, held: PendingHandoff): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
     return null
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
-  if ((await offRefused($)) === 'deny') return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
+  const { version: before } = await $.state.get(pending)
+  const refused = await offRefused($)
+  if ((await $.state.get(pending)).version !== before) {
+    log($, 'the message that the handoff was cancelled is not sent: the arm changed while the rules were read.')
+    return null
+  }
+  if (refused === 'deny') return { kind: 'message', text: CANCELLED_DENIED, what: 'the message that the handoff was cancelled', fill: null }
   return { kind: 'message', text: CANCELLED, what: 'the message that the handoff was cancelled', fill: null }
 }
 

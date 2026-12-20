@@ -182,8 +182,11 @@ sentences() {
 # the lines of stdin that match every pattern, in turn: a Perl regular
 # expression matched in any letter case. one written "+<regex>" must match
 # where no negation stands among the four words before it in its clause (a
-# clause ends at , ; : or a bracket). one written "!<regex>" must not match.
-# exits 1 when no line matches.
+# clause ends at , ; : or a bracket); when its last group is named "own" and
+# ends the pattern, the text that group matched must also stand with no such
+# negation before it ("every handoff of yours, not theirs" names theirs only
+# to leave it out). one written "!<regex>" must not match. exits 1 when no
+# line matches.
 grep_all() { # <pattern>...
   perl -e '
     my @p = map { my $k = s/^\+// ? 1 : s/^!// ? 2 : 0; [$k, qr/$_/i] } @ARGV;
@@ -201,7 +204,8 @@ grep_all() { # <pattern>...
       return $l =~ $r unless $kind == 1;
       while ($l =~ /$r/g) {
         my $s = $-[0];
-        return 1 unless negated_before($l, $s);
+        my $own = defined $+{own} ? $+[0] - length($+{own}) : undef;
+        return 1 unless negated_before($l, $s) || (defined $own && negated_before($l, $own));
         pos($l) = $s + 1;
       }
       return 0;
@@ -352,9 +356,11 @@ OWN_NOTE="\\b(this|the)\\s+session\\x27?s\\s+own\\b|\\byour\\s+own\\s+(note|plan
 DENY_RULE='\bpermission\s+rule\b[^.]*\bden(y|ies)\b|\bdeny\s+rule\b'
 # every handoff, the operator's own named after it: as the skill speaks to
 # Claude ("theirs"), and as the README speaks to the operator ("yours").
-# read with "+": "not every handoff, theirs" says no such thing.
-OPERATORS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(the\\s+operator\\x27?s|theirs|their\\s+own)\\b"
-YOURS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(yours|your\\s+own)\\b"
+# read with "+": "not every handoff, theirs" says no such thing, and nor
+# does "every handoff of your own, not theirs": the ownership word is the
+# group "own", which must stand with no negation before it too.
+OPERATORS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(?<own>the\\s+operator\\x27?s|theirs|their\\s+own)\\b"
+YOURS_TOO="\\b(every|each|any|all)\\b(\\s+\\S+){0,4}?\\s+handoffs?\\b[^.]*\\b(?<own>yours|your\\s+own)\\b"
 # the operator sent to type /handoff ("+": "do not tell them to type" is
 # none), and the word that they can still type it.
 TYPE_HANDOFF='\btyp(e|es|ed|ing)\b[^.]{0,30}/handoff\b'

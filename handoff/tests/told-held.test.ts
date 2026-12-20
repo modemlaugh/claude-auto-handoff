@@ -11,7 +11,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { Options, Seen } from './harness'
-import { CONTEXT, EARLIER, HOLD, LONG_LIMIT, OPERATOR, TELL, arm, begin, command, end, flush, handoffTurnText, note, offElsewhere, session, settle, switchLine, typed, use } from './harness'
+import { CONTEXT, EARLIER, HOLD, IN_FLIGHT, LONG_LIMIT, OPERATOR, PRESENTATION, TELL, arm, begin, command, drain, end, flush, handoffTurnText, note, offElsewhere, refusals, refuse, session, settle, switchLine, typed, use } from './harness'
 
 // the sentences of a text, and the clauses of each: a clause ends at , ; or :
 // (as told-cap.test.ts reads them).
@@ -306,5 +306,173 @@ describe("with auto-handoff off, the texts that name the operator's /handoff, un
   test('under a rule that asks, turning auto-handoff off and the status are the ones with no rule', { timeoutMs: LONG_LIMIT }, async ($, on) => {
     await session($, on, { check: 'ask-rule' })
     expect(await offAnswers($)).toEqual({ flipped: `Auto-handoff is now OFF for this project: ${OFF_MEANS}.`, status: `Auto-handoff is OFF: ${OFF_MEANS}.` })
+  })
+})
+
+// claude's own handoff, armed with no rule on the handoff tool, held over
+// (input won the crossing at its turn end: a compaction refused as a turn
+// in flight), and found off when the hold timer fires (another session of
+// the project turned auto-handoff off) after `rule` was set: the message
+// that tells claude it was cancelled, from the hold timer's path, which
+// reads the rules at the cancel as the turn end's does.
+async function cancelledAtTimer($: Engine, on: Parameters<typeof session>[1], rule: Options['check']): Promise<string> {
+  const options: Options = {}
+  const seen = await session($, on, options)
+  await refuse($)
+  const turnId = await begin($)
+  expect((await arm($)).deny).toBeUndefined()
+  await end($, turnId)
+  await flush($)
+  expect({ refusals: refusals(seen), submits: seen.submits }).toEqual({ refusals: 1, submits: [] })
+  options.check = rule
+  offElsewhere(seen)
+  await seen.clock.advance(HOLD)
+  await settle($, () => seen.submits.length > 0)
+  expect({ compacts: seen.compacts, submits: seen.submits.length }).toEqual({ compacts: [], submits: 1 })
+  return seen.submits[0] ?? ''
+}
+// what the switch's off state means to the operator under a rule that
+// denies the handoff tool: the rule stops every handoff, theirs too.
+const OFF_DENIED_MEANS =
+  "Claude does not hand off on its own, and a permission rule denies the handoff tool, which stops every handoff while it is set, yours too"
+
+describe("with auto-handoff off, the message that claude's handoff was cancelled from the hold timer, and the switch's answers, under a rule on the handoff tool", () => {
+  test("under a rule that denies the handoff tool, set after claude armed, the message that its handoff held over was cancelled when the hold timer fired says what the deny's held text says", { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await cancelledAtTimer($, on, 'deny')).toBe(`Your handoff was cancelled: auto-handoff is off for this project. ${DENY_HELD}`)
+  })
+
+  test("with no rule, the message that claude's handoff held over was cancelled when the hold timer fired is as before: the operator can type /handoff", { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await cancelledAtTimer($, on, undefined)).toBe(CANCELLED)
+  })
+
+  test('under a rule that asks, set after claude armed, the message that its handoff held over was cancelled when the hold timer fired is the one with no rule', { plugins: [IN_FLIGHT], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    expect(await cancelledAtTimer($, on, 'ask-rule')).toBe(CANCELLED)
+  })
+
+  test("under a rule that denies the handoff tool, turning auto-handoff off and the status give the deny's off text word for word", { plugins: [DENY_HANDOFF], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    await session($, on)
+    expect(await offAnswers($)).toEqual({ flipped: `Auto-handoff is now OFF for this project: ${OFF_DENIED_MEANS}.`, status: `Auto-handoff is OFF: ${OFF_DENIED_MEANS}.` })
+  })
+})
+
+// the permission system's answer for the handoff tool, late: once
+// /check-late arms it, the next query on that tool waits until
+// /check-answer, as a plugin's tool.check hook that answers late makes it
+// wait; every other query answers at once. a plugin runs in a scope of its
+// own, so it is armed and released by commands.
+const CHECK_LATE: Plugin = {
+  name: 'check-late',
+  tier: 'prepend',
+  register(on) {
+    let isArmed = false
+    let answer: (() => void) | null = null
+    on('command.run', { command: 'check-late' }, () => {
+      isArmed = true
+      return { text: '' }
+    })
+    // a round trip that reads no rule, while a query may be armed.
+    on('command.run', { command: 'check-pump' }, () => ({ text: '' }))
+    on('command.run', { command: 'check-answer' }, () => {
+      answer?.()
+      answer = null
+      return { text: '' }
+    })
+    on('tool.check', { tool: 'mcp__auto-handoff__handoff' }, async ($, e, next) => {
+      if (!isArmed) return next(e)
+      isArmed = false
+      await $.ui.log('check-late: a query waits')
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return next(e)
+    })
+  },
+}
+// above the mod, at the next main turn end once /turn-end-early arms it: it
+// settles at once, as at Esc, and the engine goes on while the mod's hook
+// beneath it still runs.
+const SETTLES_FIRST: Plugin = {
+  name: 'settles-first',
+  tier: 'prepend',
+  register(on) {
+    let isArmed = false
+    on('command.run', { command: 'turn-end-early' }, () => {
+      isArmed = true
+      return { text: '' }
+    })
+    on('turn.complete', (_$, e, next) => {
+      if (!isArmed || e.agentId !== undefined) return next(e)
+      isArmed = false
+      void next(e).catch(() => undefined)
+      return { text: e.answer }
+    })
+  },
+}
+function plain($: Engine, word: string) {
+  return $.command.run({ command: word, args: '', origin: OPERATOR, presentation: PRESENTATION })
+}
+const WAITS = 'check-late: a query waits'
+// round trips that read no rule, until the late query is waiting: the
+// mod's hooks reach it on their own time, and a status would make the
+// query itself.
+async function untilWaiting($: Engine, seen: Seen) {
+  for (let i = 0; i < 200 && !seen.logs.includes(WAITS); i++) await plain($, 'check-pump')
+  if (!seen.logs.includes(WAITS)) throw new Error('the late query never came')
+}
+// the operator's /handoff compact while auto-handoff is off: it arms,
+// crosses at its turn end, and its continuation is submitted.
+async function operatorHandsOff($: Engine, seen: Seen) {
+  await typed($, OPERATOR, 'compact')
+  const turnId = await begin($, handoffTurnText('compact'))
+  expect((await arm($)).deny).toBeUndefined()
+  await end($, turnId)
+  await flush($)
+  expect(seen.compacts.length).toBe(1)
+}
+
+describe("the message that claude's handoff was cancelled, while the rules it reads answer late", () => {
+  test("from the hold timer: a newer handoff of the operator's, armed and crossed meanwhile, is not followed by the old cancellation", { plugins: [IN_FLIGHT, CHECK_LATE], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const seen = await session($, on)
+    await refuse($)
+    const turnId = await begin($)
+    expect((await arm($)).deny).toBeUndefined()
+    await end($, turnId)
+    await flush($)
+    expect({ refusals: refusals(seen), submits: seen.submits }).toEqual({ refusals: 1, submits: [] })
+    offElsewhere(seen)
+    await plain($, 'check-late')
+    await seen.clock.advance(HOLD)
+    await untilWaiting($, seen)
+    await operatorHandsOff($, seen)
+    const sent = seen.submits.length
+    expect(sent).toBeGreaterThan(0)
+    await plain($, 'check-answer')
+    await flush($)
+    await drain(seen)
+    await flush($)
+    expect(seen.submits.slice(sent).filter(text => text.startsWith('Your handoff was cancelled'))).toEqual([])
+    // the late answer came, and the cancel saw the newer arm.
+    expect(seen.logs.some(line => line.startsWith('the message that the handoff was cancelled is not sent'))).toBe(true)
+  })
+
+  test("from a turn end the engine went on without: a newer handoff of the operator's, armed and crossed meanwhile, is not followed by the old cancellation", { plugins: [SETTLES_FIRST, CHECK_LATE], timeoutMs: LONG_LIMIT }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    expect((await arm($)).deny).toBeUndefined()
+    offElsewhere(seen)
+    await plain($, 'turn-end-early')
+    await plain($, 'check-late')
+    await end($, turnId)
+    await untilWaiting($, seen)
+    await operatorHandsOff($, seen)
+    const sent = seen.submits.length
+    expect(sent).toBeGreaterThan(0)
+    await plain($, 'check-answer')
+    await flush($)
+    await drain(seen)
+    await flush($)
+    expect(seen.submits.slice(sent).filter(text => text.startsWith('Your handoff was cancelled'))).toEqual([])
+    // the late answer came, and the cancel saw the newer arm.
+    expect(seen.logs.some(line => line.startsWith('the message that the handoff was cancelled is not sent'))).toBe(true)
   })
 })
