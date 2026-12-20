@@ -159,6 +159,67 @@ update_has 'update: migration verifies external source' "$(printf '%s\n' "$UPDAT
 # shellcheck disable=SC2016 # the backquotes are literal Markdown.
 update_has 'update: final check uses stable' "$UPDATE_MARKET" 'newest version in the fetched `stable` changelog'
 
+# the rules themselves, not only their words. A plugin installs from
+# `stable`, and a clone's working copy can be on `main`, whose changelog
+# can name a version no release carries yet.
+# reads_stable <name> <text> <git prefix>: the text names no working copy's
+# CHANGELOG.md (a path that ends in /CHANGELOG.md, in its prose or its
+# code), and among its pieces of code a fetch of `stable` by <git prefix>
+# comes before the read of the fetched changelog by the same prefix.
+reads_stable() {
+  local pieces f s
+  need "$1" "$2" || return
+  if printf '%s\n' "$2" | flat | grep -q '/CHANGELOG\.md'; then
+    fail "$1" "reads a working copy's changelog, which can be main's: $(printf '%s\n' "$2" | flat | grep -o '[^ ]*/CHANGELOG\.md[^ ]*' | head -n 1)"
+    return
+  fi
+  pieces=$(printf '%s\n' "$2" | code)
+  f=$(printf '%s\n' "$pieces" | grep -nF -- "$3 fetch " | grep -E 'origin stable$' | head -n 1 | cut -d: -f1)
+  s=$(printf '%s\n' "$pieces" | grep -nxF -- "$3 show FETCH_HEAD:CHANGELOG.md" | head -n 1 | cut -d: -f1)
+  if [ -z "$f" ] || [ -z "$s" ]; then fail "$1" "no fetch of stable with '$3' followed by its read of FETCH_HEAD:CHANGELOG.md"
+  elif [ "$f" -lt "$s" ]; then pass "$1"
+  else fail "$1" "reads FETCH_HEAD:CHANGELOG.md before it fetches stable"; fi
+}
+MARKET_CLONE='git -C ~/.claude/plugins/marketplaces/claude-auto-handoff'
+reads_stable 'install: the check reads the changelog from stable' \
+  "$(section '##' 'Install' <"$INSTALL_MD" | section '###' 'Marketplace install' | item 1)" "$MARKET_CLONE"
+reads_stable 'update: marketplace step 3 reads the changelog from stable' "$(printf '%s\n' "$UPDATE_MARKET" | item 3)" "$MARKET_CLONE"
+reads_stable 'update: link reads the changelog from stable' "$UPDATE_LINK" 'git -C <clone>'
+# the link update's step 1 names one branch that may go on: `stable`. Each
+# code span in its "must print" sentence is a branch that may.
+p='update: link step 1 lets only stable go on'
+s=$(printf '%s\n' "$UPDATE_LINK" | item 1 | flat | grep -o 'must print [^.]*\.' | head -n 1)
+if need "$p" "$s"; then
+  # shellcheck disable=SC2016 # the backquotes are the Markdown's, not a command.
+  b=$(printf '%s\n' "$s" | grep -o '`[^`]*`' | tr '\n' ' ')
+  # shellcheck disable=SC2016 # the backquotes are the Markdown's, not a command.
+  if [ "$b" = '`stable` ' ]; then pass "$p"; else fail "$p" "lets these branches go on, not only stable: $b"; fi
+fi
+# the reinstall uninstalls first: an install over the old declaration would
+# keep it, and the uninstall after it would remove the new install.
+p='update: reinstall uninstalls before it installs'
+s=$(printf '%s\n' "$UPDATE_MARKET" | item 4 | fenced)
+u=$(printf '%s\n' "$s" | grep -nxF 'claude plugin uninstall auto-handoff@claude-auto-handoff --scope <scope>' | head -n 1 | cut -d: -f1)
+i=$(printf '%s\n' "$s" | grep -nxF 'claude plugin install auto-handoff@claude-auto-handoff --scope <scope>' | head -n 1 | cut -d: -f1)
+if [ -z "$u" ] || [ -z "$i" ]; then fail "$p" "the rule found no uninstall line and install line in step 4's blocks"
+elif [ "$u" -lt "$i" ]; then pass "$p"
+else fail "$p" "the install line comes before the uninstall line"; fi
+# the reinstall's failure path: the paragraph of step 4 that covers an
+# install that failed after the uninstall says how to restore the plugin
+# (the install line again, then step 1's read) and, at the project scope,
+# that the shared settings file lacks the entry until then.
+p='update: reinstall failure says how to restore the plugin'
+s=$(printf '%s\n' "$UPDATE_MARKET" | item 4 | prose | awk '!NF {if (b ~ /uninstall succeeded/) exit; b = ""; next} {b = b " " $0} END {if (b ~ /uninstall succeeded/) print b}' | flat)
+if need "$p" "$s"; then
+  miss=""
+  # shellcheck disable=SC2016 # the backquotes are the Markdown's, not a command.
+  for w in 'run `claude plugin install auto-handoff@claude-auto-handoff --scope <scope>` again' "step 1's \`jq\` command" \
+    'At `project` scope' 'shared `.claude/settings.json`' 'lacks the entry'; do
+    case "$s" in *"$w"*) ;; *) miss="$miss [$w]" ;; esac
+  done
+  if [ -z "$miss" ]; then pass "$p"; else fail "$p" "the failure path lacks:$miss"; fi
+fi
+
 # --- each hand-off to a new session names where the guide is. A session
 # started in another folder finds a file of that folder by the bare name.
 p='hand-off: INSTALL.md "Load the plugin and check it runs", step 1'
