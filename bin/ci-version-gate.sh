@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ci-version-gate — decides whether the new Claude Code version workflow runs
-# its macOS job for a version. the workflow acts only on a version with no
-# passing run yet, and not again on a version that failed on this commit.
+# its check jobs (Linux, macOS and the mutation shards) for a version. the
+# workflow acts only on a version with no passing run yet, and not again on a
+# version that failed on this commit.
 # the workflow keeps that record in two Actions cache entries and passes the
 # two lookups' cache-hit outputs, each in quotes so that an empty output
 # stays an argument. it prints one line, "check <reason>" or "skip <reason>",

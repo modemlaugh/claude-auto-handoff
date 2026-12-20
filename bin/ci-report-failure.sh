@@ -4,8 +4,12 @@
 # title is "Claude Code <version>: <failed step> fails". it opens none when an
 # open issue already holds exactly that title, so a failure that stays
 # (the next version, or a fix still to come) is reported once.
+# an empty version stands for a version that is not known (the lookup that
+# finds it failed): it is written "unknown", so a lookup that keeps failing
+# keeps one title, and so one open issue.
 #
 # usage: bin/ci-report-failure.sh <version> <failed step> <run url>
+#   the version may be an empty argument; the other two may not.
 #   the workflow builds the run url as
 #   $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID, and
 #   quotes the failed step: a name such as "shell-suites (<list entry>)"
@@ -13,8 +17,8 @@
 # env:   GITHUB_REPOSITORY (owner/name; GitHub sets it in every step),
 #        GH_TOKEN (gh reads it).
 # exit:  0 = an issue was opened, or an open one holds the title; 2 = a
-#        missing or empty argument, a fourth argument, or an unset or empty
-#        GITHUB_REPOSITORY, before any gh call; 1 = gh failed.
+#        missing argument, an empty step or run url, a fourth argument, or an
+#        unset or empty GITHUB_REPOSITORY, before any gh call; 1 = gh failed.
 #
 # the script keeps to bash 3.2, the bash that macOS ships.
 
@@ -30,7 +34,8 @@ usage() {
 version=$1
 step=$2
 run_url=$3
-[ -n "$version" ] && [ -n "$step" ] && [ -n "$run_url" ] || usage "an argument is empty"
+[ -n "$step" ] && [ -n "$run_url" ] || usage "the step or the run url is empty"
+version=${version:-unknown}
 [ -n "${GITHUB_REPOSITORY:-}" ] || usage "GITHUB_REPOSITORY is not set"
 
 title="Claude Code $version: $step fails"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests for bin/ci-version-gate.sh, the gate that decides whether the new
-# Claude Code version workflow runs its macOS job. the script prints one line,
+# Claude Code version workflow runs its check jobs. the script prints one line,
 # "check <reason>" or "skip <reason>", and exits 0; it exits 2 on a bad
 # version, a missing argument or an unknown flag. the script runs as
 # "$BASH" <script>, so a /bin/bash run of this suite tests it under bash 3.2
