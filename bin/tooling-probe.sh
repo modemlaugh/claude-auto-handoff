@@ -1495,7 +1495,7 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$3" = failure ]; then@@elif [ "$3" = failure ] && [ "$1" = success ]; then@@a macos failure beside a missing answer loses its step'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  '"'"''"'"'|*[!0-9]*) exit 2 ;;@@  '"'"''"'"') exit 2 ;;@@nondecimal retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#limit}" -le 9 ] || exit 2@@:@@unbounded retry limits are accepted'
-'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@    '"'"''"'"'|*[!0-9]*) ;;@@    '"'"''"'"') ;;@@cache expressions enter arithmetic'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@      *[!0-9]*) ;;@@      -) ;;@@cache expressions enter arithmetic'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#old_count}" -le 9 ]@@true@@unbounded cached counts enter arithmetic'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@count=$((10#$old_count))@@count=$((old_count))@@cached counts use octal'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@report=false record=true@@report=true record=true@@early no-answer opens an issue'
@@ -1605,6 +1605,62 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ $# -eq 4 ] || exit 2@@:@@a prior count with a wrong argument count is accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@if [ "${1:-}" = --prior ]; then@@if false; then@@the row job cannot read its count'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@printf '"'"'count=%s\n'"'"' "$count"@@printf '"'"'count=%s\n'"'"' 0@@the row job always passes on zero'
+# a fault of the row job does not start the count again, and the report job
+# reports and saves on the script's decisions alone.
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@      '"'"''"'"') nocount=true ;;@@      '"'"''"'"') ;;@@a run whose row job gave no count saves a row, so the count starts again'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  if [ "$nocount" = true ]; then save=false; fi@@  :@@a run with no answer and no count from the row job saves its row'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@record=true save=true@@record=true save=false@@a verdict saves no reset, and a counted run saves no count'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@"$save" "$count"@@true "$count"@@the save field always says to save'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  if [ "$nocount" = true ]; then save=false; fi@@  save=false@@a run with no answer saves no row even with a count'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@    needs: which
+    if: needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count:@@    needs: [which, check, macos, mutations]
+    if: needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count:@@the row job waits for the check jobs, so a check job with no answer skips it and the count starts again'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@    if: needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count:@@    if: needs.which.outputs.action == '"'"'check'"'"' && github.event_name == '"'"'schedule'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count:@@the row job is skipped on a run by hand, so a forced run has no count'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Read the row
+        id: prior@@      - name: Read the row
+        if: hashFiles('"'"'.ci-record/marker'"'"') != '"'"''"'"'
+        id: prior@@the row job gives no count when no row matched, so the count never starts'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Decide and write the row
+        id: decide@@      - name: Decide and write the row
+        if: needs.row.result == '"'"'success'"'"'
+        id: decide@@a failed check job is not reported when the row job gave no answer'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Decide and write the row
+        id: decide@@      - name: Decide and write the row
+        if: needs.verdict.outputs.result != '"'"''"'"'
+        id: decide@@a failed check job is not reported when the verdict job gave no answer'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@        if: steps.decide.outputs.save == '"'"'true'"'"'
+@@@@the row is saved when the row job gave no count, so the count starts again'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@        if: steps.decide.outputs.save == '"'"'true'"'"'@@        if: needs.row.result == '"'"'success'"'"'@@the row is saved on the answer of the row job, not on the decision of the script'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          persist-credentials: false
+
+      # the marker is built@@          persist-credentials: false
+        if: needs.verdict.result == '"'"'success'"'"'
+
+      # the marker is built@@the report job checks out only after a verdict, so a failed check job beside no verdict is not reported'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@ && needs.report.outputs.record == '"'"'true'"'"'@@ && needs.report.outputs.record == '"'"'true'"'"' && needs.verdict.result == '"'"'success'"'"'@@a reported failure saves no record, so the schedule reports it again'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@if: always() && needs.which.outputs.action == '"'"'check'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # job-level@@if: always() && needs.which.outputs.action == '"'"'check'"'"' && needs.check.result != '"'"'cancelled'"'"'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # job-level@@the report job is skipped when the checks job was cancelled'
 # the version gate (bin/ci-version-gate.sh), by its suite: each guard.
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif false; then@@a recorded pass no longer skips the run'
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif [ -n "$passed" ]; then@@any non-empty pass lookup (false too) counts as a hit'

@@ -30,13 +30,14 @@
 # not verified, and its restore can write any file of the runner, so no job
 # that may write issues unpacks one: the row job, whose token only reads,
 # restores the row and passes on only its count, and the report job checks
-# that count again. when the row job gives no count, the run counts as if no
-# row matched, and a failed job still reports at once. without the
-# failure key, that version would run the checks again every 6 hours with
-# nothing changed, and be reported again; a new commit on main gives a new key,
-# so a fix gets its check. a failure that is
-# not the version's own (a network error while the tools install, say) is run
-# again by hand, with force. an evicted entry only means one more run.
+# that count again. when the row job gives no count, a run with no answer
+# saves no row, so the next run goes on from the last saved row and this run
+# is not counted; a verdict still saves its reset, and a failed job still
+# reports at once. without the failure key, that version would run the
+# checks again every 6 hours with nothing changed, and be reported again; a
+# new commit on main gives a new key, so a fix gets its check. a failure that
+# is not the version's own (a network error while the tools install, say) is
+# run again by hand, with force. an evicted entry only means one more run.
 #
 # every cache lookup and save names the same path and runs on ubuntu-latest:
 # the cache matches an entry only when the path and the runner's compression
@@ -162,11 +163,13 @@ jobs:
   # the latest row. a cache entry is not verified, and its restore unpacks
   # whatever the entry's writer put in it, anywhere on the runner, so it runs
   # here, with the workflow's token, which only reads, and never in a job that
-  # may write issues. only the count leaves this job, as one to nine decimal
-  # digits (or 0 when no row matches); the report job checks it again, so a
-  # writer that replaces this job's code reaches the report job only through
-  # the count, which it could set by writing the row. the key is unique to
-  # the run, the prefix finds the row before it.
+  # may write issues. its only output is the count, as one to nine decimal
+  # digits (or 0 when no row matches), and the report job checks it again. a
+  # writer that replaces this job's code holds what a check job of the run
+  # holds, the run's cache and artifacts: it can set the count, and it can add
+  # to the mutation results that the verdict reads, as a check job can. it
+  # waits only for which, so that a check job with no answer does not skip it.
+  # the key is unique to the run, the prefix finds the row before it.
   row:
     needs: which
     if: needs.which.outputs.action == 'check'
@@ -420,10 +423,11 @@ jobs:
   # none: a failed job reports at once, a run with no answer only on the
   # limit. the count so far comes from the row job, and the new row is saved
   # here, so no job but this one has to answer for a failed check to be
-  # reported. when the row job gave no count, the run counts as if no row
-  # matched: the count starts again at this run. this job restores no cache
-  # entry. always() lets the job run even when an upstream job failed, was
-  # cancelled or could not get a runner.
+  # reported. when the row job gave no count, the script says to save no row
+  # for a run with no answer, so the count goes on from the last saved row
+  # and this run is not counted. this job restores no cache entry, and its
+  # steps run on the script's decisions alone. always() lets the job run even
+  # when an upstream job failed, was cancelled or could not get a runner.
   report:
     needs: [which, row, check, macos, mutations, verdict]
     if: always() && needs.which.outputs.action == 'check'
@@ -468,6 +472,7 @@ jobs:
           printf '%s %s %s\n' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
 
       - name: Save the row
+        if: steps.decide.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-record/marker

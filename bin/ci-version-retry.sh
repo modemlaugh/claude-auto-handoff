@@ -5,26 +5,32 @@
 #    or: ci-version-retry.sh --prior <version> <commit> <marker>
 # marker is "version commit count", or empty on a miss.
 # --prior prints count=<n>: the count that the marker holds for this version
-# and commit, or 0. the job that unpacks the cached marker runs it, and only
-# that count leaves the job; the report job builds its marker from it, so the
-# count is checked again there.
+# and commit, or 0. the job that unpacks the cached marker runs it, and that
+# count is the job's only output; the report job builds its marker from it, so
+# the count is checked again there.
 # a verdict resets the row; unique cache keys let later runs replace that state.
 # a run with no answer (a result that is not success or failure, or the step
 # no-verdict) counts; its eighth in a row (the limit) reports and records.
 # when the verdict job left no result and the job results come too, the
 # result is read from them with no mutation summary: a failed job is a real
 # failure that reports at once, and anything else is no answer.
-# output: report=<true|false> record=<true|false> count=<n>. when
+# a marker with this run's version and commit and no count means the row job
+# gave no answer; a run with no answer then saves no row, so the next run goes
+# on from the last saved row, and this run is not counted.
+# output: report=<true|false> record=<true|false> save=<true|false> count=<n>,
+# where save says whether the report job saves the row. when
 # CI_VERSION_STEP_FILE names a file, the step that the issue names goes there.
 set -u
 # only bounded decimal data may enter arithmetic; cache writers are untrusted.
 count=0
+nocount=false
 prior() {
   local version=$1 commit=$2 old_version old_commit old_count
   read -r old_version old_commit old_count <<< "$3"
   if [ "$old_version" = "$version" ] && [ "$old_commit" = "$commit" ]; then
     case "$old_count" in
-      ''|*[!0-9]*) ;;
+      '') nocount=true ;;
+      *[!0-9]*) ;;
       *)
         if [ "${#old_count}" -le 9 ]; then
           count=$((10#$old_count))
@@ -51,10 +57,11 @@ esac
 [ "${#limit}" -le 9 ] || exit 2
 limit=$((10#$limit))
 prior "$version" "$commit" "$marker"
-report=false record=true
+report=false record=true save=true
 if [ "$result" != success ] && [ "$step" = no-verdict ]; then
   count=$((count + 1))
   record=false
+  if [ "$nocount" = true ]; then save=false; fi
   if [ "$count" -ge "$limit" ]; then
     report=true record=true
   fi
@@ -65,4 +72,4 @@ fi
 if [ -n "${CI_VERSION_STEP_FILE:-}" ]; then
   printf '%s\n' "${step:-no-verdict}" > "$CI_VERSION_STEP_FILE" || exit 2
 fi
-printf 'report=%s record=%s count=%s\n' "$report" "$record" "$count"
+printf 'report=%s record=%s save=%s count=%s\n' "$report" "$record" "$save" "$count"

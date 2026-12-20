@@ -85,9 +85,9 @@ that follows an eighth whose report failed). The count is scoped to version
 and commit; a verdict resets it. Cached counts accept at most nine decimal
 digits, with leading zeros read as decimal; malformed counts restart at zero.
 The cached row is unpacked only in a job whose token only reads, never in a
-job that may write issues; only its count reaches the report job, which
-checks it again, and when that job gives no count the run counts as if no
-row matched. A successful report records a failure for that version and commit, so the schedule skips it until a new commit or
+job that may write issues; the report job gets only its count from that
+job, and checks it again. When that job gives no count, a run with no answer
+saves no row, so the next run goes on from the last saved row. A successful report records a failure for that version and commit, so the schedule skips it until a new commit or
 a manual run with `force`; a pass is recorded per version.
 A run whose first job cannot find or look up the version opens one issue
 titled for the step "version lookup" (the version reads "unknown" when it has

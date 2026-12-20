@@ -430,7 +430,8 @@ when a check job fails (the pricing check's setup or fetch error, exit 2,
 fails its job and opens none), or on the eighth consecutive run with no
 answer and no failed job for the same version and commit, and on each later
 such run (a forced one, or one after an eighth whose report failed). Earlier
-no-answer runs save only the count and retry on the schedule. A verdict
+no-answer runs save only the count (none when the job that reads it gives
+no answer) and retry on the schedule. A verdict
 resets the count. A failed check job reports at once, even when the verdict
 job or a later job gives no answer. The exact version runs the
 everyday checks on Linux except shellcheck, twelve Linux mutation shards,
@@ -1089,9 +1090,15 @@ The `report` job builds its marker from its own version and commit and that
 count, and the retry script accepts the count again only as one to nine
 decimal digits before arithmetic, reading leading zeros as decimal; invalid
 counts restart at zero, and no field is evaluated as shell code. A writer
-that replaces the `row` job's code reaches the `report` job only through
-that count, which it could set by writing the row. When the `row` job gives no count, the run counts as if no
-row matched, and a failed check job still reports at once. Job outputs reach
+that replaces the `row` job's code holds what a check job of the run holds:
+a token that only reads, and the run's cache and artifacts. It can hand the
+`report` job a count, which that job checks again as above, and it can add
+to the artifacts that the `verdict` job reads as the mutation shards'
+results, which can make a run fail; a check job of the run can do both
+already. When the `row` job gives no count, a run with no answer saves no
+row, so the next run goes on from the last saved row and this run is not
+counted; a verdict still saves its reset, and a failed check job still
+reports at once. Job outputs reach
 commands through quoted environment variables, and the scripts that the
 issue-writing jobs run are the checkout's.
 No workflow runs the canaries or the evals:
@@ -1101,7 +1108,7 @@ document checks and shellcheck, on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
 Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
-Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own and passes on only its count, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
+Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own, passes on only its count and waits only for the `which` job, that the `report` job opens the issue and saves the row on the retry script's decision alone, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
 
 #### Release branch source
 

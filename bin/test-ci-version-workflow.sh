@@ -3,11 +3,13 @@
 # and the report. these checks read the workflow's text: the row's restore
 # prefix, its two keys and the marker must agree, the row must not be saved
 # under a record's key, and the report and the record must take their
-# decisions from the script. a failed check job must still reach the report
-# when the verdict job or the row job leaves no answer. a cache entry is not
-# verified, and its restore can write any file of the runner, so no job that
-# may write issues unpacks one: the row is restored in a job whose token only
-# reads, and only its count, checked again, reaches the report job.
+# decisions from the script, with no other condition on the steps that
+# report and save. a failed check job must still reach the report when the
+# verdict job or the row job leaves no answer, and the row job must run
+# whatever the check jobs do. a cache entry is not verified, and its restore
+# can write any file of the runner, so no job that may write issues unpacks
+# one: the row is restored in a job whose token only reads, whose only
+# output is its count, and the report job checks that count again.
 # shellcheck disable=SC2016  # the texts searched are the workflow's own, with
 # ${{ ... }} and $VAR in them: single quotes keep them literal.
 set -u
@@ -50,6 +52,11 @@ stepof() {
 # field <text> <name>: the value after "name:" on its first line in the text.
 field() {
   printf '%s\n' "$1" | sed -n "s/^ *$2: *//p" | head -n 1
+}
+# jobkey <job text> <name>: the value of the job's own key of that name (not
+# a step's), or nothing.
+jobkey() {
+  printf '%s\n' "$1" | sed -n "s/^    $2: *//p" | head -n 1
 }
 # lineof <text> <literal>: the number of the first line of the text that
 # holds the literal, or nothing.
@@ -145,8 +152,10 @@ rneeds=$(field "$report" needs)
 for need in which row check macos mutations verdict; do
   check "the report job waits for $need" grep -qE "(\\[| )$need(,|\\])" <<< "$rneeds"
 done
-rif=$(field "$report" if)
+rif=$(jobkey "$report" if)
 check 'the report job runs whatever an earlier job did' grep -qF 'always()' <<< "$rif"
+check 'the report job runs on the which action alone, after any earlier job' \
+  test "$rif" = "always() && needs.which.outputs.action == 'check'"
 rest=${rif//needs.which.outputs.action/}
 check 'the report job does not wait on another job answering' test "${rest#*outputs.}" = "$rest"
 check 'the report job is not tied to the verdict job' test "${rif#*verdict}" = "$rif"
@@ -162,6 +171,26 @@ check 'the script gets every job result' \
 check 'the script writes the step for the issue' grep -qF 'CI_VERSION_STEP_FILE' <<< "$decide"
 check 'the marker the script reads is the count of the row job, for this run' \
   grep -qF 'marker="$VERSION $COMMIT $PRIOR"' <<< "$decide"
+
+# whether a failure is reported and whether the row is saved is the script's
+# decision alone: the decide step runs whatever another job answered, the
+# row is saved on the script's save field and nothing else, and the only
+# other step condition of the report job is the issue's.
+check 'the decide step runs whatever another job answered' test -z "$(field "$decide" if)"
+check 'the row is saved on the decision of the script alone' \
+  test "$(field "$save" if)" = "steps.decide.outputs.save == 'true'"
+check 'the report job has no other step condition' \
+  test "$(printf '%s\n' "$report" | grep -c '^        if:')" = 2
+check 'the row job has no step condition' test -z "$(printf '%s\n' "$row" | grep '^        if:')"
+# the row job must run whatever the check jobs do: if it waited for them, a
+# check job that gave no answer would skip it, and every run with no answer
+# would have no count.
+check 'the row job waits only for the which job' test "$(jobkey "$row" needs)" = which
+check 'the row job runs on the which action alone' \
+  test "$(jobkey "$row" if)" = "needs.which.outputs.action == 'check'"
+check 'the record is saved on the report job and its decision alone' \
+  test "$(jobkey "$record" if)" = "always() && needs.which.outputs.action == 'check' && needs.report.result == 'success' && needs.report.outputs.record == 'true'"
+check 'the record job has no step condition' test -z "$(printf '%s\n' "$record" | grep '^        if:')"
 
 # a cache entry is not verified and its restore can write any file of the
 # runner, so no job that may write issues unpacks one (a lookup-only restore
