@@ -591,6 +591,50 @@ describe("the message that claude's handoff was cancelled, while the session end
   })
 })
 
+// A fresh module's successful arm writes the session binding without moving
+// the old copy's module variables. Keep the old continuation running here:
+// acrossReload drops it. This models that shared-state effect, not the
+// host's unloading or delivery of the fresh copy's handoff.
+describe('a cancellation waiting across a reload', () => {
+  for (const window of ['rules', 'setting'] as const) {
+    for (const path of ['timer', 'turn end'] as const) {
+      test(`${path}: a fresh copy arms during the ${window} read`, {
+        plugins: [path === 'timer' ? IN_FLIGHT : SETTLES_FIRST, window === 'rules' ? CHECK_LATE : STORE_LATE],
+        timeoutMs: LONG_LIMIT,
+      }, async ($, on) => {
+        const kept = { state: new Map(), files: new Map(), store: new Map(), now: null }
+        const seen = await session($, on, { kept })
+        if (path === 'timer') await refuse($)
+        const turnId = await begin($)
+        expect((await arm($)).deny).toBeUndefined()
+        if (path === 'timer') {
+          await end($, turnId)
+          await flush($)
+          expect(refusals(seen)).toBe(1)
+        }
+        offElsewhere(seen)
+        if (path === 'turn end') await plain($, 'turn-end-early')
+        await plain($, window === 'rules' ? 'check-late' : 'store-late', window === 'rules' ? '' : '1')
+        if (path === 'timer') await seen.clock.advance(HOLD)
+        else await end($, turnId)
+        if (window === 'rules') await untilWaiting($, seen)
+        else await untilReadWaits($, seen)
+        const key = 'auto-handoff/cancelBinding/'
+        const version = kept.state.get(key)?.version ?? 0
+        kept.state.set(key, { value: null, version: version + 1 })
+        const sent = seen.submits.length
+        await plain($, window === 'rules' ? 'check-answer' : 'store-answer')
+        await flush($)
+        await drain(seen)
+        await flush($)
+        expect(seen.submits.slice(sent).filter(text => text.startsWith('Your handoff was cancelled'))).toEqual([])
+        expect(kept.state.get('auto-handoff/message/')?.value ?? null).toBeNull()
+        expect(seen.logs.some(line => line.startsWith('the message that the handoff was cancelled is not sent'))).toBe(true)
+      })
+    }
+  }
+})
+
 // what the default's answers add under a rule that denies the handoff tool:
 // the default speaks of other projects, whose rules may differ, so the
 // qualification holds wherever such a rule is set.

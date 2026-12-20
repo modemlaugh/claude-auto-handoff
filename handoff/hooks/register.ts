@@ -133,6 +133,8 @@ import {
 const TOOL = 'mcp__auto-handoff__handoff'
 const CONTEXT_TOOL = 'mcp__auto-handoff__context'
 const pending = { plugin: 'auto-handoff', key: 'pending' } as const
+// Only its version matters: arms and session ends invalidate waiting cancels.
+const cancelBinding = { plugin: 'auto-handoff', key: 'cancelBinding' } as const
 const grant = { plugin: 'auto-handoff', key: 'grant' } as const
 const turn = { plugin: 'auto-handoff', key: 'turn' } as const
 const failures = { plugin: 'auto-handoff', key: 'failures' } as const
@@ -348,15 +350,6 @@ let isTurnEnding = false
 // own number, so only its own end acts on the record: a turn end the engine
 // went on without, whose hook returns late, leaves a later one's record.
 let turnEndsBegun = 0
-// the handoffs armed since the module loaded, and the ends of a session
-// (which reset its state), counted: a cancel message for claude's handoff
-// binds to the count at the moment that handoff was taken to cancel, and is
-// not sent once the count moved (cancelOwn). a module variable, as entering
-// is, not session state: the cancel's callers wait on calls whose answers
-// come late (the setting's read, the permission rules), and what another
-// dispatch wrote meanwhile must be seen at once, whatever moment a state
-// read of the waiting dispatch holds.
-let armsMade = 0
 // when the main loop last moved, by the mod's clock: a prompt that starts a
 // turn got through the mod's prompt hook, or a main turn ended; null until
 // the first since the module loaded. a module variable, as entering is: a
@@ -2836,7 +2829,7 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
   }
   const { isSet } = await $.state.set(pending, armed, { ifVersion: version })
   if (!isSet) return { deny: 'Another handoff call landed at the same moment. Call it again.' }
-  armsMade += 1
+  await $.state.set(cancelBinding, null)
   const agents = await runningAgents($)
   return {
     result:
@@ -5067,11 +5060,12 @@ async function holdOver($: EngineInterface, held: PendingHandoff, why: string): 
 // record before it is submitted; turn.start ends what is owed.
 async function crossIfIdle($: EngineInterface) {
   holdTimer = null
-  // the arms made as the handoff is read, before the read: a newer arm after
-  // it moves the count, or fails the consume below.
-  const armed = armsMade
-  // a handoff bound to the turn that won waits for that turn's end.
-  const { value: held, version } = await $.state.get(pending)
+  // Read both at the same moment, before the setting or rules can wait.
+  // A handoff bound to the turn that won waits for that turn's end.
+  const [{ value: held, version }, { version: armed }] = await Promise.all([
+    $.state.get(pending),
+    $.state.get(cancelBinding),
+  ])
   if (!held?.isHeldOver || held.turnId !== null) return
   if (!(await $.state.set(pending, null, { ifVersion: version })).isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
@@ -5092,11 +5086,12 @@ async function crossIfIdle($: EngineInterface) {
 // permission system, whose plugin hooks may answer late, and the caller's
 // read of the setting before it may answer late too; meanwhile the
 // operator's /handoff can arm, cross and finish a newer handoff. `armed` is
-// the count of arms (armsMade) when the caller read the handoff it consumed:
-// a count that moved since, a newer arm or the session's end, means the
-// cancelled handoff is no longer the last one, and its message, which says
-// to keep working, would come after that newer one, so it is not sent
-// (null).
+// the version of cancelBinding when the caller read the handoff it consumed.
+// A conditional write checks the live version even if this dispatch's reads
+// hold an older moment (the declarations, on $.state). Session state survives
+// a reload, so an arm in a fresh copy invalidates this old copy's cancel too.
+// Only this separate key is written: no handoff's arm can be refused by the
+// check. After the late reads, a missed write drops the stale letter (null).
 async function cancelOwn($: EngineInterface, held: PendingHandoff, armed: number): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
@@ -5104,7 +5099,7 @@ async function cancelOwn($: EngineInterface, held: PendingHandoff, armed: number
   }
   log($, "cancelled Claude's own handoff: auto-handoff is off.")
   const denied = await isDenied($)
-  if (armsMade !== armed) {
+  if (!(await $.state.set(cancelBinding, null, { ifVersion: armed })).isSet) {
     log($, 'the message that the handoff was cancelled is not sent: a newer handoff was armed, or the session ended, since it was taken to cancel.')
     return null
   }
@@ -5660,9 +5655,11 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   if (e.usage !== undefined && (e.reason === 'answer' || e.reason === 'refusal')) await measure($)
   await writeReading($)
   await settleWatch($, e.turnId, e.reason)
-  // the arms made as the handoff is read, before the read (crossIfIdle).
-  const armed = armsMade
-  const { value: held, version } = await $.state.get(pending)
+  // Bind before the late reads, as in crossIfIdle.
+  const [{ value: held, version }, { version: armed }] = await Promise.all([
+    $.state.get(pending),
+    $.state.get(cancelBinding),
+  ])
   // the outbox's step for this turn end comes first, so a message the lines
   // below hold back waits for the next turn, not for this one's end. every
   // letter this turn end makes is held as the turn end is under way
@@ -5887,9 +5884,8 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
 // value of the state contract (types/index.d.ts) is set here; the test
 // "every value of the state contract is reset" holds this list to it.
 const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
-  // the state below is reset: no cancel message of a handoff of this session
-  // is sent after it (cancelOwn).
-  armsMade += 1
+  // Invalidate cancels already waiting on the setting or rules (cancelOwn).
+  await $.state.set(cancelBinding, null)
   // a clear crossing waits for the clear's SessionStart; any other end drops it.
   if (e.reason !== 'clear') clearing = null
   stopSeen = null
