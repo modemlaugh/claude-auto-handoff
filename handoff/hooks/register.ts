@@ -5109,12 +5109,14 @@ async function crossIfIdle($: EngineInterface) {
 // operator's /handoff can arm, cross and finish a newer handoff. its message,
 // which says to keep working, would then come after that newer one, so it is
 // not sent (null). `bound` is what the caller read as it consumed the
-// handoff (Bound). This copy's session end moves its own count immediately
-// and decides alone. A newer arm must move two signs: pending's version and
-// the binding or this copy's arm count. A late hold-over moves only the first;
-// this handoff's own late arm count moves only the second. Across a reload,
-// a session end moves the binding early but pending only at its reset: an
-// old copy's waiting cancel is not invalidated until both have moved.
+// handoff (Bound); isOvertaken compares it with this copy's counts as they
+// stand after its own awaits. This copy's session end moves its own count
+// before its first await and decides alone. A newer arm must move two signs:
+// pending's version and the binding or this copy's arm count. A late hold-over
+// moves only the first; this handoff's own late arm count moves only the
+// second. Across a reload, a session end moves the binding early but pending
+// only at its reset: an old copy's waiting cancel is not invalidated until
+// both have moved.
 async function cancelOwn($: EngineInterface, held: PendingHandoff, bound: Bound): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
@@ -5149,26 +5151,29 @@ async function bindingVersion($: EngineInterface): Promise<number | null> {
 }
 
 // whether a newer arm or the session's end came since the consume (cancelOwn).
-// After this copy's session end count, the pending handoff: a write with its
-// version from before the consume
-// cannot land (the consume moved it on, and versions only go up), so it
-// changes nothing and refuses no arm, and it answers the version that stands
-// now, live where this dispatch's reads hold an older moment (the
-// declarations, on $.state.set). an arm moves the binding before it publishes
-// its handoff, so a handoff seen moved here has its arm's binding moved too.
-// a refused operation of either is caught: with the probe refused, the count
-// alone decides, as it did before the binding; with the binding refused or
-// unread, the count stands in for the binding.
+// this copy's counts are read where they decide, after the await before them:
+// a session end or an arm of this copy that comes while the probe or the
+// binding check waits is counted. a session end decides alone, after the
+// probe, whose answer cannot show it (the session end resets the pending
+// handoff last); the arm count, read last, moves at a session end too, so it
+// covers the binding check's wait. then the pending handoff: a write with its
+// version from before the consume cannot land (the consume moved it on, and
+// versions only go up), so it changes nothing and refuses no arm, and it
+// answers the version that stands now, live where this dispatch's reads hold
+// an older moment (the declarations, on $.state.set). an arm moves the binding
+// before it publishes its handoff, so a handoff seen moved here has its arm's
+// binding moved too. a refused operation of either is caught: with the probe
+// refused, the count alone decides, as it did before the binding; with the
+// binding refused or unread, the count stands in for the binding.
 async function isOvertaken($: EngineInterface, bound: Bound): Promise<boolean> {
-  if (sessionEnds !== bound.ended) return true
-  const armsMoved = armsMade !== bound.made
   let pendingMoved: boolean
   try {
     pendingMoved = (await $.state.set(pending, null, { ifVersion: bound.before })).version !== bound.own
   } catch (error) {
     log($, `could not read the pending handoff's version for the cancel message: ${reason(error)}`)
-    return armsMoved
+    return armsMade !== bound.made
   }
+  if (sessionEnds !== bound.ended) return true
   if (!pendingMoved) return false
   if (bound.binding !== null) {
     try {
@@ -5177,7 +5182,7 @@ async function isOvertaken($: EngineInterface, bound: Bound): Promise<boolean> {
       log($, `could not check the cancel message's binding in the session state: ${reason(error)}`)
     }
   }
-  return armsMoved
+  return armsMade !== bound.made
 }
 
 // the note for the turn that won a turn end, on its first main-thread tool
