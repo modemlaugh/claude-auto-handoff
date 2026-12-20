@@ -177,9 +177,17 @@ decides where to start:
    ```
 
    **Check:** `claude plugin list` lists `auto-handoff@claude-auto-handoff`
-   with the scope you chose, and with the newest version in the
-   marketplace's copy of the changelog
-   (`~/.claude/plugins/marketplaces/claude-auto-handoff/CHANGELOG.md`).
+   with the scope you chose, and with the newest version in the release
+   changelog. The plugin installs from `stable`, while the marketplace's
+   clone can be shallow and fetch only `main`, whose changelog can name a
+   version not released yet: read the changelog from `stable`, as
+   "Update a marketplace install", step 3, does. Run these in order, and
+   stop on either failure with git's error:
+
+   ```
+   git -C ~/.claude/plugins/marketplaces/claude-auto-handoff fetch --depth 1 origin stable
+   git -C ~/.claude/plugins/marketplaces/claude-auto-handoff show FETCH_HEAD:CHANGELOG.md
+   ```
 
 2. Go on with "Load the plugin and check it runs", below. Installed this
    way, the skill's command is named `auto-handoff:handoff`; typing
@@ -932,9 +940,18 @@ plugin and check it runs" passes.
 
    Keep the marketplace and the plugin's records; do not run the Uninstall
    section's cleanup. The reinstall preserves the plugin's records file.
-   On a command failure, stop and give the operator its error; if the
+   On a command failure, stop and give the operator its error. If the
    install failed after the uninstall succeeded, tell them the plugin is
-   now uninstalled. Run step 1's `jq` command again.
+   now uninstalled, and how to restore it: once the cause of the error is
+   fixed, run `claude plugin install auto-handoff@claude-auto-handoff --scope <scope>`
+   again, at the same scope and where the commands above ran, then step
+   1's `jq` command, and go on with this step's check. At `project`
+   scope, also tell them that the uninstall
+   removed the plugin's entry from the project's shared
+   `.claude/settings.json`, which a commit carries to the repository's
+   collaborators, so that file lacks the entry until the install succeeds.
+
+   When both commands succeed, run step 1's `jq` command again.
 
    **Check:** the matching record has `entryDeclarations.sourceIsExternal`
    set to `true`, with no `relativeSource`. If it still has the old

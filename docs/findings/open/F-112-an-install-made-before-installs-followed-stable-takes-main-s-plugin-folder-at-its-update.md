@@ -24,28 +24,37 @@ marketplace's clone of `main`, keeps that source after the entry changed:
 measured on Claude Code 2.1.340 and 2.1.341, its update took `main`'s
 `handoff/` at the next version change on `main`, not `stable`'s. So at its
 update it loads what `main` holds then, which can include work merged after
-the release. A link install is a clone of the repository: the install
-guide's "Update a link install" pulls the clone's own branch, which for a
-clone of this repository is `main`, and running sessions load it at once:
-this part is read from the guide, not measured. The user then runs code
-that has passed the checks of a merge but not a release's.
+the release. A link install is a clone of the repository: its clone's own branch, for
+a clone of this repository `main`, is what running sessions load at once.
+The user then runs code that has passed the checks of a merge but not a
+release's.
 
-The install guide's "Update a marketplace install" does not check which
-source an install was made from, and it reads the versions to expect from
-the marketplace clone's changelog, which follows `main`.
+The install guide's Update now follows `stable`: for a marketplace install
+it fetches `stable` into the marketplace's clone, reads the versions to
+expect from the fetched changelog, and, where the install's record still
+has the earlier entry's `relativeSource`, uninstalls the plugin and
+installs it again at the same scope. For a link install it updates only a
+clone whose branch is `stable`, by a fetch and a pull of `stable`, and
+offers a clone on any other branch, `main` among them, the move to the
+marketplace install. The Install section sends a link install that has
+records straight to that move. What remains is an install that none of
+these has moved: one whose user does not run the Update, the reinstall or
+the move, keeps the source it was made from.
 
 ## Why it is not remediated
 
-Claude Code does not move an install to a changed entry. The changelog
-tells users to uninstall the plugin once and install it again, which moves
-a marketplace install to `stable` and keeps its settings (also measured).
-A check for such an install in the install guide's Update is planned
-before the next release.
+Claude Code does not move an install to a changed entry, and keeps the
+source that an install was made from, so only an action of the user moves
+such an install: a run of the install guide's Update, the changelog's
+instruction to uninstall the plugin and install it again (which moves a
+marketplace install to `stable` and keeps its settings, also measured), or
+the guide's move from a link install. The plugin cannot start any of them.
+Each change on `main` was read in full and passed the full test and
+mutation gate before it merged, which bounds what an install that stays
+behind loads.
 
 ## A sketch of the remediation
 
-In the install guide's Update, read the source that the install was made
-from; for an install made from the earlier entry, uninstall it and install
-it again, and for a link install, move it to the marketplace install. Read
-the versions to expect from `stable`'s changelog, not from the marketplace
-clone's.
+None is left in the plugin's hands: the guide's Update, the changelog's
+reinstall and the guide's move are the remediation, and the risk is
+accepted for an install whose user runs none of them.
