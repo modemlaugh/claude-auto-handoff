@@ -133,8 +133,8 @@ import {
 const TOOL = 'mcp__auto-handoff__handoff'
 const CONTEXT_TOOL = 'mcp__auto-handoff__context'
 const pending = { plugin: 'auto-handoff', key: 'pending' } as const
-// Only its version matters: arms, in any copy of the plugin, and session ends
-// move it, and a cancel waiting on late reads checks it (cancelOwn).
+// Only its version matters: arm attempts, session ends and a landed cancel
+// check move it. Together with pending, it binds a cancel waiting on reads.
 const cancelBinding = { plugin: 'auto-handoff', key: 'cancelBinding' } as const
 const grant = { plugin: 'auto-handoff', key: 'grant' } as const
 const turn = { plugin: 'auto-handoff', key: 'turn' } as const
@@ -358,6 +358,8 @@ let turnEndsBegun = 0
 // waiting dispatch to see another's count at once; a reload starts it over,
 // and the binding in the session state (cancelBinding) holds across one.
 let armsMade = 0
+// A session end decides alone before its first await, even if state is refused.
+let sessionEnds = 0
 // when the main loop last moved, by the mod's clock: a prompt that starts a
 // turn got through the mod's prompt hook, or a main turn ended; null until
 // the first since the module loaded. a module variable, as entering is: a
@@ -5077,10 +5079,10 @@ async function holdOver($: EngineInterface, held: PendingHandoff, why: string): 
 async function crossIfIdle($: EngineInterface) {
   holdTimer = null
   // what a cancel message binds to, before the setting or rules can wait
-  // (cancelOwn): the count, then the handoff, then the binding. outside a
-  // dispatch each read is fresh, so they are read one after the other: an
+  // (cancelOwn): the counts, then the handoff and binding. An
   // arm moves the binding before it publishes its handoff.
   const made = armsMade
+  const ended = sessionEnds
   // a handoff bound to the turn that won waits for that turn's end.
   const { value: held, version } = await $.state.get(pending)
   const binding = await bindingVersion($)
@@ -5088,7 +5090,7 @@ async function crossIfIdle($: EngineInterface) {
   const consumed = await $.state.set(pending, null, { ifVersion: version })
   if (!consumed.isSet) return
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding }))
+    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding, ended }))
     return
   }
   await deliver($, await cross($, held, '', 'timer'))
@@ -5107,11 +5109,12 @@ async function crossIfIdle($: EngineInterface) {
 // operator's /handoff can arm, cross and finish a newer handoff. its message,
 // which says to keep working, would then come after that newer one, so it is
 // not sent (null). `bound` is what the caller read as it consumed the
-// handoff (Bound). a newer arm, in any copy of the plugin, and a session end
-// each move two signs: the pending handoff's version, and the binding or this
-// copy's count. a late hold-over of an earlier handoff moves only the first;
-// this handoff's own arm, whose binding moved before it was published and
-// whose count may come late, only the second. so both must have moved.
+// handoff (Bound). This copy's session end moves its own count immediately
+// and decides alone. A newer arm must move two signs: pending's version and
+// the binding or this copy's arm count. A late hold-over moves only the first;
+// this handoff's own late arm count moves only the second. Across a reload,
+// a session end moves the binding early but pending only at its reset: an
+// old copy's waiting cancel is not invalidated until both have moved.
 async function cancelOwn($: EngineInterface, held: PendingHandoff, bound: Bound): Promise<Letter | null> {
   if (held.isIdle) {
     log($, 'cancelled the idle handoff: auto-handoff is off. Nothing was compacted; with the operator away, Claude is not told.')
@@ -5128,11 +5131,11 @@ async function cancelOwn($: EngineInterface, held: PendingHandoff, bound: Bound)
 }
 
 // what a caller of cancelOwn read as it consumed the handoff: this copy's
-// count of arms and session ends (armsMade), read first; the pending
+// counts of arms and session ends, read first; the pending
 // handoff's version before the consume, and the version the consume's own
 // write left; the binding's version, read after the handoff (null when that
 // read was refused).
-type Bound = { made: number; before: number; own: number; binding: number | null }
+type Bound = { made: number; before: number; own: number; binding: number | null; ended: number }
 
 // the binding's version for a consume; null when another plugin's hook
 // refused the read, and the count stands in for it (isOvertaken).
@@ -5146,7 +5149,8 @@ async function bindingVersion($: EngineInterface): Promise<number | null> {
 }
 
 // whether a newer arm or the session's end came since the consume (cancelOwn).
-// the pending handoff first: a write with its version from before the consume
+// After this copy's session end count, the pending handoff: a write with its
+// version from before the consume
 // cannot land (the consume moved it on, and versions only go up), so it
 // changes nothing and refuses no arm, and it answers the version that stands
 // now, live where this dispatch's reads hold an older moment (the
@@ -5156,6 +5160,7 @@ async function bindingVersion($: EngineInterface): Promise<number | null> {
 // alone decides, as it did before the binding; with the binding refused or
 // unread, the count stands in for the binding.
 async function isOvertaken($: EngineInterface, bound: Bound): Promise<boolean> {
+  if (sessionEnds !== bound.ended) return true
   const armsMoved = armsMade !== bound.made
   let pendingMoved: boolean
   try {
@@ -5726,6 +5731,7 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
   // what a cancel message binds to, before the late reads (crossIfIdle):
   // the count first; inside this dispatch the two reads hold one moment.
   const made = armsMade
+  const ended = sessionEnds
   const [{ value: held, version }, binding] = await Promise.all([$.state.get(pending), bindingVersion($)])
   // the outbox's step for this turn end comes first, so a message the lines
   // below hold back waits for the next turn, not for this one's end. every
@@ -5775,7 +5781,7 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
     return result
   }
   if (held.by === 'claude' && !(await isOn($))) {
-    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding }))
+    await deliver($, await cancelOwn($, held, { made, before: version, own: consumed.version, binding, ended }))
     return result
   }
   // Esc: the operator stopped it, so it is never retried.
@@ -5946,20 +5952,16 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
 }
 
 // the session ends, /clear included: every timer stops and the session's
-// state goes, so no late callback acts in the conversation that follows.
+// state goes. Timers stop before any await; this copy's waiting cancels
+// see the end count immediately, before the pending reset can wait.
 // the gauge has no reading until that conversation's first response. each
 // value of the state contract (types/index.d.ts) is set here; the test
 // "every value of the state contract is reset" holds this list to it.
 const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
-  // the state below is reset: no cancel message of a handoff of this session
-  // is sent after it (cancelOwn). counted first, then the binding, whose
-  // refused write does not stop the reset.
+  // Invalidate this copy's waiting cancels immediately. Stop every timer
+  // before state hooks can wait; a refused binding write leaves the reset going.
+  sessionEnds += 1
   armsMade += 1
-  try {
-    await $.state.set(cancelBinding, null)
-  } catch (error) {
-    log($, `could not move the cancel message's binding in the session state: ${reason(error)}. The reset goes on.`)
-  }
   // a clear crossing waits for the clear's SessionStart; any other end drops it.
   if (e.reason !== 'clear') clearing = null
   stopSeen = null
@@ -5973,9 +5975,14 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   messageTimer = null
   clearTimer = null
   turnEndTimer = null
+  try {
+    await $.state.set(cancelBinding, null)
+  } catch (error) {
+    log($, `could not move the cancel message's binding in the session state: ${reason(error)}. The reset goes on.`)
+  }
   // a continuation still owed goes in the transcript (owedMoment). after the
   // timers stop, so none fires while this waits; before any state is
-  // cleared, because the whole end shares one short time bound.
+  // cleared below, because the whole end shares one short time bound.
   await owedMoment($, { ending: e.reason })
   // a clear crossing carries the run of claude's own handoffs past the
   // clear's reset of the state below (afterClear), from its count as the
