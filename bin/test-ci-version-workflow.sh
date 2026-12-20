@@ -121,4 +121,7 @@ check 'the script gets every job result' \
   grep -qF '"$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker" "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS"' <<< "$decide"
 check 'the script writes the step for the issue' grep -qF 'CI_VERSION_STEP_FILE' <<< "$decide"
 
+# A restored link must not redirect the privileged job's marker write.
+check 'restored paths are removed before the marker is written' \
+  grep -qF 'rm -rf .ci-record' <<< "$decide"
 [ "$fails" -eq 0 ]

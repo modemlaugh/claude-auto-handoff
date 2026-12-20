@@ -82,7 +82,8 @@ when the verdict or a later job gives no answer. Runs with no answer and no
 failed job retry on the schedule; the eighth such run in a row opens a
 `no-verdict` issue, and so does each later one (a run forced by hand, or one
 that follows an eighth whose report failed). The count is scoped to version
-and commit; a verdict resets it. A successful report records a failure for that version and commit, so the schedule skips it until a new commit or
+and commit; a verdict resets it. Cached counts accept at most nine decimal
+digits, with leading zeros read as decimal; malformed counts restart at zero. A successful report records a failure for that version and commit, so the schedule skips it until a new commit or
 a manual run with `force`; a pass is recorded per version.
 A run whose first job cannot find or look up the version opens one issue
 titled for the step "version lookup" (the version reads "unknown" when it has

@@ -1492,6 +1492,13 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$1" = failure ]; then@@if [ "$3" = cancelled ] || [ "$3" = skipped ] || [ -z "$3" ]; then
   echo "failure no-verdict"
 elif [ "$1" = failure ]; then@@missing answer hides a failed step'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$3" = failure ]; then@@elif [ "$3" = failure ] && [ "$1" = success ]; then@@a macos failure beside a missing answer loses its step'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          rm -rf .ci-record@@          :@@restored links redirect the marker write'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  '"'"''"'"'|*[!0-9]*) exit 2 ;;@@  '"'"''"'"') exit 2 ;;@@nondecimal retry limits are accepted'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#limit}" -le 9 ] || exit 2@@:@@unbounded retry limits are accepted'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@    '"'"''"'"'|*[!0-9]*) ;;@@    '"'"''"'"') ;;@@cache expressions enter arithmetic'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#old_count}" -le 9 ]@@true@@unbounded cached counts enter arithmetic'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@count=$((10#$old_count))@@count=$((old_count))@@cached counts use octal'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@report=false record=true@@report=true record=true@@early no-answer opens an issue'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  record=false@@  record=true@@early no-answer blocks the next scheduled check'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$count" -ge "$limit" ]@@[ "$count" -gt "$limit" ]@@eighth no-answer opens no issue'

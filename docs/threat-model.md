@@ -1077,7 +1077,15 @@ that workflow runs only on the schedule and by hand, with the code of the
 branch it runs on, so no pull request's code runs with that token, and what
 reaches the issue is the version, the failed step's name and the run's
 address, handled by CI input handling. No workflow reads a secret, and each
-checkout keeps no credentials. No workflow runs the canaries or the evals:
+checkout keeps no credentials. Same-branch check jobs can write cache rows
+that the issue-writing report job restores. The retry script treats the
+version and commit as comparison data and accepts a cached count only as
+one to nine decimal digits before arithmetic, reading leading zeros as
+decimal. Invalid counts restart at zero. Restored fields are never evaluated
+as shell code. The report job removes restored paths before writing its new
+marker, so restored links cannot redirect that write. Job outputs reach commands through quoted environment
+variables, and the report script remains checkout code.
+No workflow runs the canaries or the evals:
 `bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
 gate, the shell suites, whose canary and eval suites run on stand-ins, the
 document checks and shellcheck, on runners with no login and no API key.

@@ -30,6 +30,23 @@ for status in cancelled skipped '' unknown; do
   expect 'failure mutation-gate' "$status" '' "$status" '' failure failure
   expect 'failure no-verdict' success '' success '' success "$status"
 done
+# each failed job wins beside each other job's missing answer.
+for status in cancelled skipped '' unknown; do
+  for failed in 0 2 4 5; do
+    for missing in 0 2 4 5; do
+      [ "$failed" != "$missing" ] || continue
+      args=(success linux-step success macos-step success success)
+      args[failed]=failure
+      args[missing]=$status
+      case "$failed" in
+        0) want='failure linux-step' ;;
+        2) want='failure macos-step' ;;
+        *) want='failure mutation-gate' ;;
+      esac
+      expect "$want" "${args[@]}"
+    done
+  done
+done
 for count in 0 5 7; do
   args=()
   for ((i=0; i<count; i++)); do args+=(success); done

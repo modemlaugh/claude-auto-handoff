@@ -425,6 +425,8 @@ jobs:
           for field in $line; do echo "$field" >> "$GITHUB_OUTPUT"; done
           echo "step=$(head -n 1 "$CI_VERSION_STEP_FILE")" >> "$GITHUB_OUTPUT"
           count=${line##*count=}
+          # Discard restored links before writing any file in this workspace.
+          rm -rf .ci-record
           mkdir -p .ci-record
           printf '%s %s %s\n' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
 

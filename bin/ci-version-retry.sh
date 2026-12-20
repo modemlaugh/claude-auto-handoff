@@ -18,10 +18,23 @@ if [ -z "$result" ] && [ $# -eq 11 ]; then
   line=$("$(dirname "$0")/ci-version-result.sh" "$7" "$8" "$9" "${10}" "${11}" '') || exit 2
   result=${line%% *} step=${line#* }
 fi
+# Only bounded decimal data may enter arithmetic; cache writers are untrusted.
+case "$limit" in
+  ''|*[!0-9]*) exit 2 ;;
+esac
+[ "${#limit}" -le 9 ] || exit 2
+limit=$((10#$limit))
 count=0
 read -r old_version old_commit old_count <<< "$marker"
 if [ "$old_version" = "$version" ] && [ "$old_commit" = "$commit" ]; then
-  count=${old_count:-0}
+  case "$old_count" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "${#old_count}" -le 9 ]; then
+        count=$((10#$old_count))
+      fi
+      ;;
+  esac
 fi
 report=false record=true
 if [ "$result" != success ] && [ "$step" = no-verdict ]; then

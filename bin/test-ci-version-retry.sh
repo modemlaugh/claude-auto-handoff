@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # exercise retry decisions and the identity carried in the cached marker.
+# shellcheck disable=SC2016 # payloads must remain literal cache data.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fails=0
@@ -40,6 +41,25 @@ expect 'report=true record=true count=0' 1.2.3 abc '' no-verdict 8 '' cancelled 
 expect 'report=false record=false count=6' 1.2.3 abc '' no-verdict 8 '1.2.3 abc 5' success '' success '' success
 expect 'report=false record=false count=6' 1.2.3 abc '' no-verdict 8 '1.2.3 abc 5' cancelled '' success '' success
 expect 'report=false record=false count=1' 1.2.3 abc '' no-verdict 8 '' skipped '' skipped '' skipped
+# direct job results preserve every failed step beside a missing answer.
+for status in cancelled skipped '' unknown; do
+  for failed in 0 2 4; do
+    for missing in 0 2 4; do
+      [ "$failed" != "$missing" ] || continue
+      args=(success linux-step success macos-step success)
+      args[failed]=failure
+      args[missing]=$status
+      expect 'report=true record=true count=0' 1.2.3 abc '' no-verdict 8 '' "${args[@]}"
+    done
+  done
+done
+# malformed cache fields restart the row; leading zeros are decimal.
+for value in 08 0007; do
+  expect "report=true record=true count=$((10#$value+1))" 1.2.3 abc '' no-verdict 8 "1.2.3 abc $value"
+done
+for value in nope -1 1+7 1234567890 'limit[$(echo executed >&2)]'; do
+  expect 'report=false record=false count=1' 1.2.3 abc '' no-verdict 8 "1.2.3 abc $value"
+done
 # a result that the verdict gave is not read again from the job results.
 expect 'report=false record=true count=0' 1.2.3 abc success none 8 '1.2.3 abc 7' failure unit-tests success '' success
 expect 'report=false record=false count=2' 1.2.3 abc failure no-verdict 8 '1.2.3 abc 1' failure unit-tests success '' success
@@ -55,6 +75,16 @@ step_of() {
 }
 stepfile=$(mktemp "${TMPDIR:-/tmp}/ci-version-step.XXXXXX") || exit 1
 trap 'rm -f "$stepfile"' EXIT
+# cache data must never execute, even in an arithmetic array subscript.
+sentinel="$stepfile.executed"
+trap 'rm -f "$stepfile" "$sentinel"' EXIT
+payload='limit[$(touch '"$sentinel"')]'
+expect 'report=false record=false count=1' 1.2.3 abc '' no-verdict 8 "1.2.3 abc $payload"
+if [ -e "$sentinel" ]; then echo 'FAIL cache executed'; fails=$((fails + 1)); fi
+for value in nope '1+7' 1234567890; do
+  bash bin/ci-version-retry.sh 1.2.3 abc '' no-verdict "$value" '' >/dev/null 2>&1
+  if [ "$?" -ne 2 ]; then echo 'FAIL invalid limit'; fails=$((fails + 1)); fi
+done
 step_of 'shell-suites (suites/test-example.sh)' 1.2.3 abc failure 'shell-suites (suites/test-example.sh)' 8 ''
 step_of 'no-verdict' 1.2.3 abc '' no-verdict 8 ''
 step_of 'unit-tests' 1.2.3 abc '' no-verdict 8 '' success '' failure unit-tests success
@@ -63,6 +93,9 @@ step_of 'no-verdict' 1.2.3 abc '' no-verdict 8 '' success '' cancelled '' succes
 step_of 'setup' 1.2.3 abc '' no-verdict 8 '' failure '' success '' success
 bash bin/ci-version-retry.sh >/dev/null 2>&1
 if [ "$?" -ne 2 ]; then fails=$((fails + 1)); fi
+# Valid fields ensure validation cannot hide acceptance of a stray argument.
+bash bin/ci-version-retry.sh 1.2.3 abc success none 8 '' extra >/dev/null 2>&1
+if [ "$?" -ne 2 ]; then echo 'FAIL stray argument'; fails=$((fails + 1)); fi
 for n in 1 5 7 8 10 12; do
   args=()
   for ((i=0; i<n; i++)); do args+=(x); done
