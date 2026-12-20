@@ -417,7 +417,8 @@ check "the reader's findings refuse a text" 1 "it names a private thing" text "$
 printf 'FLAGME\n' | iconv -f UTF-8 -t UTF-16LE >"$txt"
 check "  and on a UTF-16 text: the reader reads it without its NUL bytes" 1 "it names a private thing" text "$txt"
 printf 'a fine body\n' >"$txt"
-check "a text with no gate home is refused, as a setup error" 2 "gate home" env -u PRIVACY_GATE_HOME PRIVACY_GATE_READER="sh $WORK/reader.sh" python3 -I "$GATE" text "$txt"
+# an empty command-scope value overrides every config scope, including worktrees.
+check "a text with no gate home is refused, as a setup error" 2 "gate home" env -u PRIVACY_GATE_HOME -u GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=privacy-gate.home GIT_CONFIG_VALUE_0= PRIVACY_GATE_READER="sh $WORK/reader.sh" python3 -I "$GATE" text "$txt"
 check "a text that cannot be read is refused, as a setup error" 2 "cannot be read" text "$WORK/no-such-file"
 check "a text mode call with no text is a usage error" 2 "usage" text
 

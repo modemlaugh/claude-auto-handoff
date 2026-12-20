@@ -145,9 +145,10 @@ cleanup() { tmux kill-session -t "$session" 2>/dev/null; }
 # waits for its prompt (reach_prompt). where a tmux server runs already, a
 # new session takes the server's environment, not this script's (measured
 # on tmux 3.8), so the command sets CLAUDE_CONFIG_DIR as this run has it, or
-# unsets it: the session uses the config the run reads.
+# unsets it and passes HOME: the session uses the config the run reads.
 open_session() {
-  local env="env -u CLAUDE_CONFIG_DIR"
+  local env
+  env="env -u CLAUDE_CONFIG_DIR HOME=$(quoted "$HOME")"
   [ -z "${CLAUDE_CONFIG_DIR:-}" ] || env="env CLAUDE_CONFIG_DIR=$(quoted "$CLAUDE_CONFIG_DIR")"
   tmux new-session -d -s "$session" -x 220 -y 50 -c "$proj" "$env $1" || exit 2
   reach_prompt
