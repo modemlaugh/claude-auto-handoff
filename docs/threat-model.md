@@ -396,7 +396,7 @@ checks read the change's prose and code.
 Outer trust zones: Candidate change, Other accounts
 Inner trust zone: Check environment
 Entry points: mutation list; test processes; declarations path; document checks
-Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/test-tooling-probe.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-release-install-check.sh`, `bin/test-command-hint.sh`, `bin/test-eval-gh.sh`, `bin/test-skill-gh-writes.sh`, `bin/test-skill-hint.sh`, `bin/test-skill-print-path.sh`, `bin/test-skill-sources.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
+Files: `bin/test-auto-handoff-mutations.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/test-mutation-shard.sh`, `bin/test-tooling-probe.sh`, `bin/mutation-apply.pl`, `bin/mutation-guard.py`, `bin/typecheck.sh`, `bin/docs-check.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `handoff/tests/`, `handoff/types/index.d.ts`, `bin/test-auto-handoff-mutation-scoring-env.sh`, `bin/test-auto-handoff-mutation-scoring.sh`, `bin/test-canary-goal-path.sh`, `bin/test-canary-goal-record.sh`, `bin/test-canary-permission-prompt.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-checks.sh`, `bin/test-ci-report-failure.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-version-workflow.sh`, `bin/test-docs-check.sh`, `bin/test-goal-path-check.sh`, `bin/test-goal-record-check.sh`, `bin/test-install-guide.sh`, `bin/test-release-install-check.sh`, `bin/test-command-hint.sh`, `bin/test-eval-gh.sh`, `bin/test-skill-gh-writes.sh`, `bin/test-skill-hint.sh`, `bin/test-skill-print-path.sh`, `bin/test-skill-sources.sh`, `bin/test-install-move-script.sh`, `bin/test-peer-message-checks.sh`, `bin/test-plugin-eval-env.sh`, `bin/test-plugin-eval.sh`, `bin/test-privacy-gate.sh`, `bin/test-statusline-example.sh`, `bin/test-typecheck.sh`
 
 #### Eval and canary sessions
 
@@ -426,12 +426,19 @@ own tree and its own copy of the workflow, on each push to `main`, and by
 hand. `new-claude-code.yml` runs every six hours and by hand, with the tree
 of the branch it runs on, `main` on the schedule: it checks each new Claude
 Code version that npm lists, and the pricing page, and opens a public issue
-when a check fails or ends with no verdict. The exact version runs the
+when a check job fails (the pricing check's setup or fetch error, exit 2,
+fails its job and opens none), or on the eighth consecutive run with no
+answer and no failed job for the same version and commit, and on each later
+such run (a forced one, or one after an eighth whose report failed). Earlier
+no-answer runs save only the count (none when the job that reads it gives
+no answer) and retry on the schedule. A verdict
+resets the count. A failed check job reports at once, even when the verdict
+job or a later job gives no answer. The exact version runs the
 everyday checks on Linux except shellcheck, twelve Linux mutation shards,
 and a short macOS install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. The aggregate requires every job
-and complete shard coverage; cancelled, skipped or absent results report
-`no-verdict`. A failure record is saved only after the issue report succeeds,
+and complete shard coverage; a failed job names its step ahead of cancelled,
+skipped or absent results, which otherwise give `no-verdict`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a
 failed report. A run whose version lookup fails opens one issue, for the
 step `version lookup`, and saves no record. Pull requests, npm's version list and the pricing page
@@ -446,7 +453,7 @@ there, as the other jobs run the tree's own suites.
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: pull request runs; version lists; pricing page; failure reports
-Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
 
 #### Status line
 
@@ -689,7 +696,7 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the two jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
+| T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the three jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
 | T-41 | A network response or report field produces a misleading version check or failure issue. | Content that Claude reads | Tampering | low: Published content | low | mitigated: CI input handling validates versions used for checks and passes report values as quoted data rather than shell code; only the page publisher or an out-of-scope party on the network path can write the text. | CI input handling | none |
 | T-42 | A candidate check or network request consumes unbounded runner resources. | A contributor's pull request | Denial of service | medium: Check machine | low | mitigated: Workflow job deadlines and fetch limits bound each run, and a run on an outside contributor's pull request starts only after the maintainer approves it. | CI input handling; Pull request run limits | none |
 | T-61 | A contributor's pull request changes the workflow or the check scripts that its own run uses, since a pull request's run takes both from the pull request's tree, so that its checks pass without checking the change. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: Candidate review has the maintainer read the whole change, its workflows and check scripts included, before a check runs on it and before it merges, so a passing run is not what admits the change. | Candidate review | none |
@@ -1071,14 +1078,37 @@ that workflow runs only on the schedule and by hand, with the code of the
 branch it runs on, so no pull request's code runs with that token, and what
 reaches the issue is the version, the failed step's name and the run's
 address, handled by CI input handling. No workflow reads a secret, and each
-checkout keeps no credentials. No workflow runs the canaries or the evals:
+checkout keeps no credentials. Same-branch check jobs can write cache rows.
+A cache entry is not verified, and its restore unpacks whatever its writer
+put in it, anywhere on the runner, so no job that may write issues unpacks
+one: in `new-claude-code.yml` the row of no-answer runs is restored only in
+the `row` job, whose token only reads, and the `report`, `report-lookup` and
+`prices` jobs restore no cache entry (the `report` job only saves the row it
+wrote itself). Only the row's count leaves the `row` job, as one to nine
+decimal digits, or zero when no row matches the run's version and commit.
+The `report` job builds its marker from its own version and commit and that
+count, and the retry script accepts the count again only as one to nine
+decimal digits before arithmetic, reading leading zeros as decimal; invalid
+counts restart at zero, and no field is evaluated as shell code. A writer
+that replaces the `row` job's code holds what a check job of the run holds:
+a token that only reads, and the run's cache and artifacts. It can hand the
+`report` job a count, which that job checks again as above, and it can add
+to the artifacts that the `verdict` job reads as the mutation shards'
+results, which can make a run fail; a check job of the run can do both
+already. When the `row` job gives no count, a run with no answer saves no
+row, so the next run goes on from the last saved row and this run is not
+counted; a verdict still saves its reset, and a failed check job still
+reports at once. Job outputs reach
+commands through quoted environment variables, and the scripts that the
+issue-writing jobs run are the checkout's.
+No workflow runs the canaries or the evals:
 `bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
 gate, the shell suites, whose canary and eval suites run on stand-ins, the
 document checks and shellcheck, on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
-Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
-Checked by: nothing: no suite reads the workflows' events, permissions or secrets; a change to them is read in review (Candidate review)
+Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
+Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own, passes on only its count and waits only for the `which` job, that the `report` job opens the issue and saves the row on the retry script's decision alone, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
 
 #### Release branch source
 
@@ -1099,8 +1129,8 @@ Checked by: a live measurement on Claude Code 2.1.340 and 2.1.341: a fresh insta
 
 The CI scripts validate version arguments, put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax.
 
-Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
-Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
+Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
+Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-version-workflow.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
 
 #### Status data validation
 

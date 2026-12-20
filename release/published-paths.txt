@@ -74,7 +74,10 @@ bin/ci-checks.sh
 bin/test-ci-checks.sh
 .github/workflows/checks.yml
 bin/ci-version-result.sh
+bin/ci-version-retry.sh
 bin/test-ci-version-result.sh
+bin/test-ci-version-retry.sh
+bin/test-ci-version-workflow.sh
 bin/ci-version-gate.sh
 bin/test-ci-version-gate.sh
 bin/ci-report-failure.sh

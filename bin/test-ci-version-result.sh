@@ -20,12 +20,32 @@ expect 'failure unit-tests' success '' failure unit-tests success success
 expect 'failure setup' success '' failure '' success success
 expect 'failure mutation-gate' success '' success '' failure success
 expect 'failure mutation-gate' success '' success '' success failure
-# every missing result, including an unexpected value, takes precedence.
+# a failed job takes precedence over every missing result.
 for status in cancelled skipped '' unknown; do
   expect 'failure no-verdict' "$status" '' success '' success success
-  expect 'failure no-verdict' failure validate "$status" '' success success
-  expect 'failure no-verdict' success '' success '' "$status" failure
+  expect 'failure validate' failure validate "$status" '' success success
+  expect 'failure mutation-gate' success '' success '' "$status" failure
+  expect 'failure mutation-gate' "$status" '' success '' failure success
+  expect 'failure mutation-gate' success '' "$status" '' failure success
+  expect 'failure mutation-gate' "$status" '' "$status" '' failure failure
   expect 'failure no-verdict' success '' success '' success "$status"
+done
+# each failed job wins beside each other job's missing answer.
+for status in cancelled skipped '' unknown; do
+  for failed in 0 2 4 5; do
+    for missing in 0 2 4 5; do
+      [ "$failed" != "$missing" ] || continue
+      args=(success linux-step success macos-step success success)
+      args[failed]=failure
+      args[missing]=$status
+      case "$failed" in
+        0) want='failure linux-step' ;;
+        2) want='failure macos-step' ;;
+        *) want='failure mutation-gate' ;;
+      esac
+      expect "$want" "${args[@]}"
+    done
+  done
 done
 for count in 0 5 7; do
   args=()
