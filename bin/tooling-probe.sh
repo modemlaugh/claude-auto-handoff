@@ -1489,6 +1489,19 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || [ "$6" = failure ]; then@@elif [ "$5" = failure ]; then@@missing mutation coverage is ignored'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo '"'"'failure mutation-gate'"'"'@@echo '"'"'failure setup'"'"'@@mutation failures have the wrong step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo '"'"'success none'"'"'@@echo '"'"'failure no-verdict'"'"'@@a complete pass is rejected'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$1" = failure ]; then@@if [ "$3" = cancelled ] || [ "$3" = skipped ] || [ -z "$3" ]; then
+  echo "failure no-verdict"
+elif [ "$1" = failure ]; then@@missing answer hides a failed step'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@report=false record=true@@report=true record=true@@early no-answer opens an issue'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  record=false@@  record=true@@early no-answer blocks the next scheduled check'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$count" -ge "$limit" ]@@[ "$count" -gt "$limit" ]@@eighth no-answer opens no issue'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$old_version" = "$version" ]@@true@@versions share a count'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$old_commit" = "$commit" ]@@true@@commits share a count'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  count=$((count + 1))@@  count=1@@forced runs do not count on'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  count=0@@  count=7@@a verdict does not reset the row'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$result" != success ] && [ "$step" = no-verdict ]@@[ "$result" != success ]@@real failures wait for the retry limit'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@if [ "$result" != success ]; then report=true; fi@@if true; then report=true; fi@@a pass opens an issue'
+'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ $# -eq 6 ] ||@@true ||@@wrong retry argument count is accepted'
 # the version gate (bin/ci-version-gate.sh), by its suite: each guard.
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif false; then@@a recorded pass no longer skips the run'
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif [ -n "$passed" ]; then@@any non-empty pass lookup (false too) counts as a hit'

@@ -20,11 +20,11 @@ expect 'failure unit-tests' success '' failure unit-tests success success
 expect 'failure setup' success '' failure '' success success
 expect 'failure mutation-gate' success '' success '' failure success
 expect 'failure mutation-gate' success '' success '' success failure
-# every missing result, including an unexpected value, takes precedence.
+# a failed job takes precedence over every missing result.
 for status in cancelled skipped '' unknown; do
   expect 'failure no-verdict' "$status" '' success '' success success
-  expect 'failure no-verdict' failure validate "$status" '' success success
-  expect 'failure no-verdict' success '' success '' "$status" failure
+  expect 'failure validate' failure validate "$status" '' success success
+  expect 'failure mutation-gate' success '' success '' "$status" failure
   expect 'failure no-verdict' success '' success '' success "$status"
 done
 for count in 0 5 7; do

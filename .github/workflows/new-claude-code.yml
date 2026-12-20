@@ -4,7 +4,9 @@
 # for the everyday checks and twelve mutation shards, and on macOS for a
 # short install, validation and unit-test check, plus shellcheck. the aggregate
 # requires every job and every shard result. a failure opens one public issue naming the
-# version and step; cancelled, skipped or absent results use no-verdict. a run
+# version and failed step, ahead of any missing answer. only the eighth
+# consecutive no-answer run reports no-verdict; earlier tries save no failure
+# record and retry on the schedule. a run
 # whose first job fails to find or look up the version opens one issue too,
 # for the step "version lookup", with the version "unknown" when it has none;
 # the same title keeps a lookup that keeps failing to one open issue. it
@@ -16,8 +18,12 @@
 #
 # the record of what ran is the Actions cache, one entry per version: the
 # key ci-passed-<version> after a pass, and ci-failed-<version>-<commit> after
-# a failure or no verdict. without the failure key, that version would run the
-# checks again every 6 hours with nothing changed, and be reported again; a new
+# a failure or the eighth no-answer run. row state is scoped to version and
+# commit under ci-noanswer-<version>-<commit>-<run>-<attempt>; unique suffixes
+# avoid immutable cache collisions. the latest entry supplies the count. a
+# verdict saves zero; a forced run after eight counts on. without the failure
+# key, that version would run the checks again every 6 hours with nothing
+# changed, and be reported again; a new
 # commit on main gives a new key, so a fix gets its check. a failure that is
 # not the version's own (a network error while the tools install, say) is run
 # again by hand, with force. an evicted entry only means one more run.
@@ -53,6 +59,9 @@ permissions:
 concurrency:
   group: new-claude-code-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  NOANSWER_LIMIT: 8
 
 jobs:
   # which version, and whether it needs a run.
@@ -357,11 +366,52 @@ jobs:
           RESULT: ${{ steps.verdict.outputs.result }}
         run: test "$RESULT" = success
 
+  # restore the latest row state before deciding whether to report or record.
+  retry:
+    needs: [which, verdict]
+    if: always() && needs.which.outputs.action == 'check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      report: ${{ steps.decide.outputs.report }}
+      record: ${{ steps.decide.outputs.record }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the row
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-
+      - name: Decide and write the row
+        id: decide
+        env:
+          VERSION: ${{ needs.which.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          RESULT: ${{ needs.verdict.outputs.result }}
+          STEP: ${{ needs.verdict.outputs.step || 'no-verdict' }}
+        run: |
+          marker=$(cat .ci-record/marker 2>/dev/null || true)
+          line=$(bin/ci-version-retry.sh "$VERSION" "$COMMIT" "$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker")
+          for field in $line; do echo "$field" >> "$GITHUB_OUTPUT"; done
+          count=${line##*count=}
+          mkdir -p .ci-record
+          printf '%s %s %s\n' "$VERSION" "$COMMIT" "$count" > .ci-record/marker
+      - name: Save the row
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-record/marker
+          key: ci-noanswer-${{ needs.which.outputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   # what ran, for the next run's lookup. the job has no checkout: the marker
   # is written here, and the cache saves it.
   record:
-    needs: [which, verdict, report]
-    if: always() && needs.which.outputs.action == 'check' && (needs.verdict.result == 'success' || needs.report.result == 'success')
+    needs: [which, verdict, retry, report]
+    if: always() && needs.which.outputs.action == 'check' && needs.retry.outputs.record == 'true' && (needs.verdict.result == 'success' || needs.report.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -381,8 +431,8 @@ jobs:
   # report failed checks and absent verdicts. always() lets the job run even
   # when an upstream job failed, was cancelled or could not get a runner.
   report:
-    needs: [which, verdict]
-    if: always() && needs.which.outputs.action == 'check' && needs.verdict.result != 'success'
+    needs: [which, verdict, retry]
+    if: always() && needs.which.outputs.action == 'check' && needs.retry.outputs.report == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # job-level permissions replace the top-level ones, so contents: read is

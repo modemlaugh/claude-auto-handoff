@@ -76,9 +76,11 @@ Claude Code version every six hours or by hand. Everyday checks run on
 Linux except shellcheck, the mutation gate runs in twelve Linux shards, and
 macOS runs a short install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. An aggregate requires every job and
-complete mutation coverage. Failed checks and checks with no verdict open
-one issue per version and failed step. A successful report records a failure
-for that version and commit, so the schedule skips it until a new commit or
+complete mutation coverage. Failed jobs open one issue per version and
+failed step, ahead of missing answers. Runs with no answer and no failed job retry on the schedule; the
+eighth consecutive run opens a `no-verdict` issue. The count is scoped to
+version and commit; a verdict resets it, and a forced run after eight counts
+on. A successful report records a failure for that version and commit, so the schedule skips it until a new commit or
 a manual run with `force`; a pass is recorded per version.
 A run whose first job cannot find or look up the version opens one issue
 titled for the step "version lookup" (the version reads "unknown" when it has
