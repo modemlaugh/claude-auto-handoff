@@ -15,7 +15,9 @@
 # name with spaces and parentheses reaches the title and the body whole; gh
 # failing, on the list and on the create: exit non-zero and no create after a
 # failed list; a missing or empty argument, a fourth argument, and
-# GITHUB_REPOSITORY unset or empty: exit 2 and no gh call at all.
+# GITHUB_REPOSITORY unset or empty: exit 2 and no gh call at all. an empty
+# version is no usage error: it stands for a version that is not known, and
+# is written "unknown" (the lookup that finds the version failed).
 #
 # GITHUB_REPOSITORY is set in every step on GitHub's runners, where the
 # checks run this suite, so the suite unsets it and sets it only on the
@@ -172,6 +174,23 @@ log_has 'the step with spaces and parentheses is in the body whole' "$step"
 run "Claude Code 2.1.3: $step fails" '' "$repo" 2.1.3 "$step" "$url"
 calls_is 'an open issue with that title (spaces and parentheses): no create' 1
 
+# a version that is not known (the lookup failed before it had one): an empty
+# version argument reads as "unknown", in the title, the search and the body.
+lookup='version lookup'
+run '' '' "$repo" '' "$lookup" "$url"
+rc_is 'an empty version: exit 0' 0
+calls_is 'an empty version: a list and a create' 2
+log_has 'an empty version: the search holds the fallback' '[--search][unknown in:title]'
+log_has 'an empty version: the title holds the fallback and the step' "[--title][Claude Code unknown: $lookup fails]"
+log_has 'an empty version: the body holds the fallback and the run' "$url"
+run "Claude Code unknown: $lookup fails" '' "$repo" '' "$lookup" "$url"
+rc_is 'a lookup that keeps failing, an open issue holds the title: exit 0' 0
+calls_is 'a lookup that keeps failing, an open issue holds the title: no second issue' 1
+run "Claude Code unknown: $lookup fails" '' "$repo" unknown "$lookup" "$url"
+calls_is 'the word unknown as the version gives the same title: no second issue' 1
+run "Claude Code unknown: $lookup fails" '' "$repo" '' validate "$url"
+calls_is 'an open lookup issue does not stop the report of another step' 2
+
 # the repository comes from GITHUB_REPOSITORY, on each call.
 run '' '' other/place 2.1.3 validate "$url"
 log_has 'the list call names the repository it is given' '[issue][list][--repo][other/place]'
@@ -195,9 +214,6 @@ calls_is 'one argument: no gh call' 0
 run '' '' "$repo" 2.1.3 validate
 rc_is 'two arguments: exit 2' 2
 calls_is 'two arguments: no gh call' 0
-run '' '' "$repo" '' validate "$url"
-rc_is 'an empty version: exit 2' 2
-calls_is 'an empty version: no gh call' 0
 run '' '' "$repo" 2.1.3 '' "$url"
 rc_is 'an empty step: exit 2' 2
 calls_is 'an empty step: no gh call' 0

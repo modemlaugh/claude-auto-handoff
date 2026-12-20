@@ -433,7 +433,8 @@ Homebrew shellcheck as pull request CI. The aggregate requires every job
 and complete shard coverage; cancelled, skipped or absent results report
 `no-verdict`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a
-failed report. Pull requests, npm's version list and the pricing page
+failed report. A run whose version lookup fails opens one issue, for the
+step `version lookup`, and saves no record. Pull requests, npm's version list and the pricing page
 meet the checks here, and the text written into failure issues. A run on an
 outside contributor's pull request starts only after the maintainer
 approves it. No workflow reads a secret or runs the canaries or the evals.
@@ -1064,7 +1065,7 @@ Checked by: `bin/test-privacy-gate.sh` (the clean-push cases inspect the reader'
 
 Each workflow sets its default token to read the repository's contents and
 nothing more, and `checks.yml` asks for no more in any job. In
-`new-claude-code.yml`, the jobs `report` and `prices` also ask for
+`new-claude-code.yml`, the jobs `report`, `report-lookup` and `prices` also ask for
 `issues: write`, by design, to open the public issue for a failed check;
 that workflow runs only on the schedule and by hand, with the code of the
 branch it runs on, so no pull request's code runs with that token, and what
@@ -1076,7 +1077,7 @@ gate, the shell suites, whose canary and eval suites run on stand-ins, the
 document checks and shellcheck, on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
-Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, report, prices); `bin/ci-checks.sh` (its steps)
+Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
 Checked by: nothing: no suite reads the workflows' events, permissions or secrets; a change to them is read in review (Candidate review)
 
 #### Release branch source

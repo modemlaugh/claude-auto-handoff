@@ -80,6 +80,10 @@ complete mutation coverage. Failed checks and checks with no verdict open
 one issue per version and failed step. A successful report records a failure
 for that version and commit, so the schedule skips it until a new commit or
 a manual run with `force`; a pass is recorded per version.
+A run whose first job cannot find or look up the version opens one issue
+titled for the step "version lookup" (the version reads "unknown" when it has
+none), and saves no record; a lookup that keeps failing keeps that one open
+issue.
 
 ### Run on every change to the plugin's code, tests or mutation list
 

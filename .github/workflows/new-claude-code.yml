@@ -4,10 +4,14 @@
 # for the everyday checks and twelve mutation shards, and on macOS for a
 # short install, validation and unit-test check, plus shellcheck. the aggregate
 # requires every job and every shard result. a failure opens one public issue naming the
-# version and step; cancelled, skipped or absent results use no-verdict.
+# version and step; cancelled, skipped or absent results use no-verdict. a run
+# whose first job fails to find or look up the version opens one issue too,
+# for the step "version lookup", with the version "unknown" when it has none;
+# the same title keeps a lookup that keeps failing to one open issue. it
+# saves no record, since it has no version to key one on.
 # only a successful report saves a failure record, so a reporting outage is
-# tried again. on every run, whatever it decides about the version, prices
-# checks that the plugin can still
+# tried again. on every run, whatever it decides about the version (and when
+# the lookup of the version fails), prices checks that the plugin can still
 # read the pricing page. github runs this file from .github/workflows/.
 #
 # the record of what ran is the Actions cache, one entry per version: the
@@ -106,6 +110,34 @@ jobs:
           line=$(bin/ci-version-gate.sh "$VERSION" "$PASSED" "$FAILED" "$FORCE_ARG")
           echo "$line"
           echo "action=${line%% *}" >> "$GITHUB_OUTPUT"
+
+  # when which did not succeed (it failed, was cancelled or never ran), no
+  # later job runs, so this one tells someone. the version is empty when the
+  # lookup failed before it had one; the script writes "unknown" for it, so a
+  # lookup that keeps failing keeps one title and one open issue. no record is
+  # saved: there is no version to key one on.
+  report-lookup:
+    needs: which
+    if: always() && needs.which.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.which.outputs.version }}
+          STEP: version lookup
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
 
   # everyday checks except shellcheck; the mutation gate has its own shards.
   check:
@@ -375,9 +407,12 @@ jobs:
         run: |
           bin/ci-report-failure.sh "$VERSION" "$STEP" "$RUN_URL"
 
-  # the pricing page, on every run, whatever the version gate decided.
+  # the pricing page, on every run, whatever the version gate decided, and
+  # when the lookup failed too. it has no version then, and its report names
+  # "unknown".
   prices:
     needs: which
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
