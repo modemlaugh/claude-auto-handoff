@@ -39,11 +39,11 @@ for (const window of ['rules', 'setting'] as Window[]) for (const path of ['turn
     plugins: [path === 'timer' ? IN_FLIGHT : SETTLES_FIRST, CHECK_LATE, STORE_LATE], timeoutMs: LONG_LIMIT,
   }, async ($, on) => {
     on('state.get', { plugin: 'auto-handoff' }, (_$, e, next) => {
-      if (e.key === 'cancelBinding') throw new Error('the binding is refused in the test')
+      if (e.key === 'cancelBinding') return { deny: 'the binding is refused in the test' } as never
       return next(e)
     })
     on('state.set', { plugin: 'auto-handoff' }, (_$, e, next) => {
-      if (e.key === 'cancelBinding') throw new Error('the binding is refused in the test')
+      if (e.key === 'cancelBinding') return { deny: 'the binding is refused in the test' } as never
       return next(e)
     })
     let holdOwed = false, owedWait = false
