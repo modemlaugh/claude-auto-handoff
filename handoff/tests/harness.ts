@@ -2,7 +2,8 @@
 import { mock, test } from 'claude-code/testing'
 import type { Engine, MockClock, Plugin, TestOptions } from 'claude-code/testing'
 import type {
-  AgentInfo, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionRateLimit, TurnStepToolUse, TurnUsage,
+  AgentInfo, ContextWindowSource, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionContextBreakdown, SessionRateLimit,
+  TurnStepToolUse, TurnUsage,
 } from 'claude-code'
 
 // the engine side of a session, as hooks beneath the plugin: they record
@@ -99,6 +100,15 @@ export const WRITER: AgentInfo = { id: 'agent-2', description: 'draft the notes'
 export const FINISHED: AgentInfo = { id: 'agent-3', description: 'old work', type: 'general-purpose', status: 'completed' } satisfies AgentFixture as AgentInfo
 export const IDLE: AgentInfo = { id: 'agent-4', description: 'a teammate', type: 'teammate', status: 'idle', teammateId: 'tm@team', name: 'tm' } satisfies AgentFixture as AgentInfo
 
+// the breakdown of the context that $.session.usage gives a call that asks
+// for one, as far as the mod may read it. checked against the members it
+// holds and then taken as the engine's whole type, as AgentFixture is.
+type BreakdownFixture = Pick<
+  SessionContextBreakdown,
+  | 'categories' | 'totalTokens' | 'maxTokens' | 'rawMaxTokens' | 'autocompactSource' | 'percentage' | 'gridRows' | 'model'
+  | 'memoryFiles' | 'mcpTools' | 'agents' | 'isAutoCompactEnabled' | 'apiUsage'
+>
+
 export type Seen = {
   registered: { name: string; description?: string; inputSchema?: Record<string, unknown> }[]
   commands: string[]
@@ -170,6 +180,19 @@ export type Seen = {
   // clock here fires a timer while that turn end's hook is at work. set by
   // the test, run once.
   inUsage?: () => Promise<unknown>
+  // the size at which Claude Code compacts on its own, as a call of
+  // $.session.usage that asks for the breakdown reports it (a plain call
+  // gets no breakdown, as in Claude Code): `raw` in tokens, null for the
+  // model's whole window; who set it; whether Claude Code compacts on its
+  // own at all; and the model it is for. a test may change it at any time.
+  // at the start it is a size saved in the settings, the whole window.
+  autoCompact: { raw: number | null; source: ContextWindowSource; isOn: boolean; model: string }
+  // the engine has no breakdown to give: a call that asks for one gets the
+  // plain figures alone.
+  isBreakdownMissing: boolean
+  // what happens inside the engine's answer to the next call that asks for
+  // the breakdown, before it answers. set by the test, run once.
+  inBreakdown?: () => Promise<unknown>
   // the Claude Code version $.session.version() reports; null, it fails.
   version: string | null
   // the block the hooks beneath fold a turn end to: a /goal's check, or
@@ -201,6 +224,9 @@ export type Seen = {
   failing: Set<string>
   // the commands the mod ran with $.command.run, as "<command> <args>".
   ran: string[]
+  // the commands of a plugin that the engine refused (an /autocompact, see
+  // below), as "<command> <args>"; ran leaves them out.
+  refusedRuns: string[]
   // the commands of an origin other than a plugin (the operator's) that
   // reached the engine past every hook above it, as "<command> <args>": a
   // hook that should pass such a command on, and answers it itself, leaves
@@ -226,6 +252,19 @@ export type Seen = {
   // leave one: the late refusal finds no crossing waiting, and writes
   // nothing.
   finishClear: () => Promise<void>
+  // how the engine answers a plugin's /autocompact: it sets the size for the
+  // model of that moment and saves it in the settings; it is overridden
+  // (measured live: it answers that a higher-priority override is active,
+  // and nothing changes); it is refused; or it hangs until the test calls
+  // finishAutocompact, as a command the engine queued waits until the session
+  // is idle.
+  autocompact: 'sets' | 'overridden' | 'refused' | 'hangs'
+  // runs an /autocompact that hangs, with the end the test gives it.
+  finishAutocompact: (how?: 'sets' | 'overridden' | 'refused') => Promise<void>
+  // what happens inside the engine's run of the next /model command, whoever
+  // runs it, before the command answers: the test changes the model there,
+  // its window and its sizes, or keeps the model picker open. run once.
+  inModel?: () => Promise<unknown>
   // the reason of each session.end the engine raised, in order.
   ends: string[]
   // the engine refuses the mod's /goal.
@@ -403,6 +442,8 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     refuse: 0,
     agents: options.agents ?? [],
     usage: { window: 1_000_000 },
+    autoCompact: { raw: null, source: 'settings', isOn: true, model: 'claude-opus-5-6' },
+    isBreakdownMissing: false,
     store: new Map([...(options.off ? [[`setting:${ROOT}`, { enabled: false }] as const] : []), ...Object.entries(options.store ?? {})]),
     compact: options.compact ?? 'compacted',
     version: options.version === undefined ? VERIFIED_ON : options.version,
@@ -411,9 +452,12 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     queuedOver: new Set(),
     failing: new Set(),
     ran: [],
+    refusedRuns: [],
     othersRan: [],
     clear: 'runs',
     finishClear: async () => undefined,
+    autocompact: 'sets',
+    finishAutocompact: async () => undefined,
     ends: [],
     isGoalRefused: false,
     processes: [],
@@ -472,12 +516,15 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   on('fs.list', (_$, e) => fsList(seen, options, e.path))
   on('agent.list', () => ({ value: seen.agents }))
   // answered at once, as before inUsage, when the test set nothing inside.
-  const usage = () => ({ value: { startedAt: START, context: { ...seen.usage }, rateLimits: [...seen.rateLimits] } })
-  on('session.usage', () => {
+  const usage = (breakdown?: SessionContextBreakdown) => ({
+    value: { startedAt: START, context: { ...seen.usage, ...(breakdown === undefined ? {} : { breakdown }) }, rateLimits: [...seen.rateLimits] },
+  })
+  on('session.usage', (_$, e) => {
+    if (e.breakdown !== undefined) return breakdownNow(seen).then(usage)
     const inside = seen.inUsage
     if (inside === undefined) return usage()
     seen.inUsage = undefined
-    return inside().then(usage)
+    return inside().then(() => usage())
   })
   // the host's fetch: the page a test gave, or a host that cannot be reached.
   // the test engine skips a hook that throws, so the mod's fetch then rejects
@@ -517,6 +564,11 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   // itself (/clear, /goal).
   let isQueuedClear = false
   on('command.run', async (_$, e) => {
+    if (e.command === 'model') {
+      const inside = seen.inModel
+      seen.inModel = undefined
+      await inside?.()
+    }
     if (e.origin.kind !== 'plugin') {
       seen.othersRan.push(`${e.command} ${e.args}`.trim())
       const inside = seen.inCommand
@@ -526,6 +578,10 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     }
     if (e.command === 'clear' && seen.clear === 'refused') throw new Error('the clear was refused in the test')
     if (e.command === 'goal' && seen.isGoalRefused) throw new Error('the goal was refused in the test')
+    if (e.command === 'autocompact' && seen.autocompact === 'refused') {
+      seen.refusedRuns.push(`${e.command} ${e.args}`.trim())
+      throw new Error('the autocompact was refused in the test')
+    }
     // a hanging /clear that finishClear runs now, past every hook above.
     if (e.command === 'clear' && isQueuedClear) {
       await queuedClearRuns($)
@@ -553,6 +609,18 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
         }
       })
     }
+    if (e.command === 'autocompact' && seen.autocompact === 'hangs') {
+      return new Promise<{ text: string }>((resolve, reject) => {
+        seen.finishAutocompact = async (how = 'sets') => {
+          seen.finishAutocompact = async () => undefined
+          if (how === 'refused') reject(new Error('the autocompact failed in the test'))
+          else resolve({ text: setAutocompact(seen, e.args, how) })
+          await seen.clock.settle()
+          await flush($)
+        }
+      })
+    }
+    if (e.command === 'autocompact') return { text: setAutocompact(seen, e.args, seen.autocompact === 'overridden' ? 'overridden' : 'sets') }
     return { text: '' }
   })
   // the host, for the commands the mod runs. chmod 700 on a folder, which
@@ -712,6 +780,51 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   await options.beforeStart?.()
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: options.isInteractive ?? true })
   return seen
+}
+
+// the size at which Claude Code compacts, as seen.autoCompact holds it now.
+function sizeNow(seen: Seen): number {
+  return seen.autoCompact.raw ?? seen.usage.window
+}
+
+// the breakdown for a call of $.session.usage that asks for one; undefined
+// when the engine has none to give.
+async function breakdownNow(seen: Seen): Promise<SessionContextBreakdown | undefined> {
+  const inside = seen.inBreakdown
+  seen.inBreakdown = undefined
+  await inside?.()
+  if (seen.isBreakdownMissing) return undefined
+  const raw = sizeNow(seen)
+  const totalTokens = seen.usage.tokens ?? 0
+  return {
+    categories: [],
+    totalTokens,
+    maxTokens: raw,
+    rawMaxTokens: raw,
+    autocompactSource: seen.autoCompact.source,
+    percentage: Math.round((totalTokens / raw) * 100),
+    gridRows: [],
+    model: seen.autoCompact.model,
+    memoryFiles: [],
+    mcpTools: [],
+    agents: [],
+    isAutoCompactEnabled: seen.autoCompact.isOn,
+    apiUsage: null,
+  } satisfies BreakdownFixture as SessionContextBreakdown
+}
+
+// the engine's run of /autocompact <size>: what it changes, and the answer
+// it prints (both answers' words as measured live).
+function setAutocompact(seen: Seen, args: string, how: 'sets' | 'overridden'): string {
+  const short = (tokens: number) => (tokens >= 1_000_000 ? `${tokens / 1_000_000}m` : `${tokens / 1_000}k`)
+  // claude-opus-5-6 reads Opus 5.6.
+  const [, name = '', ...version] = seen.autoCompact.model.split('-')
+  const label = `${name.charAt(0).toUpperCase()}${name.slice(1)} ${version.join('.')}`
+  const answer = `Auto-compact window for ${label} set to ${short(Number(args))} tokens`
+  if (how === 'overridden') return `${answer}, but a higher-priority override is active (${short(sizeNow(seen))} tokens)`
+  seen.autoCompact.raw = Number(args)
+  seen.autoCompact.source = 'settings'
+  return answer
 }
 
 // a folder removed with all it holds (rm -r), as the operator or a cleanup
