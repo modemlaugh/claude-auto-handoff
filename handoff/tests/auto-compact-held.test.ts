@@ -124,6 +124,27 @@ describe('an auto-compact window that the environment variable sets', () => {
 })
 
 describe('a correction of the auto-compact window that held', () => {
+  // nothing was smaller here: the size is saved before a first reply can
+  // bring a smaller one, and the line says why all the same.
+  test('no saved size at the start: the line comes once, over three turns and a /clear', async ($, on) => {
+    const seen = await opened($, on, UNSAVED)
+    await soon($, seen)
+    expect(lines(seen)).toEqual([HELD])
+    await goesOn($, seen)
+    expect(seen.ran).toEqual([FULL])
+    expect(lines(seen)).toEqual([HELD])
+  })
+
+  test('no saved size after a /model: the line comes once, over three turns and a /clear', async ($, on) => {
+    const seen = await settled($, on)
+    await model($, seen, { ...UNSAVED, model: SONNET })
+    await soon($, seen)
+    expect(lines(seen)).toEqual([HELD])
+    await goesOn($, seen)
+    expect(corrections(seen)).toEqual([FULL])
+    expect(lines(seen)).toEqual([HELD])
+  })
+
   test('nothing more runs and nothing more is said over three turns and a /clear', async ($, on) => {
     const seen = await opened($, on, DEFAULT_400)
     await soon($, seen)
@@ -173,6 +194,25 @@ describe('a correction of the auto-compact window that waits for the session to 
     expect(seen.ran).toEqual([FULL])
     expect(lines(seen)).toEqual([])
     await seen.finishAutocompact('sets')
+    expect(lines(seen)).toEqual([HELD])
+  })
+
+  // the breakdown is what the mod asks Claude Code for to know the size. the
+  // answer that counts is the one after the command.
+  test('while it waits, no moment asks Claude Code for the size, over a turn, a /model and a /clear; once it is through, the mod asks', async ($, on) => {
+    const seen = await opened($, on, DEFAULT_400)
+    seen.autocompact = 'hangs'
+    await soon($, seen)
+    expect(seen.ran).toEqual([FULL])
+    const asked = seen.breakdowns
+    expect(asked).toBeGreaterThan(0)
+    for (const comes of [() => turn($), () => model($, seen), () => engineClears($)]) {
+      await comes()
+      await soon($, seen)
+      expect(seen.breakdowns).toBe(asked)
+    }
+    await seen.finishAutocompact('sets')
+    expect(seen.breakdowns).toBeGreaterThan(asked)
     expect(lines(seen)).toEqual([HELD])
   })
 

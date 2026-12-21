@@ -180,6 +180,7 @@ describe('the auto-compact window when auto-handoff is turned on', () => {
     await soon($, seen)
     expect(seen.ran).toEqual([])
     expect(lines(seen)).toEqual([])
+    expect(seen.breakdowns).toBe(0)
     await command($, 'on')
     await soon($, seen)
     expect(seen.ran).toEqual([FULL])
@@ -198,9 +199,11 @@ describe('where the auto-compact window is never touched', () => {
     seen.autocompact = 'refused'
     await everyMoment($, seen)
     expect(seen.refusedRuns).toEqual([FULL, FULL, FULL, FULL, FULL, FULL])
+    // each asked Claude Code for the size, which the sessions below never do.
+    expect(seen.breakdowns).toBeGreaterThan(0)
   })
 
-  test('a session with no person: no moment runs the command or says a word', async ($, on) => {
+  test('a session with no person: no moment asks for the size, runs the command or says a word', async ($, on) => {
     const seen = await opened($, on, SAVED_400, { isInteractive: false })
     await everyMoment($, seen)
     await command($, 'on')
@@ -208,6 +211,7 @@ describe('where the auto-compact window is never touched', () => {
     await soon($, seen)
     expect(seen.ran).toEqual([])
     expect(lines(seen)).toEqual([])
+    expect(seen.breakdowns).toBe(0)
   })
 
   test('a session with no person, under the environment variable: nothing is said', async ($, on) => {
@@ -215,6 +219,7 @@ describe('where the auto-compact window is never touched', () => {
     await everyMoment($, seen)
     expect(seen.ran).toEqual([])
     expect(lines(seen)).toEqual([])
+    expect(seen.breakdowns).toBe(0)
   })
 
   test('a resumed process with no person: nothing runs', async ($, on) => {
@@ -222,6 +227,7 @@ describe('where the auto-compact window is never touched', () => {
     await soon($, seen)
     expect(seen.ran).toEqual([])
     expect(lines(seen)).toEqual([])
+    expect(seen.breakdowns).toBe(0)
   })
 
   test('a resumed process with a person: the size is corrected, once', async ($, on) => {
@@ -236,11 +242,12 @@ describe('where the auto-compact window is never touched', () => {
     ["the operator's default", { store: { 'default-setting': { enabled: false } } }],
   ]
   for (const [how, options] of off) {
-    test(`a project where auto-handoff is off by ${how}: no moment runs the command or says a word`, async ($, on) => {
+    test(`a project where auto-handoff is off by ${how}: no moment asks for the size, runs the command or says a word`, async ($, on) => {
       const seen = await opened($, on, SAVED_400, options)
       await everyMoment($, seen)
       expect(seen.ran).toEqual([])
       expect(lines(seen)).toEqual([])
+      expect(seen.breakdowns).toBe(0)
     })
 
     test(`a project where auto-handoff is off by ${how}, under the environment variable: nothing is said`, async ($, on) => {
@@ -248,6 +255,7 @@ describe('where the auto-compact window is never touched', () => {
       await everyMoment($, seen)
       expect(seen.ran).toEqual([])
       expect(lines(seen)).toEqual([])
+      expect(seen.breakdowns).toBe(0)
     })
   }
 })

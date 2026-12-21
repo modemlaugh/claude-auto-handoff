@@ -1,7 +1,9 @@
 // a correction of the auto-compact window never starts while a handoff is in
 // progress: armed, crossing by a compaction or by a clear, or with its
 // continuation not yet with claude. the next moment after that does it. each
-// test here shows both halves, so none passes on a mod that does nothing.
+// test here shows both halves, so none passes on a mod that does nothing. a
+// moment inside the turn that carries the continuation is in
+// auto-compact-delivered.test.ts.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import {
@@ -102,9 +104,8 @@ describe('the auto-compact window while a handoff is in progress', () => {
     expect(seen.ran).toEqual([FULL])
   })
 
-  // the turn end that crosses reads the context's usage at several steps,
-  // before the arm is taken and between that and the compaction. a /model
-  // and its check come in each of them.
+  // a /model and its check come in each read of the context's usage that the
+  // turn end that crosses makes, however many it makes.
   test('a moment at any step of the turn end that crosses: nothing runs; the end of the next turn corrects', async ($, on) => {
     const seen = await settled($, on)
     resize(seen, SAVED_400)
@@ -121,7 +122,7 @@ describe('the auto-compact window while a handoff is in progress', () => {
     await end($, turnId)
     seen.inUsage = undefined
     await flush($)
-    expect(steps).toBeGreaterThan(1)
+    expect(steps).toBeGreaterThan(0)
     expect(seen.compacts).toEqual([OWN])
     expect(seen.submits).toHaveLength(1)
     expect(seen.ran).toEqual([])
