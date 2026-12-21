@@ -125,7 +125,7 @@ CI runs the probe in shards (the `probe` jobs of `.github/workflows/checks.yml`)
 These start live Claude Code sessions and pay for model runs on the account
 of whoever runs them. Run them only when the person running the session
 asks, or when that person's own instructions say to (a maintainer's release
-steps). Run the skill and framing evals on Sonnet 5.5 and Opus 5.5. When
+steps). Run the skill and framing evals on Sonnet 5.6 and Opus 5.6. When
 the plugin says the `/goal` path is not verified on this Claude Code
 version, tell the person: the canaries are the check for it.
 
