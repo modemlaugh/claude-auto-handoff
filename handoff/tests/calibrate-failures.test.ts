@@ -11,7 +11,7 @@ import { LOG_FOLD_SOURCE } from '../hooks/register'
 
 const URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
 const DAY = 86_400_000
-const SNAPSHOT_AT = Date.UTC(2026, 9, 17)
+const SNAPSHOT_AT = Date.UTC(2026, 11, 21)
 // prices a refresh read from the page three days after the snapshot.
 const PAGE_AT = SNAPSHOT_AT + 3 * DAY
 // a pricing page that parses: its table, with one model.
@@ -155,13 +155,13 @@ describe('auto calibration when the store or the pricing page fails', () => {
       seen.page = page
       const answer = String((await command($, 'metrics refresh')).text)
       expect(answer.startsWith("Could not refresh the model prices: the plugin's store could not keep them: "), answer).toBe(true)
-      expect(answer.endsWith('. The mod keeps its prices: list prices from the snapshot the mod ships, dated 2026-10-17.'), answer).toBe(true)
+      expect(answer.endsWith('. The mod keeps its prices: list prices from the snapshot the mod ships, dated 2026-12-21.'), answer).toBe(true)
     }
     expect(seen.fetches).toEqual([URL, URL])
     // prices an earlier refresh read from the page: the answer names them.
     seen.store.set('prices', { models: { 'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: 0.4, output: 20 } }, at: PAGE_AT, source: 'page', tried: PAGE_AT, failure: null, missing: {} })
     const answer = String((await command($, 'metrics refresh')).text)
-    expect(answer.endsWith(". The mod keeps its prices: list prices from Anthropic's pricing page, read 2026-10-20."), answer).toBe(true)
+    expect(answer.endsWith(". The mod keeps its prices: list prices from Anthropic's pricing page, read 2026-12-24."), answer).toBe(true)
   })
 
   test('a store that refuses the record: the handoff still crosses, and the transcript says so', { plugins: [NO_CALIBRATION_WRITES] }, async ($, on) => {
@@ -197,7 +197,7 @@ describe('auto calibration when the store or the pricing page fails', () => {
     const seen = await session($, on)
     expect(await switchLine($)).toMatch(/Around 400K tokens of context/)
     expect(String((await command($, 'status')).text)).toContain('The context target is auto: 400K tokens')
-    expect(String((await command($, 'metrics')).text)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
+    expect(String((await command($, 'metrics')).text)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
     await handOff($, seen)
     expect(seen.submits).toHaveLength(1)
   })
