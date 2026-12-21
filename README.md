@@ -303,7 +303,8 @@ a cheapest size.
 - Tokens are weighed by their prices against one input token of the model:
   list prices from Anthropic's pricing page, which the plugin fetches when
   it meets a model it has no prices for, and again after 30 days with no new
-  model. It ships with a dated copy, so it works offline. A model the page
+  model. It ships with a dated copy, so it works offline, and an update's
+  newer copy takes the place of an older one. A model the page
   no longer lists keeps the price it had (every model of the shipped copy,
   and up to 50 others, the most recently read), and `/auto-handoff metrics`
   says where that price came from. A page far larger than the real one, or

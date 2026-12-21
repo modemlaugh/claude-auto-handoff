@@ -765,12 +765,15 @@ the figure in the system-prompt line itself, per project:
   records or a session still name never holds the calibration; of the
   models the snapshot lacks it keeps at most 50, the
   most recently read, so the prices cannot grow the plugin's store for
-  good. Metrics names where each such price came from. Claude and any
+  good. Metrics names where each such price came from, a snapshot by its
+  own date. A failed fetch stores the snapshot; once an update ships a
+  newer one, that stored copy gives way to it, so new models are priced
+  where the page cannot be read. Claude and any
   other origin can run `/auto-handoff metrics refresh`; the same fetch
   limit and price-ratio guard apply. A request's model id is read as the
   page names the model: without its provider's prefix, version suffix or
   date, and with the family first, so a legacy id such as
-  `claude-3-5-haiku-20241022` finds the price of Claude Haiku 3.5. On a
+  `claude-3-5-haiku-20241022` is read as Claude Haiku 3.5. On a
   subscription (a rate-limit window other than a gateway's spend limit), a
   cache read counts at 0.28 of its list price, the share measured on Opus
   5.5 against a subscription's usage meter. A cache write is priced at the

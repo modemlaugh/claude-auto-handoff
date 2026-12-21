@@ -58,7 +58,7 @@ const REFRESH_AFTER = 30 * DAY
 // else bounds the wait, and /auto-handoff metrics refresh waits on it.
 const FETCH_LIMIT = 15_000
 // the page and its table, far past the real ones: a row of the table the
-// snapshot was read from is about 250 characters, and the table has 21
+// snapshot was read from is at most 240 characters, and the table has 24
 // rows. past these the page is refused: a long row costs no pattern time,
 // and the prices a page adds to the plugin's store, shared by every
 // project, stay bounded.
@@ -83,15 +83,17 @@ const RATIO_DRIFT = 2.5
 const PLAN_READ = 0.014
 const PLAN_READ_LIST = 0.05
 const PLAN_READ_DATE = '2026-10-17'
-// the list prices the mod ships, read from the pricing page on 2026-10-17;
+// the list prices the mod ships, read from the pricing page on 2026-12-21;
 // the first refresh replaces them. US dollars per million tokens.
-const SNAPSHOT_DATE = '2026-10-17'
-const SNAPSHOT_AT = Date.UTC(2026, 9, 17)
+const SNAPSHOT_AT = Date.UTC(2026, 11, 21)
 export const SNAPSHOT: Readonly<Record<string, ModelPrice>> = {
+  'claude-fable-5-2': { input: 8, write5m: 10, write1h: 16, read: 0.2, output: 40 },
+  'claude-mythos-5-2': { input: 8, write5m: 10, write1h: 16, read: 0.2, output: 40 },
   'claude-fable-5-1': { input: 10, write5m: 12.5, write1h: 20, read: 0.25, output: 50 },
   'claude-mythos-5-1': { input: 10, write5m: 12.5, write1h: 20, read: 0.25, output: 50 },
   'claude-fable-5': { input: 10, write5m: 12.5, write1h: 20, read: 1, output: 50 },
   'claude-mythos-5': { input: 10, write5m: 12.5, write1h: 20, read: 1, output: 50 },
+  'claude-opus-5-6': { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 },
   'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 },
   'claude-opus-5': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
   'claude-opus-4-8': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
@@ -100,6 +102,7 @@ export const SNAPSHOT: Readonly<Record<string, ModelPrice>> = {
   'claude-opus-4-5': { input: 5, write5m: 6.25, write1h: 10, read: 0.5, output: 25 },
   'claude-opus-4-1': { input: 15, write5m: 18.75, write1h: 30, read: 1.5, output: 75 },
   'claude-opus-4': { input: 15, write5m: 18.75, write1h: 30, read: 1.5, output: 75 },
+  'claude-sonnet-5-6': { input: 2, write5m: 2.5, write1h: 4, read: 0.1, output: 10 },
   'claude-sonnet-5-5': { input: 2, write5m: 2.5, write1h: 4, read: 0.1, output: 10 },
   'claude-sonnet-5': { input: 2, write5m: 2.5, write1h: 4, read: 0.2, output: 10 },
   'claude-sonnet-4-6': { input: 3, write5m: 3.75, write1h: 6, read: 0.3, output: 15 },
@@ -107,7 +110,6 @@ export const SNAPSHOT: Readonly<Record<string, ModelPrice>> = {
   'claude-sonnet-4': { input: 3, write5m: 3.75, write1h: 6, read: 0.3, output: 15 },
   'claude-haiku-5-5': { input: 0.1, write5m: 0.125, write1h: 0.2, read: 0.01, output: 0.5 },
   'claude-haiku-4-5': { input: 1, write5m: 1.25, write1h: 2, read: 0.1, output: 5 },
-  'claude-haiku-3-5': { input: 0.8, write5m: 1, write1h: 1.6, read: 0.08, output: 4 },
 }
 // the pricing table's price columns, as its header names them.
 const PRICE_COLUMNS: readonly (readonly [keyof ModelPrice, string])[] = [
@@ -274,10 +276,16 @@ async function readBook($: EngineInterface): Promise<PriceBook> {
     const read = asSource(from)
     if (read !== null && model in models) carried[model] = read
   }
+  const source = held.source === 'page' ? 'page' : 'snapshot'
+  // a failed fetch, or a try for a model, stores a copy of the snapshot. a
+  // copy of an older one gives way to the one this version ships, so an
+  // update brings its prices where the page cannot be read; its tries and
+  // its failure stay.
+  const isOutdated = source === 'snapshot' && held.at < SNAPSHOT_AT
   return {
-    models,
-    at: held.at,
-    source: held.source === 'page' ? 'page' : 'snapshot',
+    models: isOutdated ? { ...SNAPSHOT } : models,
+    at: isOutdated ? SNAPSHOT_AT : held.at,
+    source,
     tried: isAmount(held.tried) ? held.tried : null,
     // a reason kept before the mod quoted page text clean (quoted) loses its control characters here, and its length past REASON_MAX.
     failure: isAmount(failure.at) && typeof failure.why === 'string' ? { at: failure.at, why: storedReason(failure.why) } : null,
@@ -713,14 +721,14 @@ export async function refreshAnswer($: EngineInterface): Promise<string> {
   return `Refreshed the model prices from Anthropic's pricing page: ${read.length} models, read ${day(fetched.book.at)}.`
 }
 
-// a date as "2026-10-17", in UTC.
+// a date as "2026-12-21", in UTC.
 function day(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
 }
 
 function pricesSource(from: PriceSource): string {
   return from.source === 'snapshot'
-    ? `list prices from the snapshot the mod ships, dated ${SNAPSHOT_DATE}`
+    ? `list prices from the snapshot the mod ships, dated ${day(from.at)}`
     : `list prices from Anthropic's pricing page, read ${day(from.at)}`
 }
 

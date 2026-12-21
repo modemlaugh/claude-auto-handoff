@@ -106,7 +106,7 @@ describe('/auto-handoff metrics', () => {
     await session($, on, { store: seeded(FIVE) })
     const text = await metrics($)
     expect(text).toContain('Weights, per input token of each model:\nclaude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.05')
-    expect(text).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
+    expect(text).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
     expect(text).toContain('This account uses an API key (it reports no subscription rate-limit windows), so list prices apply.')
   })
 
@@ -463,7 +463,7 @@ describe('/auto-handoff metrics', () => {
   test('held, the lines run: the title, the target, why it holds, each model by name, the prices, the account, the failed refresh', async ($, on) => {
     const odd = (one: Rec, model: string) => ({ ...one, spend: onModel(one.spend, model) })
     const seen = await session($, on, { store: seeded(FIVE.map((one, i) => (i === 1 ? odd(one, 'claude-opus-8') : i === 3 ? odd(one, 'claude-opus-7') : one))) })
-    const at = Date.UTC(2026, 9, 20)
+    const at = Date.UTC(2026, 11, 24)
     seen.store.set('prices', {
       models: { 'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 } },
       at,
@@ -474,7 +474,7 @@ describe('/auto-handoff metrics', () => {
     })
     const starts = [
       'Auto-handoff metrics for this project.', 'The context target is ', 'Auto holds the figure it has: ', 'Weights, per input token',
-      'claude-opus-5-5: output ', 'claude-opus-7: no prices', 'claude-opus-8: no prices', 'Prices: ', 'This account ', 'The last refresh failed on 2026-10-20',
+      'claude-opus-5-5: output ', 'claude-opus-7: no prices', 'claude-opus-8: no prices', 'Prices: ', 'This account ', 'The last refresh failed on 2026-12-24',
     ]
     expect(order(await metrics($), starts)).toEqual({ count: starts.length, at: starts.map((_, i) => i) })
   })
@@ -497,7 +497,7 @@ describe('/auto-handoff metrics', () => {
     if (!('best' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
     expect(result.best).toBe(150_000)
     const seen = await session($, on, { store: seeded(records) })
-    seen.store.set('prices', { ...book, at: Date.UTC(2026, 9, 20) })
+    seen.store.set('prices', { ...book, at: Date.UTC(2026, 11, 24) })
     const rows = (await metrics($)).split('\n').filter(line => line.startsWith('    150K'))
     expect(rows.length).toBe(2)
     expect(rows[0]).toContain('<- the cheapest')
@@ -578,7 +578,7 @@ describe('/auto-handoff metrics', () => {
 })
 
 // the prices the calculation reads: the snapshot's.
-const BOOK = { models: SNAPSHOT, at: Date.UTC(2026, 9, 17), source: 'snapshot' as const, tried: null, failure: null, missing: {}, carried: {} }
+const BOOK = { models: SNAPSHOT, at: Date.UTC(2026, 11, 21), source: 'snapshot' as const, tried: null, failure: null, missing: {}, carried: {} }
 
 // a number to 12 significant digits: a sum's seed or a filter's bound off
 // by one moves the calculation's numbers there or sooner, though the figure

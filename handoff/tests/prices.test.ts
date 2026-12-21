@@ -14,7 +14,9 @@ import { modelKey } from '../hooks/register'
 const URL = 'https://platform.claude.com/docs/en/about-claude/pricing.md'
 const DAY = 86_400_000
 // the snapshot's date, as the mod ships it.
-const SNAPSHOT_AT = Date.UTC(2026, 9, 17)
+const SNAPSHOT_AT = Date.UTC(2026, 11, 21)
+// the date of the snapshot an earlier version shipped.
+const OLD_SNAPSHOT_AT = Date.UTC(2026, 9, 17)
 
 // the pricing page's table, as the markdown version writes it.
 const HEAD =
@@ -30,31 +32,34 @@ const TAIL = '\n*<sup>2 Cache hits and refreshes on Claude Opus 5.5 are priced a
 const PAGE = HEAD + OPUS_55 + OPUS_9 + HAIKU + TAIL
 
 // the pricing page's model table, word for word as the page wrote it on
-// 2026-10-18, the day after the snapshot was read from it.
+// 2026-12-21, the day the snapshot was read from it.
 const PAGE_TABLE = [
-  '| Model                                                                                                                                | Base input tokens     | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens          |',
-  '| :----------------------------------------------------------------------------------------------------------------------------------- | :-------------------- | :-------------- | :-------------- | :----------------------- | :--------------------- |',
-  '| Claude Fable 5.1                                                                                                                     | $10 / MTok            | $12.50 / MTok   | $20 / MTok      | $0.25 / MTok<sup>1</sup> | $50 / MTok             |',
-  '| Claude Mythos 5.1 ([limited availability](https://support.claude.com/en/articles/14604842))                                          | $10 / MTok            | $12.50 / MTok   | $20 / MTok      | $0.25 / MTok<sup>1</sup> | $50 / MTok             |',
-  '| Claude Fable 5                                                                                                                       | $10 / MTok            | $12.50 / MTok   | $20 / MTok      | $1 / MTok                | $50 / MTok             |',
-  '| Claude Mythos 5 ([limited availability](https://support.claude.com/en/articles/14604842))                                            | $10 / MTok            | $12.50 / MTok   | $20 / MTok      | $1 / MTok                | $50 / MTok             |',
-  '| Claude Opus 5.5                                                                                                                      | $4 / MTok             | $5 / MTok       | $8 / MTok       | $0.20 / MTok<sup>2</sup> | $20 / MTok             |',
-  '| Claude Opus 5                                                                                                                        | $5 / MTok             | $6.25 / MTok    | $10 / MTok      | $0.50 / MTok             | $25 / MTok             |',
-  '| Claude Opus 4.8                                                                                                                      | $5 / MTok             | $6.25 / MTok    | $10 / MTok      | $0.50 / MTok             | $25 / MTok             |',
-  '| Claude Opus 4.7                                                                                                                      | $5 / MTok             | $6.25 / MTok    | $10 / MTok      | $0.50 / MTok             | $25 / MTok             |',
-  '| Claude Opus 4.6                                                                                                                      | $5 / MTok             | $6.25 / MTok    | $10 / MTok      | $0.50 / MTok             | $25 / MTok             |',
-  '| Claude Opus 4.5                                                                                                                      | $5 / MTok             | $6.25 / MTok    | $10 / MTok      | $0.50 / MTok             | $25 / MTok             |',
-  '| Claude Opus 4.1 ([retired, except on Bedrock and Google Cloud](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $15 / MTok            | $18.75 / MTok   | $30 / MTok      | $1.50 / MTok             | $75 / MTok             |',
-  '| Claude Opus 4 ([retired, except on Google Cloud](https://platform.claude.com/docs/en/about-claude/model-deprecations))               | $15 / MTok            | $18.75 / MTok   | $30 / MTok      | $1.50 / MTok             | $75 / MTok             |',
-  '| Claude Sonnet 5.5                                                                                                                    | $2 / MTok             | $2.50 / MTok    | $4 / MTok       | $0.10 / MTok<sup>2</sup> | $10 / MTok             |',
-  '| Claude Sonnet 5                                                                                                                      | $2 / MTok<sup>3</sup> | $2.50 / MTok    | $4 / MTok       | $0.20 / MTok             | $10 / MTok<sup>3</sup> |',
-  '| Claude Sonnet 4.6                                                                                                                    | $3 / MTok             | $3.75 / MTok    | $6 / MTok       | $0.30 / MTok             | $15 / MTok             |',
-  '| Claude Sonnet 4.5                                                                                                                    | $3 / MTok             | $3.75 / MTok    | $6 / MTok       | $0.30 / MTok             | $15 / MTok             |',
-  '| Claude Sonnet 4 ([retired, except on Bedrock and Google Cloud](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $3 / MTok             | $3.75 / MTok    | $6 / MTok       | $0.30 / MTok             | $15 / MTok             |',
-  '| Claude Haiku 5.5 (for prompts up to 100,000 tokens)                                                                                  | $0.10 / MTok          | $0.125 / MTok   | $0.20 / MTok    | $0.01 / MTok             | $0.50 / MTok           |',
-  '| Claude Haiku 5.5 (for prompts over 100,000 tokens)                                                                                   | $0.50 / MTok          | $0.625 / MTok   | $1 / MTok       | $0.05 / MTok             | $2.50 / MTok           |',
-  '| Claude Haiku 4.5                                                                                                                     | $1 / MTok             | $1.25 / MTok    | $2 / MTok       | $0.10 / MTok             | $5 / MTok              |',
-  '| Claude Haiku 3.5 ([retired, except on Google Cloud](https://platform.claude.com/docs/en/about-claude/model-deprecations))            | $0.80 / MTok          | $1 / MTok       | $1.60 / MTok    | $0.08 / MTok             | $4 / MTok              |',
+  '| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |',
+  '| :---- | :---- | :---- | :---- | :---- | :---- |',
+  '| Claude Fable 5.2 | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |',
+  '| Claude Mythos 5.2 ([limited availability](https://support.claude.com/articles/14604842)) | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok<sup>1</sup> | $40 / MTok |',
+  '| Claude Fable 5.1 | $10 / MTok | $12.50 / MTok | $20 / MTok | $0.25 / MTok<sup>1</sup> | $50 / MTok |',
+  '| Claude Mythos 5.1 ([limited availability](https://support.claude.com/articles/14604842)) | $10 / MTok | $12.50 / MTok | $20 / MTok | $0.25 / MTok<sup>1</sup> | $50 / MTok |',
+  '| Claude Fable 5 | $10 / MTok | $12.50 / MTok | $20 / MTok | $1 / MTok | $50 / MTok |',
+  '| Claude Mythos 5 ([limited availability](https://support.claude.com/articles/14604842)) | $10 / MTok | $12.50 / MTok | $20 / MTok | $1 / MTok | $50 / MTok |',
+  '| Claude Opus 5.6 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |',
+  '| Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |',
+  '| Claude Opus 5 | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |',
+  '| Claude Opus 4.8 | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |',
+  '| Claude Opus 4.7 | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |',
+  '| Claude Opus 4.6 | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |',
+  '| Claude Opus 4.5 | $5 / MTok | $6.25 / MTok | $10 / MTok | $0.50 / MTok | $25 / MTok |',
+  '| Claude Opus 4.1 ([retired, except on Claude Models on Google Cloud (Google managed) and Bedrock](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $15 / MTok | $18.75 / MTok | $30 / MTok | $1.50 / MTok | $75 / MTok |',
+  '| Claude Opus 4 ([retired, except on Claude Models on Google Cloud (Google managed)](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $15 / MTok | $18.75 / MTok | $30 / MTok | $1.50 / MTok | $75 / MTok |',
+  '| Claude Sonnet 5.6 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok<sup>2</sup> | $10 / MTok |',
+  '| Claude Sonnet 5.5 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok<sup>2</sup> | $10 / MTok |',
+  '| Claude Sonnet 5 | $2 / MTok<sup>3</sup> | $2.50 / MTok | $4 / MTok | $0.20 / MTok | $10 / MTok<sup>3</sup> |',
+  '| Claude Sonnet 4.6 | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |',
+  '| Claude Sonnet 4.5 ([retired, except on Amazon Bedrock (bedrock-runtime)](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |',
+  '| Claude Sonnet 4 ([retired, except on Claude Models on Google Cloud (Google managed)](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |',
+  '| Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok |',
+  '| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |',
+  '| Claude Haiku 4.5 | $1 / MTok | $1.25 / MTok | $2 / MTok | $0.10 / MTok | $5 / MTok |',
 ].join('\n')
 
 async function metrics($: Parameters<typeof command>[0], words = 'metrics', origin?: PromptOrigin): Promise<string> {
@@ -67,8 +72,8 @@ const PAGE_AT = SNAPSHOT_AT + 3 * DAY
 // when the refresh below runs, and when the failed fetches below run: days
 // that are not the test clock's own (1970-01-01), so a date printed from 0
 // cannot pass for either. noon UTC: the dates are printed in UTC.
-const REFRESH_AT = Date.UTC(2026, 9, 22, 12)
-const FAILED_AT = Date.UTC(2026, 9, 25, 12)
+const REFRESH_AT = Date.UTC(2026, 11, 26, 12)
+const FAILED_AT = Date.UTC(2026, 11, 29, 12)
 const PAGE_OPUS = { input: 4, write5m: 5, write1h: 8, read: 0.4, output: 20 }
 function pageBook(extra: Record<string, unknown> = {}) {
   return { models: { 'claude-opus-5-5': PAGE_OPUS, ...extra }, at: PAGE_AT, source: 'page', tried: PAGE_AT, failure: null, missing: {} }
@@ -282,14 +287,14 @@ describe('the prices auto uses', () => {
     await liveHandoff($, seen)
     expect(stored(seen).figure).toBe(208_000)
     expect(seen.fetches).toEqual([])
-    expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
+    expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
   })
 
   test('metrics refresh fetches the page at once, and its prices replace the snapshot', async ($, on) => {
     const seen = await session($, on, { now: REFRESH_AT })
     seen.page = { status: 200, text: PAGE.replace('$0.20 / MTok<sup>2</sup>', '$0.40 / MTok') }
     expect(await metrics($, 'metrics refresh')).toBe(
-      "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-10-22.",
+      "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-12-26.",
     )
     expect(seen.fetches).toEqual([URL])
     // the snapshot's other models stay, each named as the snapshot's.
@@ -310,7 +315,7 @@ describe('the prices auto uses', () => {
     })
     seen.store.set('calibration:/projects/demo', { records: SEEDED, figure: null, changedAt: null })
     await liveHandoff($, seen)
-    expect(await metrics($)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-22.")
+    expect(await metrics($)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-26.")
     expect(await metrics($)).toContain('claude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.1')
   })
 
@@ -320,7 +325,7 @@ describe('the prices auto uses', () => {
   test("a refresh keeps the price of a model the page no longer lists: the last stored price, else the snapshot's", async ($, on) => {
     const OPUS_4_THEN = { input: 16, write5m: 20, write1h: 32, read: 1.6, output: 80 }
     const one = { input: 10, output: 10, read: 10, write: 10 }
-    const records = SEEDED.map(record => ({ ...record, spend: { ...record.spend, 'claude-opus-4': one }, summary: { ...record.summary, 'claude-haiku-3-5': one } }))
+    const records = SEEDED.map(record => ({ ...record, spend: { ...record.spend, 'claude-opus-4': one }, summary: { ...record.summary, 'claude-haiku-4-5': one } }))
     const now = PAGE_AT + 10 * DAY
     const seen = await session($, on, { now, store: { ...seeded(records), prices: pageBook({ 'claude-opus-4': OPUS_4_THEN }) } })
     seen.page = { status: 200, text: PAGE }
@@ -328,10 +333,10 @@ describe('the prices auto uses', () => {
       await seen.clock.advance(refresh * DAY)
       expect(await metrics($, 'metrics refresh')).toMatch(/^Refreshed the model prices from Anthropic's pricing page: 3 models, read /)
       const models = (seen.store.get('prices') as { models: Record<string, unknown> }).models
-      expect([models['claude-opus-5-5'], models['claude-opus-4'], models['claude-haiku-3-5'], models['claude-sonnet-4']]).toEqual([
+      expect([models['claude-opus-5-5'], models['claude-opus-4'], models['claude-haiku-4-5'], models['claude-sonnet-4']]).toEqual([
         { input: 4, write5m: 5, write1h: 8, read: 0.2, output: 20 },
         OPUS_4_THEN,
-        SNAPSHOT['claude-haiku-3-5'],
+        SNAPSHOT['claude-haiku-4-5'],
         SNAPSHOT['claude-sonnet-4'],
       ])
     }
@@ -341,9 +346,9 @@ describe('the prices auto uses', () => {
     expect(text).not.toContain('Auto holds the figure')
     expect(text).not.toContain('no prices')
     expect(text).toContain(
-      "Prices: list prices from Anthropic's pricing page, read 2026-10-31; " +
-        'for claude-haiku-3-5, list prices from the snapshot the mod ships, dated 2026-10-17; ' +
-        "for claude-opus-4, list prices from Anthropic's pricing page, read 2026-10-20.",
+      "Prices: list prices from Anthropic's pricing page, read 2027-01-04; " +
+        'for claude-haiku-4-5, list prices from the snapshot the mod ships, dated 2026-12-21; ' +
+        "for claude-opus-4, list prices from Anthropic's pricing page, read 2026-12-24.",
     )
   })
 
@@ -359,8 +364,8 @@ describe('the prices auto uses', () => {
       seen.page = page
       const answer = await metrics($, 'metrics refresh')
       expect(answer.startsWith(`Could not refresh the model prices: ${why}`)).toBe(true)
-      expect(answer.endsWith('. The mod keeps its prices: list prices from the snapshot the mod ships, dated 2026-10-17.')).toBe(true)
-      expect(await metrics($)).toContain(`The last refresh failed on 2026-10-25: ${why}`)
+      expect(answer.endsWith('. The mod keeps its prices: list prices from the snapshot the mod ships, dated 2026-12-21.')).toBe(true)
+      expect(await metrics($)).toContain(`The last refresh failed on 2026-12-29: ${why}`)
     }
     const notes = seen.logs.filter(line => line.startsWith('could not refresh the model prices'))
     expect(notes).toHaveLength(1)
@@ -399,13 +404,13 @@ describe('the prices auto uses', () => {
 
   test('a stored failure reason that holds control characters is shown without them', async ($, on) => {
     await session($, on, { now: REFRESH_AT, store: { prices: { ...pageBook(), failure: { at: FAILED_AT, why: 'bad \u001b]0;title\u0007page' } } } })
-    expect(await metrics($)).toContain('The last refresh failed on 2026-10-25: bad ]0;titlepage.')
+    expect(await metrics($)).toContain('The last refresh failed on 2026-12-29: bad ]0;titlepage.')
   })
 
   // an older version stored a reason with the page's text whole.
   test('a stored failure reason longer than any the mod writes is shown cut', async ($, on) => {
     await session($, on, { now: REFRESH_AT, store: { prices: { ...pageBook(), failure: { at: FAILED_AT, why: `bad ${'x'.repeat(1000)}` } } } })
-    expect(await metrics($)).toContain(`The last refresh failed on 2026-10-25: bad ${'x'.repeat(396)}….`)
+    expect(await metrics($)).toContain(`The last refresh failed on 2026-12-29: bad ${'x'.repeat(396)}….`)
   })
 
   test("a refresh that moves a known model's ratio past the tolerance is refused, and the prices stay", async ($, on) => {
@@ -434,7 +439,7 @@ describe('the prices auto uses', () => {
     seen.page = { status: 200, text: PAGE }
     for (const origin of NOT_OPERATOR) {
       expect(await metrics($, 'metrics refresh', origin)).toBe(
-        "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-10-22.",
+        "Refreshed the model prices from Anthropic's pricing page: 3 models, read 2026-12-26.",
       )
       expect(await metrics($, 'metrics', origin)).toMatch(/^Auto-handoff metrics for this project\./)
     }
@@ -545,7 +550,8 @@ describe('the prices auto uses', () => {
   })
 
   test('a model id the API dates or marks is read as its model', async ($, on) => {
-    const seen = await session($, on)
+    // the snapshot has no model with a legacy id: these prices keep one.
+    const seen = await session($, on, { store: { prices: pageBook({ 'claude-haiku-4-5': PAGE_OPUS, 'claude-haiku-3-5': PAGE_OPUS }) } })
     const turnId = await begin($)
     for (const model of [
       'claude-opus-5-5[1m]',
@@ -727,7 +733,7 @@ describe('the prices auto uses', () => {
   test('a failed fetch keeps prices read from the page: the store, metrics and the figure', async ($, on) => {
     const seen = await session($, on, { store: { ...seeded(SEEDED), prices: pageBook() } })
     const answer = await metrics($, 'metrics refresh')
-    expect(answer.endsWith(". The mod keeps its prices: list prices from Anthropic's pricing page, read 2026-10-20.")).toBe(true)
+    expect(answer.endsWith(". The mod keeps its prices: list prices from Anthropic's pricing page, read 2026-12-24.")).toBe(true)
     const kept = seen.store.get('prices') as { models: unknown; source: string; at: number }
     expect([kept.models, kept.source, kept.at]).toEqual([{ 'claude-opus-5-5': PAGE_OPUS }, 'page', PAGE_AT])
     await liveHandoff($, seen)
@@ -735,7 +741,7 @@ describe('the prices auto uses', () => {
     // the floor's limit, so the figure is 196K (the snapshot's prices give 208K).
     expect(stored(seen).figure).toBe(196_000)
     const text = await metrics($)
-    expect(text).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-20.")
+    expect(text).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-24.")
     expect(text).toContain('claude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.1')
     expect(text).toContain('    224K    179K   +2.00%      150  <- the 2% edge')
   })
@@ -772,8 +778,38 @@ describe('the prices auto uses', () => {
     const seen = await session($, on)
     for (const book of [pageBook({ 'claude-opus-5-5': { ...PAGE_OPUS, input: 0 } }), { ...pageBook(), at: 'x' }, { ...pageBook(), models: null }, { at: PAGE_AT, source: 'page' }, null]) {
       seen.store.set('prices', book)
-      expect(await metrics($), JSON.stringify(book)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
+      expect(await metrics($), JSON.stringify(book)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
     }
+  })
+
+  // a failed fetch, or a try for a model, stores the snapshot. an update that
+  // ships a newer one must reach a user whose fetches keep failing.
+  test('a stored copy of an older snapshot gives way to the one the mod ships, and its tries and failure stay', async ($, on) => {
+    const failure = { at: FAILED_AT, why: 'the pricing page answered HTTP 503' }
+    const missing = { 'claude-opus-5-6': FAILED_AT }
+    const old = { models: { 'claude-opus-5-5': PAGE_OPUS }, at: OLD_SNAPSHOT_AT, source: 'snapshot', tried: FAILED_AT, failure, missing }
+    const seen = await session($, on, { now: FAILED_AT + 2 * DAY, store: { ...seeded(SEEDED), prices: old } })
+    // the shipped snapshot has Opus 5.6: a request on it fetches nothing.
+    const turnId = await begin($)
+    await request($, seen, turnId, 100_000, { model: 'claude-opus-5-6' })
+    await flush($)
+    expect(seen.fetches).toEqual([])
+    await liveHandoff($, seen)
+    const text = await metrics($)
+    expect(text).toContain('claude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.05')
+    expect(text).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
+    expect(text).toContain('The last refresh failed on 2026-12-29: the pricing page answered HTTP 503.')
+    // a fetch that fails now stores the shipped snapshot, with the tries it had.
+    await metrics($, 'metrics refresh')
+    expect(seen.store.get('prices')).toMatchObject({ models: SNAPSHOT, at: SNAPSHOT_AT, source: 'snapshot', tried: FAILED_AT + 2 * DAY, missing })
+  })
+
+  test('prices read from the page stay when the mod ships a newer snapshot', async ($, on) => {
+    const at = SNAPSHOT_AT - DAY
+    await session($, on, { now: SNAPSHOT_AT + DAY, store: { ...seeded(SEEDED), prices: { ...pageBook(), at, tried: at } } })
+    const text = await metrics($)
+    expect(text).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-20.")
+    expect(text).toContain('claude-opus-5-5: output 5, cache write 2 (the 1-hour rate), cache read 0.1')
   })
 
   test('a stored failure that does not read is none', async ($, on) => {
@@ -781,7 +817,7 @@ describe('the prices auto uses', () => {
     for (const failure of [{ at: 'y' }, { at: 'y', why: 'busy' }, { at: PAGE_AT }, null, undefined]) {
       seen.store.set('prices', { ...pageBook(), failure })
       const text = await metrics($)
-      expect(text, JSON.stringify(failure)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-20.")
+      expect(text, JSON.stringify(failure)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-24.")
       expect(text, JSON.stringify(failure)).not.toContain('The last refresh failed')
     }
   })
@@ -792,12 +828,12 @@ describe('the prices auto uses', () => {
     const one = { input: 10, output: 10, read: 10, write: 10 }
     const records = SEEDED.map(record => ({ ...record, spend: { ...record.spend, 'claude-opus-4': one } }))
     const seen = await session($, on, { store: seeded(records) })
-    const OWN = "; for claude-opus-4, list prices from Anthropic's pricing page, read 2026-10-19."
+    const OWN = "; for claude-opus-4, list prices from Anthropic's pricing page, read 2026-12-23."
     const book = (carried: unknown, price: unknown = PAGE_OPUS) => ({ ...pageBook({ 'claude-opus-4': price }), carried })
     seen.store.set('prices', book({ 'claude-opus-4': { source: 'page', at: PAGE_AT - DAY } }))
-    expect(await metrics($)).toContain(`Prices: list prices from Anthropic's pricing page, read 2026-10-20${OWN}`)
-    seen.store.set('prices', book({ 'claude-opus-4': { source: 'snapshot', at: PAGE_AT - DAY } }))
-    expect(await metrics($)).toContain("2026-10-20; for claude-opus-4, list prices from the snapshot the mod ships, dated 2026-10-17.")
+    expect(await metrics($)).toContain(`Prices: list prices from Anthropic's pricing page, read 2026-12-24${OWN}`)
+    seen.store.set('prices', book({ 'claude-opus-4': { source: 'snapshot', at: OLD_SNAPSHOT_AT } }))
+    expect(await metrics($)).toContain("2026-12-24; for claude-opus-4, list prices from the snapshot the mod ships, dated 2026-10-17.")
     for (const carried of [
       { 'claude-opus-4': { source: 'elsewhere', at: PAGE_AT - DAY } },
       { 'claude-opus-4': { source: 'page', at: String(PAGE_AT - DAY) } },
@@ -808,7 +844,7 @@ describe('the prices auto uses', () => {
     ]) {
       seen.store.set('prices', book(carried))
       const text = await metrics($)
-      expect(text, JSON.stringify(carried)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-20.")
+      expect(text, JSON.stringify(carried)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-24.")
       expect(text, JSON.stringify(carried)).not.toContain('for claude-opus-4')
     }
     seen.store.set('prices', book({ 'claude-opus-4': { source: 'page', at: PAGE_AT - DAY } }, { ...PAGE_OPUS, input: 0 }))
@@ -818,8 +854,8 @@ describe('the prices auto uses', () => {
   })
 
   test("a stored source that is not the page's reads as the snapshot's", async ($, on) => {
-    await session($, on, { store: { prices: { ...pageBook(), source: 'elsewhere' } } })
-    expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-10-17.')
+    await session($, on, { store: { prices: { ...pageBook(), at: SNAPSHOT_AT, source: 'elsewhere' } } })
+    expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
   })
 
   test('a stored last try that is no time does not hold the refresh at the start', async ($, on) => {
@@ -835,7 +871,7 @@ describe('the prices auto uses', () => {
     await settle($, () => seen.fetches.length === 1)
     for (const missing of [null, undefined]) {
       seen.store.set('prices', { ...pageBook(), missing })
-      expect(await metrics($), String(missing)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-10-20.")
+      expect(await metrics($), String(missing)).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-24.")
     }
   })
 

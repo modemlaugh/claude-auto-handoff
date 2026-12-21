@@ -123,6 +123,13 @@
   Claude Code 2.1.322 beside macOS 27, and INSTALL.md's system check reads
   the system with `uname -sm`, then its version on macOS or on Linux, and
   on Linux asks the operator to install a missing `jq`.
+- The shipped price list is dated 2026-12-21. It adds Claude Opus 5.6,
+  Sonnet 5.6, Fable 5.2 and Mythos 5.2, and leaves out Haiku 3.5, which
+  the pricing page no longer lists. An update's newer price list now
+  reaches you when the pricing page cannot be fetched: before, the copy
+  that a failed fetch had stored was used in its place. Prices the plugin
+  read from the page stay. `/auto-handoff metrics` dates a price kept from
+  an older list by that list, not by the newest one.
 
 ## 0.3.0 - 2026-11-07
 
