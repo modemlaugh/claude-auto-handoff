@@ -2,19 +2,21 @@
 // go again, at the edges that the other files of this name leave: a step of a
 // handoff that has begun and is in no record yet, a continuation that a
 // reload finds, that waits behind another turn or that goes nowhere, two
-// checks at once, and a call of the check's own that fails.
+// checks at once, a call of the check's own that fails, a moment whose own
+// work takes longer than the check waits, a step that throws, and a /model
+// while auto-handoff is off.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { OwedContinuation } from '../types'
 import {
-  HEADER, IN_FLIGHT, NEXT, OPERATOR, OWN, ROOT, SESSION_ID, acrossReload, arm, begin, beside, command, drain, end, flush, prompt, refusals, refuse,
-  settle, use,
+  HEADER, IN_FLIGHT, NEXT, OPERATOR, OWN, ROOT, SESSION_ID, acrossReload, arm, begin, beside, command, drain, end, flush, overheard, prompt, refusals,
+  refuse, settle, switchLine, use,
 } from './harness'
-import type { Kept, Seen } from './harness'
+import type { HostCalls, Kept, Seen } from './harness'
 import { CLEARED, armedClear, engineClears, start } from './clear-shared'
 import { asked, idleSession } from './idle-shared'
 import {
-  DEFAULT_400, ENV_400, FULL, HELD, NOT_HELD, SAVED_400, corrections, lines, model, opened, resize, settled, soon, turn,
+  DEFAULT_400, ENV_400, FULL, HELD, MOMENTS, NOT_HELD, SAVED_400, SONNET, corrections, lines, model, opened, resize, settled, soon, turn,
 } from './auto-compact-shared'
 
 const NOTICE = '<task-notification>the helper finished</task-notification>'
@@ -419,5 +421,178 @@ describe("the check of the auto-compact window", () => {
     await $.classic.SessionStart({ source: 'clear', session_id: 'session-2', cwd: ROOT } as Parameters<Engine['classic']['SessionStart']>[0])
     await settle($, () => seen.submits.length === 1)
     expect(seen.submits[0]?.startsWith(CLEARED)).toBe(true)
+  })
+})
+
+// the check waits 1.5 seconds after its moment, and the work of a moment can
+// take longer: a slow disk, a slow hook, a handoff's compaction. a check that
+// came inside that work would find the setting not yet saved or a handoff's
+// step under way, or run its command inside a hook, which Claude Code refuses,
+// and nothing would come after it.
+describe('the auto-compact window at a moment whose own work takes 10 seconds', () => {
+  const START: (typeof MOMENTS)[number] = [
+    "the session's start",
+    async $ => {
+      await $.session.end({ reason: 'other', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+      await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    },
+  ]
+  const TURNED_ON: typeof MOMENTS = [
+    ['/auto-handoff on', $ => command($, 'on')],
+    ['/auto-handoff default on', $ => command($, 'default on')],
+  ]
+  // the calls that take the time: `slow` of the moment's work, by name, once.
+  const cases: [string, (typeof MOMENTS)[number][1], string[], { store?: Record<string, unknown> }][] = [
+    ...[START, ...MOMENTS].map(([what, comes]) => [what, comes, ['tool.register', 'session.root', 'command.run', 'turn.complete'], {}] as (typeof cases)[number]),
+    ...TURNED_ON.map(([what, comes]) => [what, comes, ['store.set'], { store: { 'default-setting': { enabled: false } } }] as (typeof cases)[number]),
+  ]
+  for (const [what, comes, slow, options] of cases) {
+    test(`${what}: nothing runs inside that work, and the check comes after it`, async ($, on) => {
+      const calls: HostCalls = {}
+      const seen = await settled($, overheard(on, calls), options)
+      resize(seen, SAVED_400)
+      let isSlow = false
+      calls.inside = async name => {
+        if (!slow.includes(name)) return
+        calls.inside = undefined
+        isSlow = true
+        await seen.clock.advance(10_000)
+      }
+      await comes($, seen)
+      expect(isSlow).toBe(true)
+      await flush($)
+      expect(seen.ran).toEqual([])
+      await soon($, seen)
+      expect(seen.ran).toEqual([FULL])
+    })
+  }
+
+  // a handoff that failed holds nothing back, so the end of its turn is the
+  // moment that corrects.
+  test("a main turn's end whose handoff compacts for 10 seconds and fails: the check comes after it", async ($, on) => {
+    const seen = await settled($, on, { compact: 'skip' })
+    resize(seen, SAVED_400)
+    seen.during = () => seen.clock.advance(10_000)
+    await handsOff($)
+    expect(seen.compacts).toEqual([OWN])
+    expect(seen.ran).toEqual([])
+    await soon($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+})
+
+describe('the auto-compact window after a step that throws', () => {
+  test('the write of the arm fails: the end of that turn corrects', async ($, on) => {
+    let isRefusing = false
+    on('state.set', { plugin: 'auto-handoff', key: 'pending' }, async (_$, e, next) =>
+      isRefusing ? ({ deny: 'the write failed in the test' } as never) : next(e))
+    const seen = await settled($, on)
+    resize(seen, SAVED_400)
+    const turnId = await begin($, 'some work')
+    isRefusing = true
+    // how the call ends is the engine's matter: it armed nothing.
+    const armed = await arm($).then(one => String(one.result), () => '')
+    isRefusing = false
+    expect(armed).not.toMatch(/^Armed\./)
+    await end($, turnId)
+    await soon($, seen)
+    expect(seen.compacts).toEqual([])
+    expect(seen.ran).toEqual([FULL])
+  })
+
+  test("the turn end's own work fails: that turn end is a moment all the same", async ($, on) => {
+    let refused = 0
+    let isRefusing = false
+    on('state.get', { plugin: 'auto-handoff', key: 'pending' }, async (_$, e, next) => {
+      if (!isRefusing) return next(e)
+      refused += 1
+      return { deny: 'the read failed in the test' } as never
+    })
+    const seen = await settled($, on)
+    resize(seen, SAVED_400)
+    const turnId = await begin($, 'some work')
+    isRefusing = true
+    await end($, turnId).catch(() => undefined)
+    isRefusing = false
+    expect(refused).toBeGreaterThan(0)
+    await soon($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+
+  test('the read after the command fails: nothing is said, and the next moment tries again', async ($, on) => {
+    const seen = await opened($, on, DEFAULT_400)
+    seen.autocompact = 'hangs'
+    await soon($, seen)
+    seen.inBreakdown = () => Promise.reject(new Error('no size in the test'))
+    await seen.finishAutocompact('overridden')
+    expect(lines(seen)).toEqual([])
+    seen.autocompact = 'sets'
+    await turn($)
+    await soon($, seen)
+    expect(seen.ran).toEqual([FULL, FULL])
+    expect(lines(seen)).toEqual([HELD])
+  })
+})
+
+describe('the size the context is counted against while auto-handoff is off', () => {
+  const OF_400 = '(268K of 400K tokens)'
+  const OF_1M = '(268K of 1000K tokens)'
+
+  async function gauge($: Engine, seen: Seen): Promise<string> {
+    seen.usage = { window: 1_000_000, tokens: 268_000, percent: 27 }
+    await prompt($, OPERATOR)
+    return seen.contexts.at(-1)?.find(text => text.startsWith('[Context gauge]')) ?? ''
+  }
+
+  // 400K that no command moves, read while auto-handoff was on; then off.
+  async function offAt400($: Engine, seen: Seen) {
+    await soon($, seen)
+    await command($, 'off')
+    expect(await gauge($, seen)).toContain(OF_400)
+  }
+
+  test("after a /model, the last read is another model's: the gauge counts against the window; turned on again, against the size read then", async ($, on) => {
+    const seen = await opened($, on, ENV_400)
+    await offAt400($, seen)
+    const before = seen.breakdowns
+    await model($, seen, { raw: 1_000_000, source: 'settings', model: SONNET })
+    await soon($, seen)
+    expect(seen.breakdowns).toBe(before)
+    expect(await gauge($, seen)).toContain(OF_1M)
+    resize(seen, ENV_400)
+    await command($, 'on')
+    await soon($, seen)
+    expect(await gauge($, seen)).toContain(OF_400)
+  })
+
+  test('auto-handoff turned off right after the /model, before its check: the same', async ($, on) => {
+    const seen = await opened($, on, ENV_400)
+    await soon($, seen)
+    await model($, seen, { raw: 1_000_000, source: 'settings', model: SONNET })
+    await command($, 'off')
+    await soon($, seen)
+    expect(await gauge($, seen)).toContain(OF_1M)
+  })
+
+  test('with no /model, the last read stays, over a turn and a /clear', async ($, on) => {
+    const seen = await opened($, on, ENV_400)
+    await offAt400($, seen)
+    await turn($)
+    await soon($, seen)
+    expect(await gauge($, seen)).toContain(OF_400)
+    // a cleared conversation has no reading yet; the ceiling shows the size.
+    await engineClears($)
+    await soon($, seen)
+    expect(await switchLine($)).toContain('65% of the window (260K)')
+  })
+
+  test('a /model whose own check read the size, and then off: that read stays', async ($, on) => {
+    const seen = await opened($, on, ENV_400)
+    await soon($, seen)
+    await model($, seen)
+    await offAt400($, seen)
+    await turn($)
+    await soon($, seen)
+    expect(await gauge($, seen)).toContain(OF_400)
   })
 })

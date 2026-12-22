@@ -112,7 +112,8 @@ import {
 // is one, or the operator's fixed target; 65% of the window as the
 // ceiling) and what a fresh context here starts at,
 // measured after a compaction. at 65% and at 70% a note rides on a
-// main-thread tool result, once each per context.
+// main-thread tool result, once each per context (again if the size that the
+// context is counted against grows).
 //
 // Claude Code also compacts on its own at a size of its own, the auto-compact
 // window, which can be far under the model's: 400K tokens on a 1M model, where
@@ -166,6 +167,7 @@ const carrying = { plugin: 'auto-handoff', key: 'carrying' } as const
 const clearWait = { plugin: 'auto-handoff', key: 'clearWait' } as const
 const run = { plugin: 'auto-handoff', key: 'run' } as const
 const windowMemory = { plugin: 'auto-handoff', key: 'windowNotes' } as const
+const undelivered = { plugin: 'auto-handoff', key: 'undelivered' } as const
 // the mod's own folder in Claude Code's configuration folder, and the
 // setting file in each project's folder in it: the setting in force, for
 // status lines (mirrorSetting).
@@ -308,7 +310,7 @@ const REFRESH_WORD = 'refresh'
 // turn starts on the context the crossing just compacted or cleared, so no
 // threshold compaction and no summary computed ahead of time comes first in it.
 const IDLE_QUIET = 20 * 60_000
-// a note on a main-thread tool result, once each per context; the last
+// a note on a main-thread tool result, once each per context (reminder); the last
 // call comes before an automatic compaction, which keeps no retention hint.
 const REMIND_PERCENT = 65
 const LAST_CALL_PERCENT = 70
@@ -438,6 +440,10 @@ let clearing: ClearCrossing | null = null
 // auto-compact was off then, and before the first read. a module variable: a
 // /clear keeps it, and a reload drops it until the session start's check.
 let compactsAt: number | null = null
+// a /model ran since that read, so it can be another model's. the /model's own
+// check reads again; with auto-handoff off no check reads, and it drops that
+// read instead (checkWindow).
+let isReadOutdated = false
 // the check of the auto-compact window that a moment asked for. one at a
 // time: a moment that comes while it waits sets it again.
 let windowTimer: Timer | null = null
@@ -459,12 +465,17 @@ let windowNotes: WindowNotes = {}
 let stepsUnderWay = 0
 let stepsEnded = 0
 // a handoff's continuation has not reached claude: from the crossing that
-// owes it until the main turn that carries it starts, or until the handoff
-// lets it go. under a /goal set again after a clear, until the first main turn
-// of the cleared conversation starts. the record (owed) does not say it: it
-// ends when the mod's own copy enters, before that copy's turn starts, and a
-// /goal's continuation never has one.
+// owes it until the main turn that carries it starts, until a row carries it
+// into a main turn that runs already, or until the handoff lets it go. under a
+// /goal set again after a clear, until the first main turn of the cleared
+// conversation starts. the record (owed) does not say it: it ends when the
+// mod's own copy enters, before that copy's turn starts, and a /goal's
+// continuation never has one.
 let isUndelivered = false
+// the session's state marks a /goal's continuation as undelivered too
+// (undelivered), for a reload, which finds no record of it. the main turn that
+// ends the wait writes that mark only where this says there is one.
+let isUndeliveredMarked = false
 
 // a turn end as a clear's checks read it (TurnEndSeen): the background work
 // in flight, each by its kind and a shell task's command line (null for any
@@ -2160,16 +2171,26 @@ async function compacted($: EngineInterface) {
 }
 
 // the note for a main-thread tool result, the first time the context
-// reaches 65% and then 70%; null otherwise.
+// reaches 65% and then 70%; null otherwise. a note is given against the size
+// that the context is counted against then, and that size can grow within the
+// context (a correction of the auto-compact window that held, a /model): 65%
+// of the larger one is a point not reached before, so a note given against a
+// smaller size does not use it up. when the size gets smaller, a note given
+// already does not come again. the last call uses up the note at 65% too.
 async function reminder($: EngineInterface): Promise<string | null> {
   const context = await measure($)
   const percent =
     context.percent ?? (context.tokens === undefined ? undefined : Math.floor((context.tokens / context.window) * 100))
   if (percent === undefined || percent < REMIND_PERCENT) return null
   const level = percent >= LAST_CALL_PERCENT ? LAST_CALL_PERCENT : REMIND_PERCENT
+  const { window: size } = context
   const { value: given, version } = await $.state.get(reminded)
-  if ((given ?? 0) >= level) return null
-  if (!(await $.state.set(reminded, level, { ifVersion: version })).isSet) return null
+  // absent in one that an earlier version kept: that note can come once more.
+  const at65 = given?.at65 ?? 0
+  const at70 = given?.at70 ?? 0
+  if ((level === LAST_CALL_PERCENT ? at70 : at65) >= size) return null
+  const now = level === LAST_CALL_PERCENT ? { at65: Math.max(at65, size), at70: size } : { at65: size, at70 }
+  if (!(await $.state.set(reminded, now, { ifVersion: version })).isSet) return null
   const isOnNow = await isOn($)
   return reminderText(level, percent, isOnNow, isOnNow ? await ownRefused($) : await offRefused($))
 }
@@ -4519,6 +4540,10 @@ async function owedRow($: EngineInterface, e: RowIn, row: RowIn, next: RowNext):
     await unclaim($, due, `the input that was to carry the continuation (door ${e.door}, from ${e.origin.kind}) was not stored: ${reason(error)}`)
     throw error
   }
+  // a delivery is folded into the main turn that runs, so claude has the
+  // continuation now. a row by another door is stored before the turn that it
+  // starts, and that turn's start says so (owedMoment).
+  if (e.door === 'delivery') isUndelivered = false
   await give($, due.text, e.door, e.origin.kind)
   return result
 }
@@ -4698,6 +4723,10 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     // that other input started ahead of it, and that may not carry it, leaves
     // it undelivered.
     if (!due || (due.isGiven && !due.isSent) || moment.turnStarted.includes(due.text)) isUndelivered = false
+    if (isUndeliveredMarked) {
+      isUndeliveredMarked = false
+      await $.state.set(undelivered, null)
+    }
     if (due && (!due.isGiven || due.isSent) && moment.turnStarted.includes(due.text)) await $.state.set(owed, null, { ifVersion: dueVersion })
     return
   }
@@ -4735,6 +4764,13 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     const { value: due, version: dueVersion } = await $.state.get(owed)
     const isGivenBack = due?.isClaimed === true || due?.isSent === true
     isUndelivered = due != null && (!due.isGiven || isGivenBack)
+    // the continuation that went with a /goal has only its mark. its turn may
+    // have started before this read: then claude has it.
+    const { value: isMarked } = await $.state.get(undelivered)
+    if (isMarked) {
+      isUndeliveredMarked = true
+      if (lastStarted === null) isUndelivered = true
+    }
     if (due && isGivenBack) await $.state.set(owed, owedAgain(due), { ifVersion: dueVersion })
     if (carried && waiting === null) {
       await $.state.set(carrying, null)
@@ -5722,6 +5758,10 @@ async function afterClear(
       await owedMoment($, { cleared: due })
       return result
     }
+    // the mark before the /goal, whose turn ends it. a write that another
+    // plugin's hook refuses costs only that mark, and not the continuation.
+    isUndeliveredMarked = true
+    await $.state.set(undelivered, true).catch(() => undefined)
     // with the goal not set again, no turn would start: a prompt starts one.
     $.command.run({ command: 'goal', args: due.goal }).catch(error => void goalNotSet($, reason(error)))
     return { ...result, additionalContext: [...(result.additionalContext ?? []), ...pieces(`${GOAL_CONTEXT_LEAD}${due.text}`)] }
@@ -5764,6 +5804,7 @@ async function readWindow($: EngineInterface): Promise<WindowRead | null> {
   const found = context.breakdown
   if (found === undefined) return null
   compactsAt = found.isAutoCompactEnabled ? found.rawMaxTokens : null
+  isReadOutdated = false
   return {
     window: context.window,
     size: found.rawMaxTokens,
@@ -5784,7 +5825,12 @@ async function checkWindow($: EngineInterface) {
   // before the first read of the state: a step of a handoff that ends after it
   // is counted, one that ended before it is in the state (isHandingOff).
   const ended = stepsEnded
-  if (!(await isOn($))) return
+  if (!(await isOn($))) {
+    // nothing is read, so the gauge counts against the window until a check
+    // with auto-handoff on reads the new model's size.
+    if (isReadOutdated) compactsAt = null
+    return
+  }
   const { value: armed } = await $.state.get(pending)
   const found = await readWindow($)
   if (found === null || !found.isEnabled) return
@@ -5859,7 +5905,7 @@ async function corrected($: EngineInterface, model: string) {
     log(
       $,
       `set Claude Code's auto-compact window to ${kilo(found.window)} tokens, this model's full window: with a smaller one, ` +
-        "Claude Code compacts on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a " +
+        "Claude Code can compact on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a " +
         'smaller one, turn auto-handoff off here (/auto-handoff off), then set it with /autocompact.',
     )
     return
@@ -5900,6 +5946,7 @@ async function keepWindowNotes($: EngineInterface) {
 // the command's end.
 const modelCommand: MatchedHook<'command.run', { command: 'model' }> = async ($, e, next) => {
   const result = await next(e)
+  isReadOutdated = true
   checkWindowSoon($)
   return result
 }
@@ -6296,6 +6343,7 @@ const sessionEnded: Hook<'session.end'> = async ($, e, next) => {
   await $.state.set(clearWait, null)
   await $.state.set(run, null)
   await $.state.set(windowMemory, null)
+  await $.state.set(undelivered, null)
   return next(e)
 }
 

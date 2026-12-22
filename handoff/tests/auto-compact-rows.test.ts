@@ -45,7 +45,7 @@ describe("the auto-compact window at a session's start", () => {
     await soon($, seen)
     expect(lines(seen)).toEqual([
       "set Claude Code's auto-compact window to 200K tokens, this model's full window: with a smaller one, Claude Code " +
-        "compacts on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a smaller " +
+        "can compact on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a smaller " +
         'one, turn auto-handoff off here (/auto-handoff off), then set it with /autocompact.',
     ])
   })

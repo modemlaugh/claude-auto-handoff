@@ -414,6 +414,15 @@ export type ContextMeter = {
 // when the context started; figure null for the bootstrap figure.
 export type PinnedFigure = { figure: number | null }
 
+// the context reminders given in this context: for each, the size that the
+// context was counted against when it came, in tokens (the largest, where it
+// came more than once), and 0 for one that has not come.
+export type RemindersGiven = {
+  at65: number
+  // the last call.
+  at70: number
+}
+
 // what the mod remembers of one model's auto-compact window: the size at
 // which Claude Code compacts on its own, which the mod sets to the model's
 // full window (checkWindow).
@@ -449,8 +458,8 @@ declare module 'claude-code' {
       // the retry the mod asked for.
       retry: PendingRetry | null
       floor: ContextFloor | null
-      // the context reminder already given in this context: 65 or 70.
-      reminded: number | null
+      // the context reminders already given in this context; null for none.
+      reminded: RemindersGiven | null
       // what the mod saw at the turn ends of a turn that armed a handoff.
       watch: GoalWatch | null
       // the version trip-wire's note, due once on a main-thread tool result.
@@ -486,6 +495,10 @@ declare module 'claude-code' {
       run: number | null
       // the models whose auto-compact window the mod could not set.
       windowNotes: WindowNotes | null
+      // the continuation went with a /goal set again after a clear, and no
+      // main turn of the cleared conversation has started: for a reload of the
+      // mod, as no record (owed) holds that continuation.
+      undelivered: true | null
     }
   }
 }

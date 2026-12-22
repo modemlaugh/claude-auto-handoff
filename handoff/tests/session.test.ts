@@ -29,6 +29,7 @@ const AT_END: { [K in keyof PluginState['auto-handoff']]: PluginState['auto-hand
   clearWait: null,
   run: null,
   windowNotes: null,
+  undelivered: null,
 }
 
 // a plugin above the mod that reports each value the mod writes. a test's

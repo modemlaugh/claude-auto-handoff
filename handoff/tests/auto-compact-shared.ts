@@ -15,7 +15,7 @@ export const FULL = 'autocompact 1000000'
 // auto-compact was 400K.
 export const HELD =
   "set Claude Code's auto-compact window to 1000K tokens, this model's full window: with a smaller one, Claude Code " +
-  "compacts on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a smaller one, " +
+  "can compact on its own before auto-handoff's ceiling. The size is saved in your user settings. To keep a smaller one, " +
   'turn auto-handoff off here (/auto-handoff off), then set it with /autocompact.'
 export const NOT_HELD =
   'the auto-compact window is 400K tokens, and /autocompact 1000000 did not take effect in this session. Claude Code ' +
