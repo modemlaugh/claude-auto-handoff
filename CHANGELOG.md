@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Claude Code no longer compacts a session before Claude can hand off. It
+  compacts by itself at the auto-compact window, which can be 400K tokens on
+  a model with a 1M window: under the ceiling, with no retention hint and no
+  continuation prompt. Where auto-handoff is on, the plugin now sets that
+  size to the model's full window with Claude Code's own `/autocompact`, and
+  says why in the transcript. It raises a smaller size that you set, too, and
+  Claude Code saves the size in your user settings, for every project. To
+  keep a smaller one, turn auto-handoff off, then set it with `/autocompact`.
+  Where a smaller size holds all the same, the context gauge, the figures in
+  the system prompt, the notes at 65% and 70% and `/auto-handoff status`
+  count against it.
 - Installs follow the `stable` branch. The plugin list fetches the plugin
   from `stable`, which moves only at a release, so work merged to `main`
   reaches you at the next release. An install made before this change

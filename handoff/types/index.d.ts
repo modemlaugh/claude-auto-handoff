@@ -150,7 +150,8 @@ export type ContextFloor = {
 }
 
 // the context gauge's reading: Claude Code's own figures for the window, as
-// the status line shows them.
+// the status line shows them; where Claude Code compacts on its own at a
+// smaller size, `window` is that size, and `percent` is of it.
 export type ContextReading = {
   tokens: number
   window: number
@@ -413,6 +414,32 @@ export type ContextMeter = {
 // when the context started; figure null for the bootstrap figure.
 export type PinnedFigure = { figure: number | null }
 
+// the context reminders given in this context: for each, the size that the
+// context was counted against when it came, in tokens (the largest, where it
+// came more than once), and 0 for one that has not come.
+export type RemindersGiven = {
+  at65: number
+  // the last call.
+  at70: number
+}
+
+// what the mod remembers of one model's auto-compact window: the size at
+// which Claude Code compacts on its own, which the mod sets to the model's
+// full window (checkWindow).
+export type WindowNote = {
+  // the mod's /autocompact ran and did not take effect: it is not run again.
+  isNotHeld?: true
+  // that was said, once Claude Code compacted at a smaller size.
+  isNotHeldSaid?: true
+  // it was said that the environment variable sets a smaller size.
+  isEnvSaid?: true
+}
+
+// the notes by model id, for as long as the Claude Code process runs. a
+// module variable keeps them across a /clear; this copy is for a reload of the
+// mod, and the mod writes it again after a /clear.
+export type WindowNotes = { [model: string]: WindowNote }
+
 // a value added to PluginState below needs a line in the mod's session.end
 // hook (sessionEnded), and one in the table of tests/session.test.ts, which
 // holds that hook to this contract: tsc fails until the table names it.
@@ -431,8 +458,8 @@ declare module 'claude-code' {
       // the retry the mod asked for.
       retry: PendingRetry | null
       floor: ContextFloor | null
-      // the context reminder already given in this context: 65 or 70.
-      reminded: number | null
+      // the context reminders already given in this context; null for none.
+      reminded: RemindersGiven | null
       // what the mod saw at the turn ends of a turn that armed a handoff.
       watch: GoalWatch | null
       // the version trip-wire's note, due once on a main-thread tool result.
@@ -466,6 +493,12 @@ declare module 'claude-code' {
       // operator's last input; carried across a handoff's own clear
       // (ClearCrossing). null for none.
       run: number | null
+      // the models whose auto-compact window the mod could not set.
+      windowNotes: WindowNotes | null
+      // the continuation went with a /goal set again after a clear, and no
+      // main turn of the cleared conversation has started: for a reload of the
+      // mod, as no record (owed) holds that continuation.
+      undelivered: true | null
     }
   }
 }

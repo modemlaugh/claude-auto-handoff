@@ -103,6 +103,9 @@ export async function cancelWaits($: Engine, seen: Seen, path: Path, window: Win
     expect(refusals(seen)).toBe(1)
   }
   offElsewhere(seen)
+  // the check of the auto-compact window that follows the turn end reads the
+  // setting too: it is past before the late read is armed.
+  if (path === 'timer') await seen.clock.advance(2_000)
   if (path === 'turn end') await plain($, 'turn-end-early')
   await plain($, window === 'rules' ? 'check-late' : 'store-late', window === 'rules' ? '' : '1')
   if (path === 'timer') await seen.clock.advance(HOLD)

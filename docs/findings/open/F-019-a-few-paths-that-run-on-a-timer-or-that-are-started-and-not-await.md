@@ -4,7 +4,7 @@ trust-boundary: Handoff execution
 status: accepted
 anchor-file: handoff/hooks/register.ts
 anchor-function: holdOver
-anchor-line: holdTimer = $.clock.after(HOLD_WAIT, () => void crossIfIdle($))
+anchor-line: holdTimer = $.clock.after(HOLD_WAIT, () => void handoffStep(() => crossIfIdle($)))
 links: docs/threat-model.md, "Risks that are not remediated"
 ---
 

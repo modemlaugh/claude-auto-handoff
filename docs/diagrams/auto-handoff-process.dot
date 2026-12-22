@@ -14,6 +14,9 @@ digraph process {
   gauge [label="Each turn: a [Context gauge] line on each prompt;\nmcp__auto-handoff__context for a fresh reading;\ncontext-<session id>.json at each turn end, for status lines",
          fillcolor="#f3f3f3", color="#999999"];
 
+  window [label="Where auto-handoff is on, the plugin keeps the size at which\nClaude Code compacts by itself at the model's full window\n(/autocompact), so that no compaction comes before the ceiling",
+          fillcolor="#f3f3f3", color="#999999"];
+
   subgraph cluster_start {
     label=<<b>Who starts it</b>>; style="rounded,filled"; fillcolor="#fff8e6"; color="#c9a227"; fontname="Helvetica";
     self [label="Claude, with auto-handoff on:\na clean seam past the figure\n(calibrated from the project's handoffs;\n400K, or half the window, until there are five;\nor the operator's context target);\n65% of the window is the ceiling"];
@@ -55,6 +58,7 @@ digraph process {
   fresh [label="The fresh context reads the continuation\nand goes on with the work", style="rounded,filled,bold", fillcolor="#e3f4e8", color="#3d8b57"];
 
   gauge -> self [style=dashed];
+  window -> self [style=dashed];
   self -> s1;
   cmd -> s1;
   s1 -> s3 -> s4 -> s6;
@@ -78,6 +82,7 @@ digraph process {
   fail -> cross [style=dotted, label="retry", color="#c0563b", fontcolor="#c0563b", constraint=false];
   fresh -> gauge [style=dashed, label="the next handoff", constraint=false];
 
+  {rank=same; gauge; window;}
   {rank=same; self; cmd; idle;}
   {rank=same; check; notool;}
 }

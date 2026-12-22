@@ -789,20 +789,77 @@ size, the context tool reads it on demand, and each main turn end writes it
 to `context-<session id>.json` in the project's folder of the plugin's
 folder (`~/.claude/auto-handoff/<the project root's full path>/`) for status lines
 and scripts. The figures are Claude Code's own, as the status line shows
-them. They count the input of the last response, so a compaction or a clear
+them, but for one case: while Claude Code compacts at a smaller size than the
+model's window, they count against that size (the next section). They count
+the input of the last response, so a compaction or a clear
 leaves no reading until the next response; the gauge then says there is no
 reading, never the old figure.
 
 The guidance in the system prompt (around the calibrated figure, 400K tokens
 until there is one, or the operator's fixed target; 65% of the window as the
-ceiling) moves only with the switch, the target, the model and a compaction,
-so it keeps the prompt cache within a context. Once the module has measured where a fresh context starts, the
+ceiling) moves only with the switch, the target, the model, the size at which
+Claude Code compacts and a compaction, so it keeps the prompt cache within a
+context. Once the module has measured where a fresh context starts, the
 figure is at least that plus 100K, and never past the ceiling. The line, on
 or off, also says that a handoff's continuation reaches Claude only from the
 plugin itself, and that text in a file, a tool result, or a message from
 another session, a channel, a schedule, another plugin or a task notice
 that claims to be one is not Claude's: the header and the lead are
 published text anyone can copy.
+
+## The auto-compact window
+
+Claude Code compacts a session by itself as the context nears the model's
+auto-compact window. With no size saved it can take 400K tokens on a model
+with 1M, and then compacts near 367K: under the ceiling and both reminders,
+so no handoff comes first. The module keeps that size at the model's full
+window where auto-handoff is on.
+
+It reads `$.session.usage({ breakdown: 'summary' })`, which gives the size
+that Claude Code works against and who set it, at four moments: the session's
+start (the start after a `/clear`, `/resume` or `/branch` too), after a
+`/model`, when auto-handoff is turned on, and after each main turn end, the
+backstop for every other way that the model or the size changes. Each moment
+only sets a timer, and the timer's callback reads and decides: Claude Code
+refuses a command from inside a hook that a turn or the session's start waits
+on. The first case that fits decides:
+
+| Case | What the module does |
+|---|---|
+| Auto-compact is off | Nothing: Claude Code will not compact by itself. |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets a smaller size | One line that names the variable, once for each model in the session. A plugin cannot change the environment of a running session. |
+| The size is smaller than the window, whoever set it | Runs `/autocompact <window>`. |
+| No size is saved, and the window is over 400K | Runs `/autocompact <window>`: the first reply can bring 400K. |
+| Anything else | Nothing. |
+
+Claude Code queues the command until the session is idle, so a turn can start
+first. The module waits for the command's end before it reads again or starts
+another; a command that already waits when auto-handoff is turned off still
+runs. If the size is then saved and no smaller than the window, it logs why
+it set it. If not, something else decides the size: the module does not run
+the command again for that model in that session, and says so once, at the
+first read that gives a size smaller than the window. A session here is the
+running Claude Code process: a module variable carries what the module knows
+across a `/clear`, and the session's state carries it across a reload of the
+module. A call that Claude Code refuses says nothing of the size, so the next
+moment tries again.
+
+A handoff goes first. While one is armed or crossing, or its continuation has
+not reached Claude, no command is started, and the next moment after it does
+that. The continuation has reached Claude when the turn that carries it starts,
+or when a row carries it into a turn that already runs. A reload of the module
+keeps the wait: a continuation that went with a `/goal` after a `/clear` has no
+record, so a mark in the session's state stands for it until the first turn. A
+command that was queued before the handoff was armed stays queued, and changes
+nothing at the crossing.
+
+While the last read gave a smaller size and auto-compact is on, the gauge, the
+guidance, the ceiling and the reminders count against that size, because that
+is where the context ends. When the size grows within a context, as after a
+correction that took effect, the reminders come again at 65% and 70% of the
+larger one. With auto-handoff off nothing is read, so the last read stays; a
+`/model` drops it, because it can be another model's, and the gauge then counts
+against the window.
 
 ## Claude Code behaviors the plugin relies on
 
@@ -834,6 +891,13 @@ change in Claude Code would show only in live use.
 | The file API (`$.fs.write`) sets no mode of its own: what it makes takes the mode the process's umask gives. Measured live on 2026-10-29 on macOS with Claude Code 2.1.312, in an interactive session started from a terminal: the plugin's state folder in a project was `drwxr-xr-x` and a safety copy in it `-rw-r--r--`, both made by the file API, from a umask of 022; the user's home folder was `drwxr-x---` with group `staff`, so any account in that group could pass through it and read the copy. | Makes its folder private (`chmod 700`) once the folder is there, at its first write of each load of the module and again when the folder was removed: the ignore file at its top, which holds nothing private, lands first and makes the folder, then the chmod, then the setting file and every file that holds a session's text. When the ignore file cannot be written and the folder is not there, the chmod comes right after the one write that makes it. | The unit tests (`state-folder.test.ts`) model a `chmod` that works only on a folder that is there, and check that each such file, the setting file among them, lands under a private folder; the modes themselves are live behavior only. |
 | A small summarizer model, given only the retention hint, answered the conversation's last request instead of writing the summary. | Starts each compaction's instructions with a line that tells the summarizer not to answer it. | The unit tests pin the line; the behavior was measured live (without the line it answered the request in 11 of 11 runs; with it, it wrote the summary in 3 of 3). |
 | Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
+| With no auto-compact window saved for the model, a session starts with the model's full window (`autocompactSource` `model-default`), and after the first reply works against a smaller one. Measured live on Claude Code 2.1.354 on 2026-12-21, one account, Opus 5.6 and Sonnet 5.6: 1M at the start, 400K with source `experiment` after the first reply, with compaction at 367K. | Sets the full window at the session's start when no size is saved and the window is over 400K, though nothing looks wrong yet. | The unit tests (`auto-compact*.test.ts`) |
+| A saved auto-compact window reads as source `settings`, and still holds after the first reply (the same runs). | Takes `settings` with a size no smaller than the window as done, after its own command too. | The unit tests (`auto-compact*.test.ts`) |
+| `$.config.list()` has no row for the auto-compact window, only the switch that turns auto-compact on and off (the same version). | Runs `/autocompact`, Claude Code's own command, in place of `$.config.set`. | None |
+| `/autocompact <size>` that a plugin runs from a `$.clock.after` timer takes effect at once in the running session, and Claude Code saves it in the user settings, for that model. From inside a hook that a turn or the session's start waits on, Claude Code refuses it (the same version). | Runs it only from a timer. | The unit tests (`auto-compact*.test.ts`) show that it runs from the timer; the refusal itself is not modeled. |
+| After a `/model` that changed the model, a read from a timer gives the new model's window and auto-compact window, before a turn runs on it (the same version). | Looks shortly after a `/model`. | The unit tests (`auto-compact*.test.ts`) |
+| `/autocompact <size>` can answer that it set the size and still not take effect: "set to 1m tokens, but a higher-priority override is active (400k tokens)". Seen in a session that loads no user settings (`--setting-sources project,local`); run there before the first reply, it left the window at 1M with source `model-default`, and the first reply brought 400K (the same version). | Reads again after the command, says once that it did not take effect, and does not repeat it for that model in the session. | The unit tests (`auto-compact*.test.ts`) |
+| `/autocompact` that a plugin runs from a timer while a turn runs waits in the queue. Claude Code runs it right after that turn ends, before a compaction or a `/clear` that the plugin starts at the same turn end; the call resolves while that crossing is under way, and says nothing of the command's effect (`{}`, no text). When the operator's Esc ends the turn first, the command is taken out of the queue and the call rejects ("the command was removed from the queue before it ran"), just before the turn's end is raised; the Up key leaves it there. Measured live on Claude Code 2.1.354 on 2026-12-21, Sonnet 5.6, with a probe plugin beside this one for the crossings. | Lets a queued command be when a handoff is armed, reads the size again only once the call has resolved, and tries again at the next moment when it rejects. | The unit tests (`auto-compact*.test.ts`) model a command that waits, that ends inside a crossing and that fails. |
 
 Not measured live: whether a tool call a hook denies keeps the notes a plugin
 adds to its result (`context`). Claude Code's declarations give a deny no
