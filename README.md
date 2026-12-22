@@ -51,7 +51,9 @@ seam and puts Claude in charge of what carries over:
 
 The plugin also gives Claude a context gauge: a `[Context gauge]` line on
 each prompt, and a `context` tool for a fresh reading in the middle of a
-turn.
+turn. And it keeps Claude Code's own compaction out of the way: where
+auto-handoff is on, it sets the size at which Claude Code compacts by itself
+to the model's full window (see "Claude Code's own compaction" below).
 
 The diagram shows a handoff from start to finish: who starts it, what the
 skill does, what the plugin checks, and how the handoff crosses into a fresh
@@ -218,7 +220,10 @@ decides the moment.
   never past the ceiling.
 - **The ceiling:** 65% of the window. Past it, Claude finishes the unit of
   work it is in and hands off at that seam, and starts no new big unit. At
-  65% and again at 70% the plugin adds a note to a tool result.
+  65% and again at 70% the plugin adds a note to a tool result. While Claude
+  Code compacts at a smaller size than the window (see "Claude Code's own
+  compaction" below), that size takes the window's place in all of these
+  figures.
 - Running work never holds a handoff back: subagents, background commands
   and monitors keep running, and their results arrive after the handoff.
   While a job runs of a plugin that stops a session's jobs when the
@@ -265,6 +270,37 @@ and the lines that tell you a dropped or failed `/handoff` did not go
 through, which then do not ask you to type it again), and Claude starts
 none of the handoff steps for one of its own. Your
 PreToolUse hooks are not asked about the plugin's tools.
+
+### Claude Code's own compaction
+
+Claude Code compacts a session by itself when the context nears the model's
+auto-compact window, the size that `/autocompact` sets. That size can be far
+below the model's window: with no size saved, Claude Code can take 400K
+tokens on a model that has 1M. It then compacts before Claude reaches the
+ceiling, with no retention hint and no continuation prompt.
+
+So in a session where auto-handoff is on, the plugin runs `/autocompact` with
+the model's full window when the size is smaller, whoever set it, and also
+when no size is saved and the window is over 400K tokens. It looks when the
+session starts (after a `/clear`, `/resume` or `/branch` too), after a
+`/model`, when you turn auto-handoff on, and at the end of each turn. The
+transcript shows the command and its answer, and one line from the plugin
+that says why.
+
+- **The size is saved for you, not for the project.** Claude Code keeps it in
+  your user settings, one size for each model, and it holds in every project,
+  also where auto-handoff is off. It stays saved when you remove the plugin.
+  `/autocompact` sets another at any time.
+- **To keep a smaller size,** turn auto-handoff off (`/auto-handoff off` in a
+  project, `/auto-handoff default off` for every project with no setting of
+  its own), then set the size with `/autocompact`. A session in any project
+  where auto-handoff is still on raises it again.
+- **Where the plugin cannot change it,** it says so once and counts against
+  the size that holds. That is so when the environment variable
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets a smaller size, and when the command
+  does not take effect because something else decides the size; the plugin
+  does not try again for that model in that session.
+- **With Claude Code's auto-compact turned off,** the plugin changes nothing.
 
 ### How the figure is calibrated
 
@@ -648,6 +684,8 @@ the whole folder (`rm -r ~/.claude/auto-handoff`), not one project's
 folder in it: a project's folder can hold another project's beneath it.
 INSTALL.md's Uninstall section removes those too, and the
 `.claude/state/auto-handoff/` folders earlier versions left in projects.
+The auto-compact window that the plugin set stays in your Claude Code user
+settings: set another size with `/autocompact` if you want one.
 
 Not sure which install you have? `claude plugin list` lists a marketplace
 install as `auto-handoff@claude-auto-handoff`, and a link install as
@@ -668,6 +706,11 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
   plugin's log line says why.
 - **Claude says the plugin refuses its handoffs until your next input:**
   that is the cap above. Send any message, and Claude may hand off again.
+- **Claude Code compacted the session before Claude handed off:** the
+  auto-compact window was smaller than the model's window. The plugin raises
+  it (see "Claude Code's own compaction" above), but the command waits until
+  the session is idle: a size that gets smaller at the start of a long turn
+  can still compact that turn.
 - **The session was compacted while you were away:** that is Claude
   Code's own idle compaction. A conversation of 200K tokens or more, left
   idle for about 54 minutes, is compacted before its one-hour prompt cache

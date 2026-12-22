@@ -109,19 +109,19 @@ interactive it does nothing.
 
 | Event | What the plugin sees | What it can change |
 |---|---|---|
-| `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices. |
+| `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices; sets the timer of the auto-compact window's check (see "What it writes, and where"). |
 | `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript. |
 | `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on, the context figures Claude hands off around, and where a continuation comes from. |
 | `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside your prompt as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
 | `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. |
 | `turn.step` | The token counts of each model response in the main conversation. | Counts them for calibration; may start a price fetch for a model whose prices are missing. |
 | `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to a main-thread tool result (the 65% and 70% reminders, and notes about an armed handoff). |
-| `command.run` | `/handoff`, `/clear`, `/goal` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. |
-| `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session. |
+| `command.run` | `/handoff`, `/clear`, `/goal` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. After a `/model`, from any origin, sets the timer of the auto-compact window's check; it passes the command on as it came. |
+| `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session; sets the timer of the auto-compact window's check. |
 | `session.compact` | Every compaction of the main conversation: yours, Claude Code's, or its own. | Adds the retention hint to the summarizer's instructions. Can hold Claude Code's idle compaction back and ask Claude to hand off in its place. |
 | `session.append` | Each user row written to the conversation. | After a compaction, may add the continuation to an operator row or this plugin's own row. Marks copies of four of its phrases (see "Prompt injection across a handoff") in other senders' rows as imitations. |
 | `classic.Stop` | The input of each turn's Stop event, and what other Stop hooks answered. | At the end of a turn that armed a handoff, sets a `/goal`'s check aside, so the handoff can go ahead. |
-| `classic.SessionStart` | The input of each SessionStart event. | After its own clear under a `/goal`, gives the continuation to the cleared conversation as hook context. |
+| `classic.SessionStart` | The input of each SessionStart event. | After its own clear under a `/goal`, gives the continuation to the cleared conversation as hook context. After a `/clear`, a `/resume` or a `/branch`, sets the timer of the auto-compact window's check. |
 
 ### What it writes, and where
 
@@ -146,6 +146,15 @@ interactive it does nothing.
   model prices. The plugin sets no permissions on that store; who can read
   it depends on the engine's file mode and the containing folders' permissions,
   rather than the system-specific control "Private folder".
+- One setting of Claude Code's own, through Claude Code's own command: the
+  auto-compact window, the size at which Claude Code compacts by itself. In
+  an interactive session where auto-handoff is on, the plugin runs
+  `/autocompact` with the model's full window when the size is smaller, or
+  when none is saved and the window is over 400K tokens. Claude Code saves
+  it in your user settings, for that model and for every project, and it
+  stays there when the plugin is removed. The plugin never edits a settings
+  file itself, and the one value that it passes is a number that Claude Code
+  reported.
 - Earlier versions kept those files in each project, in
   `.claude/state/auto-handoff/`. Moving them out of the project retired a
   class of problems previously remediated one by one: a setting file that a repository commits, or that a checkout
@@ -245,6 +254,8 @@ path is at "Tracker instructions".
   hook context.
 - A `/clear` it runs itself, a compaction with the retention hint, and
   the `/goal` set again with its condition after a clear.
+- An `/autocompact` it runs itself (see "What it writes, and where"), whose
+  answer stands in the transcript.
 - When a handoff cannot finish: both prompts in the transcript, the
   continuation in your prompt box when safe to place there for you to
   send or not, and a short notice.
@@ -308,11 +319,14 @@ Prompts and commands cross from the terminal, Remote Control, Slack, peers,
 channels and schedules into setting changes, handoff grants and the words
 a `/handoff` passes on to the skill. In the
 hooks module this includes isMine, carries, grantSteps, prompt.submit,
-command.run and turn.start.
+command.run and turn.start. In the other direction, the model's window and
+the auto-compact window that Claude Code reports cross into one setting of
+Claude Code's own: the plugin runs `/autocompact` with the full window, which
+Claude Code saves in the user settings.
 
-Outer trust zones: Operator input, Other senders, External content
+Outer trust zones: Operator input, Other senders, External content, Claude Code
 Inner trust zone: Plugin
-Entry points: prompt.submit; command.run; turn.start
+Entry points: prompt.submit; command.run; turn.start; the context's usage
 Files: `handoff/hooks/register.ts`
 
 #### Session files and recovery
@@ -537,10 +551,10 @@ are review targets, not claims that every threat has a known vulnerability.
 | T-02 | Project instructions impersonate the handoff skill so that a grant executes a different plan. | Content that Claude reads | Prompt injection | high: Operator authority | high | accepted risk: A project skill is configuration that Claude Code loads as instructions, so no system-specific control acts here and no classifier is expected to treat it as an injected instruction; F-004 accepts the equal project-instruction channel and the operator requested a handoff. | none | F-004 |
 | T-03 | Another sender repeats /handoff, starting handoffs with no cap on their number and consuming the session budget. | Another session or channel | Denial of service | medium: Session budget | medium | partially mitigated: A deny rule stops every handoff, a sender's included, but F-009 accepts unrestricted sender grants so schedules and collaborating sessions can continue unattended work; the small-handoff cap applies only to Claude's own handoffs. | Tool permission verdicts | F-009 |
 | T-58 | Another sender writes instructions after the shape word of a /handoff it sends, so that they reach the handoff skill inside a command that the skill counts as the operator's. | Another session or channel | Prompt injection | high: Operator authority | low | mitigated: Other senders' command words pass on such a /handoff, in a session the module runs in, with only its shape word, or with no words, so nothing else that the sender wrote reaches the skill there; the operator's own /handoff passes on as typed. | Input origin marks; Other senders' command words | none |
+| T-63 | The plugin raises an auto-compact window that the person set to keep contexts small, so that sessions in every project, those with auto-handoff off among them, grow to the model's full window and cost more. | No attacker: a mistake | Tampering | medium: Session budget | medium | partially mitigated: Window correction limits keep the change to projects where auto-handoff is on and say in the transcript how to keep a smaller size, but Claude Code saves one size for each model for the whole account, as F-113 records. | Window correction limits; Operator setting check | F-113 |
 
 Kinds that do not apply here:
 
-- Tampering: Settings mutation through a false identity is covered by Spoofing; refresh requests from any origin write the price book at Pricing and calibration (T-22).
 - Repudiation: This interface promises no independent audit or nonrepudiation record.
 - Information disclosure: Setting changes and grants do not return session secrets.
 - Elevation of privilege: Peers gain only the documented handoff grant, covered by Spoofing; account-code execution is out of scope.
@@ -869,6 +883,13 @@ In a session the module runs in, a `/handoff` that another sender sent (a schedu
 
 Where: `handoff/hooks/register.ts` (grantFromCommand, handoffOnward, grantFailed)
 Checked by: `handoff/tests/handoff-args-origin.test.ts`
+
+#### Window correction limits
+
+The plugin changes the auto-compact window only through Claude Code's own `/autocompact`, only to the model's full window as Claude Code reports it, and only in an interactive session in a project where auto-handoff is on. One command waits at a time, none starts while a handoff is armed or crossing, and a command that did not take effect is not run again for that model in that session. After a change, one line in the transcript says why the size changed, that it is saved in the user settings, and how to keep a smaller one.
+
+Where: `handoff/hooks/register.ts` (checkWindowSoon, readWindow, checkWindow, isHandingOff, corrected, sayNotHeld)
+Checked by: `handoff/tests/auto-compact*.test.ts`
 
 #### Configuration storage
 
@@ -1408,6 +1429,7 @@ whose remediation is in progress.
 | F-081 | Session files and recovery | T-04 | The README says that the file-tool refusal covers spellings that macOS folds beyond letter case, but the plugin's fold leaves the capital sharp s apart from "ss", so a path spelled with it is not recognized. | A hardening pass recorded it as worth a fix but not blocking: in its one live session Claude Code itself refused the write, which went through a link. | Claude Code refused the write through a symbolic link, seen on one version; the refusal is a check in depth, not a barrier for the whole account. |
 | F-103 | Installation and updates | T-56 | A session's write to the link store between the move script's last comparison of that store and its removal is lost, and the move still ends done. | Its only remediation changes what the move does: a count of running sessions before the removal, made whatever the comparison finds, would stop a move that ends done today. | Every session must be closed before the move, and the script stops when the link store changed after its backup; the window is the time between one comparison and one removal. |
 | F-112 | Releases | T-45 | An install made before installs followed `stable`, a marketplace install from the earlier entry or a link install, takes `main`'s `handoff/` at its update after a version change on `main`, so work merged to `main` that no release carries reaches it. | Claude Code keeps the source that an install was made from, so such an install moves only by a run of the install guide's Update, by the changelog's uninstall and install once more, or, for a link install, by the guide's move to the marketplace install (the guide sends a link install that has records straight to that move). The Update reads a marketplace install's record and, where it still has the earlier entry's `relativeSource`, reinstalls the plugin once at the same scope; it updates a link install only on a clone whose branch is `stable`, by a fetch and a pull of `stable`, and offers a clone on any other branch, `main` among them, the move to the marketplace install. | The changelog tells users to uninstall and install once more, which moves a marketplace install to `stable` and keeps its settings, and each change on `main` was read in full and passed the full test and mutation gate before it merged. |
+| F-113 | Input origins and settings | T-63 | The auto-compact window that the plugin sets holds in every project of the account, those with auto-handoff off among them, and stays saved after the plugin is removed. | Claude Code's command saves one size for each model in the user settings, and offers no size for one project. | The plugin acts only where auto-handoff is on, its line in the transcript says how to keep a smaller size, and `/autocompact` sets another size at any time. |
 
 ## Recommended mitigations
 

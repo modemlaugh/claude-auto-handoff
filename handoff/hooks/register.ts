@@ -514,7 +514,8 @@ const DESCRIPTION =
 
 const CONTEXT_DESCRIPTION =
   "Read this session's context window now: the tokens used, the window and the percent, as the status line " +
-  'shows them, with the handoff guidance. Each prompt already carries a [Context gauge] line with this reading; ' +
+  'shows them, or against the size at which Claude Code compacts on its own where that is smaller, with the ' +
+  'handoff guidance. Each prompt already carries a [Context gauge] line with this reading; ' +
   'use the tool when you need a fresh one mid-turn. Right after a compaction there is no reading until a response ' +
   'reports one.'
 
