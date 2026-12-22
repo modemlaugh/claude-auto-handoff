@@ -6,7 +6,7 @@ import type { EngineInterface, SessionRateLimit } from 'claude-code'
 import type { Calibration, HandoffRecord, HandoffShape, ModelPrice, PriceBook, PriceSource, Spend } from '../types'
 import {
   BOOTSTRAP, CEILING_PERCENT, FLOOR_MARGIN, METRICS_WORD, SHAPES, ceilingTokens, isTarget, kilo, loadSetting, log, projectRoot, quoted,
-  readSetting, reason, storedReason, targetState,
+  readSetting, reason, storedReason, targetState, usageNow,
 } from './register'
 
 // -- auto calibration: the records, the prices and the figure --
@@ -226,7 +226,7 @@ export async function measuredFloor($: EngineInterface, after: number, size: num
   const root = await projectRoot($)
   const now = await readCalibration($, root)
   const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first } : one))
-  const { context, rateLimits } = await $.session.usage()
+  const { context, rateLimits } = await usageNow($)
   const isPlan = isSubscription(rateLimits)
   const result = calibrate(records, await readBook($), isPlan, context.window)
   const figure = 'kept' in result ? result.kept : now.figure
@@ -748,7 +748,7 @@ export async function metricsText($: EngineInterface): Promise<string> {
   const setting = await readSetting($)
   const now = await readCalibration($, root)
   const book = await readBook($)
-  const { context, rateLimits } = await $.session.usage()
+  const { context, rateLimits } = await usageNow($)
   // with no reading yet, the account the last calculation saw.
   const isPlan = rateLimits.length > 0 ? isSubscription(rateLimits) : now.isPlan === true
   const last = now.records.slice(-CALIBRATE_LAST)
