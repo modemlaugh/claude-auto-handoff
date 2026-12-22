@@ -223,7 +223,8 @@ decides the moment.
   65% and again at 70% the plugin adds a note to a tool result. While
   auto-handoff is on and Claude Code compacts at a smaller size than the
   window (see "Claude Code's own compaction" below), that size takes the
-  window's place in all of these figures.
+  window's place in all of these figures; when it grows again, the notes come
+  again at 65% and 70% of the larger one.
 - Running work never holds a handoff back: subagents, background commands
   and monitors keep running, and their results arrive after the handoff.
   While a job runs of a plugin that stops a session's jobs when the

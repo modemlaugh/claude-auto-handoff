@@ -846,12 +846,20 @@ moment tries again.
 
 A handoff goes first. While one is armed or crossing, or its continuation has
 not reached Claude, no command is started, and the next moment after it does
-that. A command that was queued before the handoff was armed stays queued, and
-changes nothing at the crossing.
+that. The continuation has reached Claude when the turn that carries it starts,
+or when a row carries it into a turn that already runs. A reload of the module
+keeps the wait: a continuation that went with a `/goal` after a `/clear` has no
+record, so a mark in the session's state stands for it until the first turn. A
+command that was queued before the handoff was armed stays queued, and changes
+nothing at the crossing.
 
 While the last read gave a smaller size and auto-compact is on, the gauge, the
 guidance, the ceiling and the reminders count against that size, because that
-is where the context ends.
+is where the context ends. When the size grows within a context, as after a
+correction that took effect, the reminders come again at 65% and 70% of the
+larger one. With auto-handoff off nothing is read, so the last read stays; a
+`/model` drops it, because it can be another model's, and the gauge then counts
+against the window.
 
 ## Claude Code behaviors the plugin relies on
 
