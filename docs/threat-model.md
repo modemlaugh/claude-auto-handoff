@@ -886,7 +886,7 @@ Checked by: `handoff/tests/handoff-args-origin.test.ts`
 
 #### Window correction limits
 
-The plugin changes the auto-compact window only through Claude Code's own `/autocompact`, only to the model's full window as Claude Code reports it, and only in an interactive session in a project where auto-handoff is on. One command waits at a time, none starts while a handoff is armed or crossing, and a command that did not take effect is not run again for that model in that session. After a change, one line in the transcript says why the size changed, that it is saved in the user settings, and how to keep a smaller one.
+The plugin changes the auto-compact window only through Claude Code's own `/autocompact`, only to the model's full window as Claude Code reports it, and only in an interactive session in a project where auto-handoff is on. One command waits at a time, none starts while a handoff is armed or crossing, and a command that did not take effect is not run again for that model in that session. A command that already waits when auto-handoff is turned off still runs. After a change that holds, one line in the transcript says why the size changed, that it is saved in the user settings, and how to keep a smaller one.
 
 Where: `handoff/hooks/register.ts` (checkWindowSoon, readWindow, checkWindow, isHandingOff, corrected, sayNotHeld)
 Checked by: `handoff/tests/auto-compact*.test.ts`

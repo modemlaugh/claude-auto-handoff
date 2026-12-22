@@ -834,7 +834,8 @@ on. The first case that fits decides:
 
 Claude Code queues the command until the session is idle, so a turn can start
 first. The module waits for the command's end before it reads again or starts
-another. If the size is then saved and no smaller than the window, it logs why
+another; a command that already waits when auto-handoff is turned off still
+runs. If the size is then saved and no smaller than the window, it logs why
 it set it. If not, something else decides the size: the module does not run
 the command again for that model in that session, and says so once, at the
 first read that gives a size smaller than the window. A session here is the

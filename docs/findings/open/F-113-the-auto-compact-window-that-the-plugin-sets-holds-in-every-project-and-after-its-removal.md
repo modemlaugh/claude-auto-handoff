@@ -13,15 +13,7 @@ links: docs/threat-model.md, "Risks that are not remediated"
 
 ## How to reproduce
 
-In a scratch configuration folder, with the plugin loaded and auto-handoff on
-in project A:
-
-1. In a session in project A, type `/autocompact 400k`, and end the session.
-2. Start a second session in project A. Within a few seconds the transcript
-   shows `/autocompact 1000000` (on a model with a 1M window) and the plugin's
-   line.
-3. Start a session in project B, with auto-handoff off or without the plugin.
-   `/autocompact` shows the size of step 2, not 400K.
+The reproduction is held back until this risk has been scored.
 
 ## The harm
 

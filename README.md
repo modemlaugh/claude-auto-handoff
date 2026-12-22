@@ -220,10 +220,10 @@ decides the moment.
   never past the ceiling.
 - **The ceiling:** 65% of the window. Past it, Claude finishes the unit of
   work it is in and hands off at that seam, and starts no new big unit. At
-  65% and again at 70% the plugin adds a note to a tool result. While Claude
-  Code compacts at a smaller size than the window (see "Claude Code's own
-  compaction" below), that size takes the window's place in all of these
-  figures.
+  65% and again at 70% the plugin adds a note to a tool result. While
+  auto-handoff is on and Claude Code compacts at a smaller size than the
+  window (see "Claude Code's own compaction" below), that size takes the
+  window's place in all of these figures.
 - Running work never holds a handoff back: subagents, background commands
   and monitors keep running, and their results arrive after the handoff.
   While a job runs of a plugin that stops a session's jobs when the
@@ -294,7 +294,9 @@ that says why.
 - **To keep a smaller size,** turn auto-handoff off (`/auto-handoff off` in a
   project, `/auto-handoff default off` for every project with no setting of
   its own), then set the size with `/autocompact`. A session in any project
-  where auto-handoff is still on raises it again.
+  where auto-handoff is still on raises it again. With auto-handoff off the
+  plugin does not look at the size, so its figures do not count a smaller one
+  that you set then.
 - **Where the plugin cannot change it,** it says so once and counts against
   the size that holds. That is so when the environment variable
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets a smaller size, and when the command
