@@ -965,9 +965,9 @@ Checked by: framing evaluations below measure its limits; no deterministic test 
 
 #### Continuation carriers
 
-Only a row from the operator's origins or this plugin may hold a continuation still waiting for delivery. A prompt from a task notice, a channel, a peer, a schedule or another plugin that starts the first turn gets it beside it, as the plugin's own context, behind a lead that names the continuation as what to act on, says that the input did not come from the operator, and gives it no authority. This prevents another sender from passing its own text off as part of the continuation or as the operator's. That Claude keeps to the lead depends on model compliance. When such a prompt does not enter, the module makes up for any send of its own that had stood down for it; until it has entered, a session end or a later handoff puts the continuation in the transcript.
+Only a row from the operator's origins or this plugin may hold a continuation still waiting for delivery. A prompt from a task notice, a channel, a peer, a schedule or another plugin that starts the first turn gets it beside it, as the plugin's own context, behind a lead that names the continuation as what to act on, says that the input did not come from the operator, and gives it no authority. This prevents another sender from passing its own text off as part of the continuation or as the operator's. That Claude keeps to the lead depends on model compliance. When such a prompt does not enter, the module makes up for any send of its own that had stood down for it; until it has entered, a session end or a later handoff puts the continuation in the transcript. When the turn that had it beside such input ends in an API error or a safety refusal, the module sends the continuation as a prompt of its own, once for each handoff; how that turn ended and the module's own record decide this, not anything in the input.
 
-Where: `handoff/hooks/register.ts` (carries, owedPrompt, owedRow, carryOnRow)
+Where: `handoff/hooks/register.ts` (carries, owedPrompt, owedRow, carryOnRow, sendAfterOtherInput)
 Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
 
 #### Handoff permission check

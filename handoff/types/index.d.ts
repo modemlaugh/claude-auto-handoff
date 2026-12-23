@@ -244,9 +244,18 @@ export type OwedContinuation = {
   idleHandoff?: PendingHandoff
   // the handoff whose continuation this is, kept for its whole life: a
   // reload that gives back a claim or a copy's hold, with no input kept on
-  // its way, sends the continuation again with it. absent in one set before
-  // this field existed.
+  // its way, sends the continuation again with it, and so does the end of a
+  // turn that failed (besideTurn). absent in one set before this field
+  // existed.
   held?: PendingHandoff
+  // a prompt that is not the operator's brought it to claude, beside it as
+  // context: the id of the main turn that has it, null until that turn
+  // started. if that turn ends in an error or a safety refusal, the mod sends
+  // the continuation on its own. absent for any other carrier.
+  besideTurn?: string | null
+  // the mod owed it again after such a turn failed: once for each handoff, so
+  // input that carries it after that marks no turn.
+  isSentAgain?: true
 }
 
 // a resend of the continuation waiting for its time: the handoff, the

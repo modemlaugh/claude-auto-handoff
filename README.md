@@ -41,10 +41,12 @@ seam and puts Claude in charge of what carries over:
    sends it once that turn ends, however it ended. Input that took the
    continuation and does not get through (a hook refuses it) gives it back. If
    that input is not yours, the plugin then sends any copy of its own that it
-   had held back for it. Only your own
+   had held back for it. If input that is not yours started a turn with it, and
+   that turn ends in an API error or a safety refusal, the plugin sends it once
+   more, on its own; it does that once for each handoff. Only your own
    input (the composer, a bridge or a Slack ping) and the plugin itself carry
-   it in their rows. It reaches Claude once: while the plugin's own copy is
-   on its way, no other input carries it. A continuation
+   it in their rows. Otherwise it reaches Claude once: while the plugin's own
+   copy is on its way, no other input carries it. A continuation
    comes only from the plugin itself: Claude is told that text elsewhere claiming to be one
    is not, and when four of the plugin's phrases (its headers' opening, the
    clause of the headers' end that names the text, the earlier header, and

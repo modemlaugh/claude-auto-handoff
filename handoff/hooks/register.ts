@@ -4319,25 +4319,44 @@ async function settleWaiting($: EngineInterface, isEntered: boolean) {
 // 2.1.316, with the operator's /compact in place of the idle compactor):
 // sent from here, it entered as a turn of its own 27 to 39 ms after the
 // notice's turn ended.
-async function sendAfterOtherInput($: EngineInterface) {
+//
+// the same send follows a turn that had the continuation beside input that is
+// not the operator's (besideTurn) and ended in an error or a safety refusal,
+// after any handoff: the work was not done and nobody is there to go on. the
+// record is then owed again, once for each handoff (isSentAgain), so the first
+// delivery is no longer noted anywhere: given would pass input on its way for
+// one that carried it (settleWaiting), and leftToRow would pass for a send
+// that stood down (owedPrompt).
+async function sendAfterOtherInput($: EngineInterface, turnId: string, ended: TurnReason) {
   const { value: due, version } = await $.state.get(owed)
-  const held = due?.idleHandoff
-  if (!due || !held) return
-  if (due.isGiven) {
+  if (!due) return
+  const isFailed = due.besideTurn === turnId && (ended === 'error' || ended === 'refusal')
+  const held = isFailed ? due.held : due.idleHandoff
+  if (!held) return
+  if (!isFailed && due.isGiven) {
     if (isOthersClaim) leftToRow = due.text
     return
   }
-  const { idleHandoff: _sent, ...rest } = due
-  if (!(await $.state.set(owed, rest, { ifVersion: version })).isSet) return sendAfterOtherInput($)
+  const { idleHandoff: _sent, besideTurn: _turn, ...rest } = due
+  const next: OwedContinuation = isFailed ? { ...rest, isGiven: false, isSentAgain: true } : rest
+  if (!(await $.state.set(owed, next, { ifVersion: version })).isSet) return sendAfterOtherInput($, turnId, ended)
+  if (isFailed) {
+    isUndelivered = true
+    given = null
+    leftToRow = null
+  }
+  const why = isFailed
+    ? `the turn that had the continuation beside other input ended in ${ended === 'error' ? 'an error' : 'a safety refusal'}`
+    : 'a turn that other input started ended'
   // input on its way carries it, or, if it may not, it goes on its own
   // after that input entered (settleWaiting), as at a crossing.
   if (entering > 0) {
     waiting = { held, text: due.text }
-    log($, 'a turn that other input started ended; the input on its way carries the continuation.')
+    log($, `${why}; the input on its way carries the continuation.`)
     await keepCarried($)
     return
   }
-  log($, 'a turn that other input started ended; sending the continuation.')
+  log($, `${why}; sending the continuation.`)
   const { value: count } = await $.state.get(failures)
   sendContinuation($, held, due.text, count ?? 0)
   // holds the hook until the engine takes the submit, as at a crossing.
@@ -4355,6 +4374,9 @@ function owedRead($: EngineInterface) {
 
 // the record as one dispatch read it.
 type OwedSeen = Awaited<ReturnType<typeof owedRead>>
+
+// how a turn ended, as turn.complete says it.
+type TurnReason = Parameters<Hook<'turn.complete'>>[1]['reason']
 
 type PromptIn = Parameters<Hook<'prompt.submit'>>[1]
 type PromptOut = Awaited<ReturnType<Hook<'prompt.submit'>>>
@@ -4410,10 +4432,15 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
   const { value: due, version } = seen
   const isSelf = e.origin.kind === 'plugin' && e.origin.name === 'auto-handoff'
   const isOperator = OPERATOR.has(e.origin.kind)
+  // the main turn that started last when this prompt came. another one by the
+  // time its claim is committed started while the claim held.
+  const startedBefore = lastStarted
   // the mod's own continuation enters only while it is owed and no row
   // carried it: a copy other input carried, and one from an earlier
   // crossing that waited in the queue past the next, are spares. a spare of
-  // this record ends it, on the version read. a record that a
+  // this record ends it, on the version read, unless input that is not the
+  // operator's carried it: the turn that has it may yet fail, and its end
+  // reads the record (besideTurn). a record that a
   // prompt claimed and that is not settled is not ended: the claim is still
   // on its way (the record is given but not given away: the claim's mark, or
   // `claiming` read now, the test the resends and the crossing make), and
@@ -4432,7 +4459,7 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
       leftToRow = due.text
       return { drop: LEFT_TO_CLAIM }
     }
-    if (isOwn) await $.state.set(owed, null, { ifVersion: version })
+    if (isOwn && due.besideTurn === undefined) await $.state.set(owed, null, { ifVersion: version })
     return { drop: SPARE }
   }
   // the copy holds the record before the hooks beneath, which can keep it
@@ -4588,10 +4615,14 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
   if (steps.after !== undefined) await steps.after()
   // the claim holds: the record is given, on the claim's version (a later
   // crossing's record, written since, stays), and the carry is said either
-  // way.
+  // way. beside input that is not the operator's, the record also notes the
+  // turn that has the continuation (besideTurn). the engine can start a
+  // prompt's turn before the hooks beneath return, so a turn that started
+  // while the claim held is that one; else it is the next (turnStarted).
   if (claimed !== null && claim !== null) {
     if (claiming === claimed.text) claiming = null
-    await $.state.set(owed, { ...claimed, isGiven: true }, { ifVersion: claim.version })
+    const beside = isOperator || claimed.isSentAgain ? {} : { besideTurn: lastStarted === startedBefore ? null : lastStarted }
+    await $.state.set(owed, { ...claimed, isGiven: true, ...beside }, { ifVersion: claim.version })
     await give($, claimed.text, 'prompt, as context', e.origin.kind)
   }
   // the continuation entered, so nothing is owed.
@@ -4768,20 +4799,21 @@ async function owedCrossing($: EngineInterface, held: PendingHandoff, from: Cros
 // a fact only the hooks can see, reported where it happens; its first
 // statements run in the same stretch as the hook's code before the call.
 // - compacted: the crossing's compaction is done.
-// - unarmed turn end: a main turn ended, and no handoff crosses at it.
+// - unarmedEnd: a main turn ended, with its id and reason, and no handoff
+//   crosses at it.
 // - cleared: the cleared conversation started, with no goal to set again.
 // - entered: a prompt that starts a turn is through the hooks beneath (true:
 //   it entered; whether it carried the continuation is this section's test).
-// - turnStarted: a main turn started, with its text.
+// - turnStarted: a main turn started, with its text and id.
 // - reloading, reloaded: the session start after a reload of the mod, at its
 //   first part and at its last, with the time read at its start.
 // - ending: the session ends, after the timers stopped, with its reason.
 type OwedMoment =
   | 'compacted'
-  | 'unarmed turn end'
+  | { unarmedEnd: string; reason: TurnReason }
   | { cleared: ClearCrossing }
   | { entered: boolean }
-  | { turnStarted: string }
+  | { turnStarted: string; turnId: string }
   | { reloading: number }
   | { reloaded: number }
   | { ending: string }
@@ -4791,8 +4823,8 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     await markCompacted($)
     return
   }
-  if (moment === 'unarmed turn end') {
-    await sendAfterOtherInput($)
+  if ('unarmedEnd' in moment) {
+    await sendAfterOtherInput($, moment.unarmedEnd, moment.reason)
     return
   }
   if ('entered' in moment) {
@@ -4822,6 +4854,9 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
       await $.state.set(undelivered, null)
     }
     if (due && (!due.isGiven || due.isSent) && moment.turnStarted.includes(due.text)) await $.state.set(owed, null, { ifVersion: dueVersion })
+    // the first turn after input that is not the operator's brought the
+    // continuation beside it is that input's (besideTurn).
+    if (due?.besideTurn === null) await $.state.set(owed, { ...due, besideTurn: moment.turnId }, { ifVersion: dueVersion })
     return
   }
   if ('cleared' in moment) {
@@ -6092,8 +6127,9 @@ const turnStarted: Hook<'turn.start'> = async ($, e, next) => {
   // the turn the mod's retry message starts: the operator's permission
   // passes to this turn alone (retryOfTurn).
   await bindRetryTurn($, e.turnId, e.text)
-  // the continuation that started its own turn is owed no more.
-  await owedMoment($, { turnStarted: e.text })
+  // the continuation that started its own turn is owed no more, and one that
+  // came beside other input notes its turn.
+  await owedMoment($, { turnStarted: e.text, turnId: e.turnId })
   // the turn the idle request starts, known by its text and bound once. any
   // other turn ends the idle stretch, so the next idle compaction asks again,
   // and a request still queued never enters (dropStaleAsk).
@@ -6162,8 +6198,9 @@ const turnEnded: Hook<'turn.complete'> = async ($, e, next) => {
     // the retry's own turn ended without calling the handoff tool.
     if (retryTurn !== null) await deliver($, await retryTurnEnded($, retryTurn, e.reason))
     // an idle handoff's continuation goes once a turn that other input
-    // started ends (sendAfterOtherInput).
-    await owedMoment($, 'unarmed turn end')
+    // started ends, and one that came beside other input goes again where
+    // that input's turn failed (sendAfterOtherInput).
+    await owedMoment($, { unarmedEnd: e.turnId, reason: e.reason })
     return result
   }
   // a turn end the engine went on without (its signal aborted: the person

@@ -16,7 +16,10 @@
   When a notice or another sender's message takes it and then does not get
   through (a hook refuses it), the plugin sends the copy it had held back for
   that input; until that input is through, a session that ends, or a later
-  handoff, shows the continuation in the transcript.
+  handoff, shows the continuation in the transcript. And where the turn that
+  such input started with the continuation ends in an API error or a safety
+  refusal, the plugin sends it once on its own, so that a session with nobody
+  at the keyboard does not stop there.
 - Claude Code no longer compacts a session before Claude can hand off. It
   compacts by itself at the auto-compact window, which can be 400K tokens on
   a model with a 1M window: under the ceiling, with no retention hint and no
