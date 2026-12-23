@@ -117,6 +117,9 @@ continuation that reads as a command stays out of the box.
 
 Under a `/goal`, a clear keeps the goal: the plugin sets it again with the
 same condition, and the continuation prompt goes with the goal's first turn.
+The goal's check then sees only the new context. So let the goal name
+results, such as a merged pull request: a condition on how the work is done
+can stay open when that work came before the clear.
 
 ## The work's records
 

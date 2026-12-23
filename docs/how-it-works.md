@@ -230,7 +230,12 @@ The module handles both orders:
   continuation then goes on its own; after an idle handoff it goes once that
   turn ends (see "The idle handoff"). The module's own
   queued copy is dropped when it comes up after other input took the
-  continuation, as a spare. The prompt hook's claim counts
+  continuation, as a spare. Until then it stays on the screen: where a
+  prompt leaves Claude Code's queue just before the module sends its copy,
+  no hook of the module has seen that prompt yet, and the copy waits in the
+  queue, in gray, until the turn that the prompt starts ends. A plugin has
+  no call that takes a queued prompt back. Seen once in 504 sends. The
+  prompt hook's claim counts
   only once the prompt entered: until then the crossing and a resend leave
   the continuation to the prompt on its way, and a prompt that does not
   enter gives it back. What follows depends on who sent that prompt. The
