@@ -27,6 +27,13 @@ repo (a pull request body, an issue comment), this gate checks what is new:
    as its character in an SVG, in HTML and in Markdown): a match there that
    holds a reference as spelled, and does not lie inside one occurrence of
    an allowed text, is a hit, with a note that says so.
+   Non-text files (anything other than UTF-8 without NUL bytes) also have
+   their metadata extracted with ExifTool, including unknown, duplicate and
+   embedded tags. Keywords, local home paths, this machine's account and host
+   names, GPS positions, and a value that ExifTool names and does not give (a
+   preview image) refuse a push by file and field. Disk properties generated
+   by ExifTool are excluded. SVG and other text files already have their
+   comments and metadata covered by the text scan and reader.
 3. a judging reader: a fresh model reader reads what a push makes public
    (the name of each ref it writes, also when it carries nothing new; each
    new commit's author, committer, other headers, message and patch; each
@@ -35,7 +42,10 @@ repo (a pull request body, an issue comment), this gate checks what is new:
    verdict. The patch shows
    every file as text, so neither a file git calls binary nor a
    .gitattributes line can hide a file's text from it; NUL bytes are left
-   out of what it reads. An approval is keyed by the digest of what
+   out of what it reads. Extracted metadata has a section for each file,
+   included in the parts and approval digest. Binary pushes need exiftool
+   (brew install exiftool; apt-get install libimage-exiftool-perl).
+   An approval is keyed by the digest of what
    the reader read and of the reader command, so a push of the same content
    again is not read again by the same reader.
 
@@ -89,10 +99,13 @@ exit:  0 = it may go out; 1 = refused for what it holds (each reason is
 """
 
 import bisect
+import getpass
 import hashlib
 import html
+import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -339,6 +352,66 @@ class Home:
         return found
 
 
+def binary(data):
+    """Whether the bytes are not plain text: not UTF-8, or with a NUL byte."""
+    try:
+        data.decode('utf-8')
+    except UnicodeDecodeError:
+        return True
+    return b'\0' in data
+
+
+def metadata(data, path):
+    """Read the blob, never the working tree. Group and instance names keep
+    duplicate tags distinct; JSON pairs also preserve any duplicate keys."""
+    help_text = (f'exiftool could not read {path}; install with brew install exiftool '
+                 'on macOS or apt-get install libimage-exiftool-perl on Debian')
+    try:
+        result = subprocess.run(['exiftool', '-j', '-G1:4', '-a', '-u', '-ee', '-'],
+                                input=data, capture_output=True, timeout=60)
+        records = json.loads(result.stdout, object_pairs_hook=lambda pairs: pairs)
+        if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], list):
+            raise ValueError('expected one JSON object')
+        fields = records[0]
+        if not all(isinstance(pair, tuple) and len(pair) == 2 for pair in fields):
+            raise ValueError('expected metadata fields')
+        # ExifTool reports an unknown format with status 1 and a JSON Error.
+        # That means no recognized metadata, not an extraction failure.
+        unknown = ('ExifTool:Error', 'Unknown file type') in fields
+        if result.returncode != 0 and not (result.returncode == 1 and unknown):
+            raise ValueError(f'exit {result.returncode}')
+        if any(k.endswith(':Error') and not unknown for k, v in fields):
+            raise ValueError('metadata error')
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise Unchecked(f'{help_text} ({error})')
+    return [(k, v) for k, v in fields if k != 'SourceFile' and not k.startswith('System:')]
+
+
+def metadata_scan(home, fields, path):
+    found = []
+    identities = [getpass.getuser(), socket.gethostname()]
+    identities += [n.split('.')[0] for n in identities]
+    generic = {'root', 'user', 'admin', 'localhost', 'local', 'unknown'}
+    names = [re.compile(EDGE_BEFORE + re.escape(n) + EDGE_AFTER, re.I)
+             for n in identities if len(n) >= 4 and n.lower() not in generic]
+    local = re.compile(r'(?i)(?:/(?:Users|home)/[^/\s]+|[a-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s]+)')
+    for field, value in fields:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        label = f'{path}: metadata {field}'
+        found += home.scan(text.encode('utf-8'), label, path)
+        if local.search(text):
+            found.append(f'{label}: holds a local path')
+        # exiftool names such a value and does not give it (a preview image, a
+        # maker's note), so neither this scan nor the reader would read it.
+        if text.startswith('(Binary data '):
+            found.append(f'{label}: holds data that no check reads {text}')
+        if any(pattern.search(text) for pattern in names):
+            found.append(f'{label}: holds a machine identity')
+        if re.search(r'(?i)(?:^|:)GPS(?:Latitude|Longitude|Position|Coordinates|DestLatitude|DestLongitude)', field):
+            found.append(f'{label}: holds a GPS position')
+    return found
+
+
 # -- the judging reader --
 
 PROMPT = """You review content for an open-source project just before it is \
@@ -387,7 +460,7 @@ def parts(content, cap):
     pieces, piece = [], []
     for line in content.splitlines(keepends=True):
         if piece and line.startswith(('commit ', 'diff --git ', '=== text ', '=== tag ',
-                                      '=== the refs the push writes', '=== the other headers of commit ')):
+                                      '=== metadata ', '=== the refs the push writes', '=== the other headers of commit ')):
             pieces.append(''.join(piece))
             piece = []
         piece.append(line)
@@ -593,6 +666,7 @@ def push(remote, url):
     home = Home()
     seen = set()
     headers = {}
+    details = []
     # the names the push writes are published too.
     for r in refs:
         what = home.hit(r[2]) if not zero(r[1]) else None
@@ -636,8 +710,13 @@ def push(remote, url):
             if ('blob', blob, path) in seen:
                 continue
             seen.add(('blob', blob, path))
-            problems += [f'{hit} (in commit {short})'
-                         for hit in home.scan(git('cat-file', 'blob', blob), path, path)]
+            data = git('cat-file', 'blob', blob)
+            problems += [f'{hit} (in commit {short})' for hit in home.scan(data, path, path)]
+            if binary(data):
+                fields = metadata(data, path)
+                problems += metadata_scan(home, fields, path)
+                details.append(f'=== metadata {path} (commit {short})\n' +
+                               ''.join(f'{k}: {json.dumps(v, ensure_ascii=True)}\n' for k, v in fields))
         problems += [hit.replace('message:', f'the commit message of {short}, line ', 1)
                      for hit in home.scan(git('log', '-1', '--format=%B', commit), 'message')]
         idents = git('log', '-1', '--format=%an <%ae>%x00%cn <%ce>', commit).decode('utf-8', 'replace')
@@ -704,6 +783,7 @@ def push(remote, url):
                                     for name, value in headers[commit]))
     for name, tagger, message in tags:
         sections.append(f'=== tag {name}\nTagger: {tagger}\n\n{message}\n')
+    sections.extend(details)
     if not judge(home, ''.join(sections),
                  f'what a push makes public: the name of each of the {len(written)} ref(s) it writes, '
                  f'{len(new)} new commit(s), each with its author, committer, other headers, message and '
