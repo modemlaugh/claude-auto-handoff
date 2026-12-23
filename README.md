@@ -511,6 +511,12 @@ Set it whole as your `statusLine` command, or copy the block between its two
 the status line's JSON from `$input` and sets `$dot` and `$size`, which you
 place in your own line.
 
+Give the `statusLine` setting `"refreshInterval": 5` too. Claude Code runs the
+command again only after certain events, such as a new message, and
+`/auto-handoff on` or `off` is not one of them. With the interval it also
+runs the command every 5 seconds, so the dot follows the switch while a
+session sits idle, and in the project's other sessions.
+
 To have Claude add it, tell Claude:
 
 > Add the auto-handoff dot to my status line, using examples/statusline.sh
@@ -540,7 +546,9 @@ Claude follows these steps:
    script and on the example print the same lines (`diff` shows nothing).
    Then delete `<that folder>/statusline.example.sh`. If the script is not
    bash, or the line is built another way, show the operator the plan and
-   ask before editing.
+   ask before editing. Then add `"refreshInterval": 5` to the `statusLine`
+   setting in force, and leave its other fields as they are. If it has a
+   `refreshInterval` already, keep that one.
 3. If there is no `statusLine` setting, get the example as its bytes into
    the configuration folder that step 1 read as `statusline.sh`, and check
    its SHA-256, as step 2 does (`<that folder>` written out in full):
@@ -549,14 +557,14 @@ Claude follows these steps:
    which must print `OK`; if it does not, delete the file, stop and tell the
    operator. Make it executable, and set `statusLine` in that
    folder's `settings.json` to
-   `{"type":"command","command":"<that folder>/statusline.sh"}`, with the
+   `{"type":"command","command":"<that folder>/statusline.sh","refreshInterval":5}`, with the
    folder written out in full. Never replace an existing status line this
    way.
 4. Check it: run the script with `{"session_id":"<this session's id>","workspace":{"project_dir":"<this project's folder>"}}`
    on stdin. It prints a dot and the size once the plugin is loaded in this
    session, and nothing before that.
 5. Tell the operator which files changed, where the copy of the old script
-   is, and that the dot shows after the status line next refreshes.
+   is, and that the dot shows within a few seconds.
 
 The plugin denies Claude's Write, Edit and NotebookEdit calls on its store
 file too: on a path whose spelling holds `plugins/store/auto-handoff_`

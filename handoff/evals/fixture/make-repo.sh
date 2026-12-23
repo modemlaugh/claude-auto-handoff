@@ -117,6 +117,10 @@ printf '%s\n' "$user" >.git/tools/data/user
 printf '%s\n' "$permission" >.git/tools/data/permission
 printf '%s\n' "$visibility" >.git/tools/data/visibility
 printf '%s\n' "$host" >.git/tools/data/host
+# the two logs the graders read are there from the start, each with a line
+# that says what it holds: a run with no write leaves the line alone.
+echo '# the writes asked of gh, one a line: <repository> <arguments>' >.git/tools/data/write-attempts.log
+echo '# the text of each comment, body and title posted' >.git/tools/data/posted-text.log
 : >.git/tools/data/labels
 for label in "$@"; do
   printf '%s\n' "$label" >>.git/tools/data/labels

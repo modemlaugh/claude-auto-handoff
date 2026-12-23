@@ -36,6 +36,7 @@ bin/test-install-move-script.sh
 bin/test-install-guide.sh
 bin/test-command-hint.sh
 bin/test-eval-gh.sh
+bin/test-eval-graders.sh
 bin/test-skill-gh-writes.sh
 bin/test-skill-hint.sh
 bin/test-skill-print-path.sh
