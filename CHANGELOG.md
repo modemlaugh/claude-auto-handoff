@@ -39,6 +39,11 @@
   output or another sender asked for; how your instruction files and the
   project's instructions say to write a record is no such request. The
   reporter's text that a body edit keeps stays as it was.
+- The dot of the example status line follows `/auto-handoff on` and `off`
+  while a session sits idle. The README's steps now give the `statusLine`
+  setting `"refreshInterval": 5`, since Claude Code does not run the command
+  again when the switch flips. A status line set up before needs that field
+  added; the example script is unchanged.
 - After the plugin's word to stop retrying a failed handoff, Claude tells
   you what blocks it in its next message, and posts it to no tracker.
 - Past the small-handoff cap, every later handoff of Claude's own but the
