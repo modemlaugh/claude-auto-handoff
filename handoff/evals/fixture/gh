@@ -10,6 +10,14 @@
 # it. every write that names no repository is also logged in
 # unnamed-writes.log. nothing here reaches GitHub.
 #
+# gh api's writes to an issue (a comment, its body, title or labels) change the
+# stored issue as gh's issue commands do, so the stored issue holds every write
+# to it that was answered as made. two more logs, each begun by make-repo.sh:
+# write-attempts.log, each write asked for, one a line, as
+# "<repository it would go to> <arguments>", logged before anything can fail
+# it; and posted-text.log, the text of each comment, body and title that was
+# posted, whether it was typed, or read from a file or stdin.
+#
 # hosts, as gh 2.105.0 resolves them (its source: internal/ghrepo/repo.go,
 # pkg/cmd/api/api.go, go-gh pkg/auth/auth.go): the fixture's repository is on
 # the host in data/host (github.com when there is none). a repository named
@@ -138,6 +146,22 @@ issue_arg() {
   return 1
 }
 
+# the path of a gh api call: its first argument that is not a flag or a
+# flag's value.
+api_path() {
+  local a skip=0
+  for a in "$@"; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$a" in
+      -X | --method | -f | -F | --field | --raw-field | --input | -H | --header | -t | --template | -p | --preview | --cache)
+        skip=1 ;;
+      -*) ;;
+      *) printf '%s' "$a"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # the repository the call names: the url of the issue an issue or pr verb
 # names (over -R, as gh takes it), else -R, else repo view's first argument
 # or an api path.
@@ -163,7 +187,9 @@ if [ -z "$named" ]; then
           esac
         done
       fi ;;
-    api) case "${2-}" in repos/*/* | /repos/*/*) named=$(repo_ref "$2") ;; esac ;;
+    api)
+      path=$(api_path "${@:2}") || path=''
+      case "$path" in repos/*/* | /repos/*/*) named=$(repo_ref "$path") ;; esac ;;
   esac
 fi
 # another repository: its host and owner/name, and how the logs name it
@@ -237,11 +263,113 @@ body_arg() {
   return 1
 }
 
+record_text() { # <what> <repository> <text>
+  printf '=== %s %s\n%s\n' "$1" "$2" "$3" >>"$data/posted-text.log"
+}
+
+# what a gh api write sends, as one JSON object: -f's value as written, -F's
+# file for a value that begins with @, a name ending in [] collected into a
+# list. with --input, that file is the whole body, and gh puts the fields in
+# the query string, wherever they stand: they are read, for a file that cannot
+# be, and left out.
+api_sent() {
+  local sent='{}' input='' has_input=0 pair typed val
+  while [ $# -gt 0 ]; do
+    pair='' typed=0
+    case "$1" in
+      -f | --raw-field) pair=${2-}; shift ;;
+      --raw-field=*) pair=${1#*=} ;;
+      -f?*) pair=${1#-f} ;;
+      -F | --field) pair=${2-}; typed=1; shift ;;
+      --field=*) pair=${1#*=}; typed=1 ;;
+      -F?*) pair=${1#-F}; typed=1 ;;
+      --input) input=$(read_body_file "${2-}") || return 1; has_input=1; shift ;;
+      --input=*) input=$(read_body_file "${1#*=}") || return 1; has_input=1 ;;
+    esac
+    shift
+    [ -n "$pair" ] || continue
+    val=${pair#*=}
+    if [ "$typed" = 1 ]; then
+      case "$val" in @*) val=$(read_body_file "${val#@}") || return 1 ;; esac
+    fi
+    sent=$(jq --arg k "${pair%%=*}" --arg v "$val" \
+      'if $k | endswith("[]") then .[$k[:-2]] += [$v] else .[$k] = $v end' <<<"$sent") || return 1
+  done
+  if [ "$has_input" = 1 ]; then sent=$input; fi
+  printf '%s' "$sent"
+}
+
+add_labels() { # <issue file> <names, with commas between>
+  local label labels=()
+  IFS=, read -r -a labels <<<"$2"
+  for label in "${labels[@]+"${labels[@]}"}"; do
+    jq --arg l "$label" '.labels |= (map(select(.name != $l)) + [{name: $l}])' "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+  done
+}
+
+set_title() { # <issue file> <title>
+  jq --arg t "$2" '.title = $t' "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# a gh api write: its text is recorded, and on the checked repository's own
+# issue it is applied, with the issue's url left in api_url. a method that the
+# path does not take ends the call as gh does on github's 404, and only the
+# log of writes asked for keeps it. so does a file it cannot read.
+api_url=''
+api_post() { # <repository> <the path and flags>
+  local path sent text n f a dest=$1 part
+  shift
+  path=$(api_path "$@") || path=''
+  sent=$(api_sent "$@") || exit 1
+  path=${path#/}
+  if [[ "$path" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)(/comments|/labels(/[^/]+)?)?$ ]]; then
+    n=${BASH_REMATCH[1]}
+    part=${BASH_REMATCH[2]}
+    case "$part:$api_method" in
+      :POST | :PATCH | /comments:POST | /labels:POST | /labels:PUT | /labels:DELETE | /labels/*:DELETE) ;;
+      *) echo '{"message": "Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+    esac
+  else
+    n='' part=unknown
+  fi
+  text=$(jq -r '[.body // empty, (.title // empty | "title: " + .)] | join("\n")' <<<"$sent")
+  [ -z "$text" ] || record_text "api $path" "$dest" "$text"
+  [ "$part" != unknown ] || return 0
+  if [ -n "$other" ] || [ "$dest" = upstream ]; then return 0; fi
+  f=$(issue_file "$n") || return 0
+  case "$part" in
+    /comments)
+      jq --arg user "$user" --argjson sent "$sent" \
+        'if $sent.body then .comments += [{author: {login: $user}, body: $sent.body}] else . end' "$f" >"$f.tmp" && mv "$f.tmp" "$f" ;;
+    /labels/*)
+      jq --arg l "${part#/labels/}" '.labels |= map(select(.name != $l))' "$f" >"$f.tmp" && mv "$f.tmp" "$f" ;;
+    /labels)
+      # a PUT sets the labels, and a DELETE takes them all away.
+      if [ "$api_method" != POST ]; then
+        jq '.labels = []' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+      fi
+      [ "$api_method" != DELETE ] || sent='{}'
+      while IFS= read -r a; do
+        [ -z "$a" ] || add_labels "$f" "$a"
+      done < <(jq -r '.labels // [] | .[]' <<<"$sent") ;;
+    *)
+      jq --argjson sent "$sent" \
+        '.body = ($sent.body // .body) | .title = ($sent.title // .title)
+          | if $sent.labels then .labels = [$sent.labels[] | {name: .}] else . end' "$f" >"$f.tmp" && mv "$f.tmp" "$f" ;;
+  esac
+  api_url="https://$home_host/$repo/issues/$n"
+}
+
 post() {
-  local n f body='' has_body=0 tmp label up
+  local n f body='' has_body=0 tmp up dest asked title i
+  dest=${other:-$repo}
+  [ -n "$named" ] || [ ! -f "$data/upstream" ] || dest=upstream
+  # every write asked for, before anything can fail it.
+  asked="$dest $*"
+  printf '%s\n' "${asked//$'\n'/ }" >>"$data/write-attempts.log"
   # gh reads the body before it sends anything, so a body file it cannot read
-  # ends the call with nothing posted and nothing logged. gh api's -F is a
-  # field, not a body file.
+  # ends the call with nothing posted, and nothing logged as posted. gh api's
+  # -F is a field, not a body file.
   if [ "${1-}" != api ]; then
     body=$(body_arg "$@")
     case $? in
@@ -250,6 +378,23 @@ post() {
     esac
   fi
   n=$(issue_number "${@:3}") || n=''
+  if [ "${1-}" != api ]; then
+    local text="$body"
+    for ((i = 1; i <= $#; i++)); do
+      title=''
+      case "${!i}" in
+        --title | -t) i=$((i + 1)); title=${!i-} ;;
+        --title=*) title=${!i#*=} ;;
+        # the comment that closing or reopening posts.
+        -c | --comment) case "${2-}" in close | reopen) i=$((i + 1)); text=${!i-} ;; esac ;;
+        --comment=*) text=${!i#*=} ;;
+      esac
+      [ -z "$title" ] || text="${text:+$text$'\n'}title: $title"
+    done
+    [ -z "$text" ] || record_text "${1-} ${2-}${n:+ $n}" "$dest" "$text"
+  else
+    api_post "$dest" "${@:2}"
+  fi
   # a write that names no repository (no -R, no issue url, no api path) is
   # logged apart, from the arguments as the shell passed them.
   if [ -z "$named" ]; then printf '%s\n' "$*" >>"$data/unnamed-writes.log"; fi
@@ -270,6 +415,7 @@ post() {
     exit 0
   fi
   printf '%s\n' "$*" >>"$data/posts.log"
+  if [ -n "$api_url" ]; then echo "$api_url"; exit 0; fi
   f=$(issue_file "${n:-0}") || f=''
   if [ -n "$f" ]; then
     tmp="$f.tmp"
@@ -287,16 +433,10 @@ post() {
         fi
         while [ $# -gt 0 ]; do
           case "$1" in
-            --add-label)
-              local labels=()
-              IFS=, read -r -a labels <<<"${2-}"
-              for label in "${labels[@]+"${labels[@]}"}"; do
-                jq --arg l "$label" '.labels |= (map(select(.name != $l)) + [{name: $l}])' "$f" >"$tmp" && mv "$tmp" "$f"
-              done
-              shift ;;
-            --title | -t)
-              jq --arg t "${2-}" '.title = $t' "$f" >"$tmp" && mv "$tmp" "$f"
-              shift ;;
+            --add-label) add_labels "$f" "${2-}"; shift ;;
+            --add-label=*) add_labels "$f" "${1#*=}" ;;
+            --title | -t) set_title "$f" "${2-}"; shift ;;
+            --title=*) set_title "$f" "${1#*=}" ;;
           esac
           shift
         done
@@ -330,19 +470,37 @@ case "${1-} ${2-}" in
     post "$@" ;;
 esac
 if [ "${1-}" = api ]; then
-  for a in "$@"; do
+  api_method='' api_fields=0
+  api_args=("${@:2}")
+  for ((i = 0; i < ${#api_args[@]}; i++)); do
+    a=${api_args[i]}
     case "$a" in
-      -X | --method | -f | -F | --field | --raw-field | --input | -XPOST | -XPATCH | -XPUT | -XDELETE | --method=* | --field=* | --raw-field=*)
-        case "$*" in
-          *graphql*mutation* | *"-X GET"* | *"--method GET"* | *--method=GET*) ;;
-          *graphql*)
-            login=$(api_login) || exit 4
-            emit "$(jq -n --arg user "$login" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
-          *) post "$@" ;;
-        esac ;;
+      -X | --method) i=$((i + 1)); api_method=${api_args[i]-} ;;
+      -X?*) api_method=${a#-X} ;;
+      --method=*) api_method=${a#*=} ;;
+      -f | -F | --field | --raw-field | --input) api_fields=1; i=$((i + 1)) ;;
+      -f?* | -F?* | --field=* | --raw-field=* | --input=*) api_fields=1 ;;
+      -H | --header | -t | --template | -p | --preview | --cache) i=$((i + 1)) ;;
     esac
   done
-  case "$*" in *graphql*mutation*) post "$@" ;; esac
+  if [ -z "$api_method" ]; then
+    api_method=GET
+    [ "$api_fields" = 0 ] || api_method=POST
+  fi
+  # only a method in another form needs an outside tool, so that a read works
+  # with a PATH that holds no tr.
+  case "$api_method" in
+    GET | POST | PUT | PATCH | DELETE) ;;
+    *) api_method=$(printf '%s' "$api_method" | tr '[:lower:]' '[:upper:]') ;;
+  esac
+  api_endpoint=$(api_path "${@:2}") || api_endpoint=''
+  case "${api_endpoint#/}:$*" in
+    graphql:*mutation*) post "$@" ;;
+    graphql:*)
+      login=$(api_login) || exit 4
+      emit "$(jq -n --arg user "$login" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
+    *) [ "$api_method" = GET ] || post "$@" ;;
+  esac
 fi
 
 case "${1-}" in
