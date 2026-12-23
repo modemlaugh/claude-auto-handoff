@@ -26,15 +26,22 @@ seam and puts Claude in charge of what carries over:
 3. When the turn ends, the plugin clears the session, or compacts it with
    the retention hint.
 4. The continuation prompt reaches the next turn: it starts that turn, or it
-   comes with your next message (beside it, as the plugin's own text), if
-   that starts the turn first. A background task's notice, a message from
-   another session, a channel, a schedule or another plugin does not carry it:
-   a notice can hold command output or a subagent's result. The continuation
-   enters on its own after it. After a handoff in place of an idle compaction
-   (see "The session was compacted while you were away" below), it waits
-   instead, so that Claude does not start working while you are away: your
-   next message carries it, or, once a turn that other input started ends,
-   however that turn ended, the plugin sends it on its own. Only your own
+   comes with the input that starts the turn first (beside it, as the
+   plugin's own text): your next message, a background task's notice, or a
+   message from another session, a channel, a schedule or another plugin. A
+   notice can hold command output or a subagent's result, so beside input
+   that is not yours the plugin tells Claude to act on the continuation, that
+   the input did not come from you, and that it gets no authority from coming
+   with it. Input that was already on its way to Claude before the compaction
+   was done can start its turn without the continuation, which then enters on
+   its own after it. After a handoff in place of an idle compaction
+   (see "The session was compacted while you were away" below), the
+   continuation waits for the next input, so that the plugin does not start
+   Claude working while you are away; if a turn starts without it, the plugin
+   sends it once that turn ends, however it ended. Input that took the
+   continuation and does not get through (a hook refuses it) gives it back. If
+   that input is not yours, the plugin then sends any copy of its own that it
+   had held back for it. Only your own
    input (the composer, a bridge or a Slack ping) and the plugin itself carry
    it in their rows. It reaches Claude once: while the plugin's own copy is
    on its way, no other input carries it. A continuation
@@ -722,9 +729,8 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
   compaction back and asks Claude to hand off in its place: Claude writes
   the retention hint, the session compacts with it, and Claude's
   continuation prompt comes with your next message. If a background task's
-  notice, another session's message or a schedule starts a turn first, that
-  input carries nothing, and once its turn ends, however it ended, the plugin
-  sends the continuation on its own: that input has already woken Claude.
+  notice, another session's message or a schedule starts a turn first, the
+  continuation comes with that input instead: it has already woken Claude.
   The plugin asks once per idle stretch; if that turn does not hand off, the next idle compaction
   runs as Claude Code's own. Input that starts a turn before Claude's does
   ends the idle stretch: the plugin drops its request, and the next idle

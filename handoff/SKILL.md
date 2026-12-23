@@ -11,7 +11,7 @@ A handoff ends this context and carries the work into a fresh one. When the
 transition yourself. You arm the handoff with the tool and end your turn.
 The mod then clears the session, or compacts it with your retention hint,
 and your continuation prompt reaches the next turn: it starts that turn, or
-it rides on the operator's input that starts it.
+it comes with the input that starts it, whoever sent that input.
 You never run `/compact` or `/clear` yourself.
 
 ## Who starts a handoff
@@ -277,6 +277,7 @@ wrong in it, and each open question for the operator.
    write that the operator approved a step unless the operator said so.
 4. Write the continuation prompt. It reaches the next turn. It names the
    work, the first action, what not to do again, and the traps to watch.
+   Where you give a command that you have not run in this form, say so.
    Where steps 1 and 2 left records unsynced, it carries their bookkeeping.
    Name the work that is still running: subagents, background shell
    commands and monitors. Say what to do with each result when it arrives.
