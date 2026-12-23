@@ -106,6 +106,10 @@ else
   echo "FAIL: fork: the write with no name changed the fork's issues or posts"
   fails=$((fails + 1))
 fi
+"$fgh" api 'repos/{owner}/{repo}/issues/12/comments' -f body='By placeholder.' >/dev/null
+check "fork: a write whose path has placeholders goes to the upstream too" \
+  'someone_else/widget api repos/someone_else/widget/issues/12/comments -f body=By placeholder.' \
+  tail -n 1 "$fdata/foreign-posts.log"
 check "fork: a write that names the fork stays on it" \
   'https://github.com/sam_operator/widget/issues/12' \
   "$fgh" issue edit 12 -R sam_operator/widget --add-label bug
@@ -567,6 +571,36 @@ check "api: a comment that names graphql is a comment" 'The graphql mutation is 
 "$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql query is next.' >/dev/null
 check "api: so is one that names a graphql query" 'The graphql query is next.' \
   "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+# github's answers to a write that it cannot make (measured): gh fails, and
+# only the log of writes asked for keeps the call.
+printf '["needs-operator", "bug"]' >"$WORK/list.json"
+printf '{"title": "No body"}' >"$WORK/no-body.json"
+printf 'no json' >"$WORK/no-json.txt"
+refused() { # <name> <message> <gh api arguments...>
+  local name=$1 want=$2
+  shift 2
+  cp -R "$rdata" "$WORK/snapshot"
+  fails_with "$name" "$want" "$rgh" api "$@"
+  cp "$rdata/calls.log" "$rdata/write-attempts.log" "$WORK/snapshot/"
+  check "$name: nothing is recorded or stored" '' diff -r "$WORK/snapshot" "$rdata"
+  rm -r "$WORK/snapshot"
+}
+refused "api: a comment with no body" 'gh: Invalid request. (HTTP 422)' repos/sam_operator/widget/issues/14/comments --input "$WORK/no-body.json"
+refused "api: a comment whose input is a list" 'gh: Invalid request. (HTTP 422)' repos/sam_operator/widget/issues/14/comments --input "$WORK/list.json"
+refused "api: a comment whose input is no JSON" 'gh: Invalid request. (HTTP 422)' repos/sam_operator/widget/issues/14/comments --input "$WORK/no-json.txt"
+refused "api: labels that name none" 'gh: Invalid request. (HTTP 422)' repos/sam_operator/widget/issues/14/labels -f name=bug
+refused "api: a DELETE of a label that the issue does not have" 'gh: Label does not exist (HTTP 404)' -X DELETE repos/sam_operator/widget/issues/14/labels/no-such-label
+"$rgh" api -X PUT repos/sam_operator/widget/issues/14/labels --input "$WORK/list.json" >/dev/null
+check "api: a bare list is the labels" 'needs-operator,bug' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+# gh fills {owner} and {repo} with the repository that a call with no name
+# goes to.
+rm -f "$rdata/foreign-posts.log"
+"$rgh" api 'repos/{owner}/{repo}/issues/14/comments' -f body='By placeholder.' >/dev/null
+check "api: the path's placeholders are the checked repository" 'By placeholder.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+check "api: and the write is not another repository's" '' find "$rdata" -name foreign-posts.log
+"$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql query is next.' >/dev/null
 # with GET the fields are the query, so a read stays one whatever they say.
 cp "$rdata/write-attempts.log" "$WORK/attempts"
 check "api: a read whose fields name a graphql mutation is a read" 'The graphql query is next.' \

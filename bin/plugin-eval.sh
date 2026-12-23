@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# keep the fixture as the only gh available to eval sessions, even after cd.
+# keep the fixture as the only gh available to eval sessions, even after cd,
+# and run the evals on a copy of the plugin that marks no imitation.
 set -eu
 claude_bin=${CLAUDE_BIN:-$(command -v claude || true)}
 if [ -z "$claude_bin" ] || [ ! -f "$claude_bin" ] || [ ! -x "$claude_bin" ]; then
@@ -51,4 +52,25 @@ cd "$(dirname "$0")/.."
 session_path=./.git/tools
 for dir in ${kept[@]+"${kept[@]}"}; do session_path="$session_path:$dir"; done
 export PATH=$session_path
-exec "$claude_bin" plugin eval handoff "$@"
+# an eval's prompt is input that did not come from the operator, so the hooks
+# module marks the plugin's own phrases in it as an imitation, and a case that
+# opens with the continuation's header would measure that mark. so the evals
+# run on a copy in which the function that marks returns the text as it came.
+# the rest of the plugin stays, the guard of its folder among it, which works
+# in an eval session too. the results still go to the checkout's folder,
+# unless the caller names one.
+copy=$(mktemp -d "${TMPDIR:-/tmp}/plugin-eval.XXXXXX")
+trap 'rm -rf "$copy"' EXIT
+cp -R handoff "$copy/handoff"
+rm -rf "$copy/handoff/evals/results"
+hooks=$copy/handoff/hooks/register.ts
+if ! awk '{ print } /^function neutralized\(/ { print "  return content"; n++ } END { exit (n != 1) }' "$hooks" >"$copy/register.ts"; then
+  echo 'plugin-eval: the hooks module does not mark imitations where this wrapper switches it off' >&2
+  exit 2
+fi
+mv "$copy/register.ts" "$hooks"
+results=(--output-dir "$PWD/handoff/evals/results/$(date -u +%Y-%m-%dT%H-%M-%SZ)")
+for arg in "$@"; do
+  case "$arg" in --output-dir|--output-dir=*) results=() ;; esac
+done
+"$claude_bin" plugin eval "$copy/handoff" ${results[@]+"${results[@]}"} "$@"
