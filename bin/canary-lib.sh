@@ -180,10 +180,12 @@ reach_prompt() {
   echo "$pane" |grep -Eq '(manual|auto) mode on' || { echo "the session did not reach its prompt" >&2; exit 2; }
 }
 
-# a permission prompt, as claude code 2.1.301 draws one. the dialog takes the
-# prompt box's place at the foot of the pane, so the pane's last line is the
-# dialog's own ("Esc to cancel"); above it, its question on a line of its own
-# ("Do you want to proceed?", or "Do you want to allow ...?"; for a file
+# a permission prompt, as claude code 2.1.301 draws one, and as 2.1.354 to
+# 2.1.356 do. the dialog takes the prompt box's place at the foot of the pane,
+# so the pane's last line is the dialog's own: it starts with "Esc to cancel",
+# or, in the later form, with "tab to amend · esc to cancel" (the start, since
+# a mode line could name the key further on). above it, its question on a line
+# of its own ("Do you want to proceed?", or "Do you want to allow ...?"; for a file
 # tool, "Do you want to create <file>?", or overwrite, write to, or make this
 # edit to, the Write form as 2.1.319 draws it), and under the question a Yes
 # option (after the "❯" that marks the chosen option, and its number, when
@@ -199,7 +201,7 @@ prompted() {
     NF { last = $0 }
     /^ *Do you want to (proceed|(allow|create|overwrite|write to|make this edit to) [^?]*)\? *$/ { asked = 1; next }
     asked && /^ *(❯ *)?([0-9]+\. *)?Yes([ ,]|$)/ { yes = 1 }
-    END { exit !(yes && last ~ /Esc to cancel/) }'
+    END { exit !(yes && last ~ /^ *(Esc|tab to amend · esc) to cancel/) }'
 }
 
 # a tool call that waits at a permission prompt: the model chose a tool, or a
