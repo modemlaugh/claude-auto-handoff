@@ -335,12 +335,9 @@ a cheapest size.
   against size is flat near its bottom, so the figure is the smallest size
   within 2% of the cheapest: a smaller context costs nothing more there and
   keeps Claude's context lean. Handoffs land some way past the figure,
-  because Claude waits for a clean seam, so the figure is set that far
-  below, by the median gap. An idle handoff (see Troubleshooting) lands
-  where the context stood when the session went idle, not past the figure,
-  so it counts toward everything but that gap; so does a handoff you
-  started with `/handoff`, which lands where you chose. When none of the
-  last 20 handoffs was led by the figure, no gap is subtracted. The figure
+  because Claude waits for a clean seam. Nothing is taken off the figure for
+  that: a lower figure did not make them land lower when that was measured,
+  and the flat part of the curve reaches well past the figure. The figure
   never goes under 100K, under where a fresh context starts plus 100K, or
   past the ceiling of the session's own window: sessions of one project on
   models with different windows share the figure, and each holds it to its
@@ -379,10 +376,11 @@ a cheapest size.
   API key.
 
 `/auto-handoff metrics` prints the table it chooses from, its inputs (the
-landing gap says how many handoffs it is taken over, and how many idle ones,
-how many of yours, and how many of Claude's that landed more than 100K
-under the figure it leaves out; the handoff cost says how many it leaves out
-for a catching up that is not whole), and where each weight comes from.
+handoff cost says how many handoffs it leaves out for a catching up that is
+not whole), and where each weight comes from. Under the table it says how
+far past the figure Claude's own handoffs landed, a fact that does not move
+the figure. It leaves out idle handoffs (see Troubleshooting) and those you
+started with `/handoff`, and says how many: the figure did not lead them.
 
 ## Files the plugin writes
 

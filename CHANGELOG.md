@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The calibrated figure is now the size the cost model picks, with nothing
+  taken off it. The plugin used to subtract how far past the figure
+  handoffs landed, so that they would land on that size. But a lower figure
+  does not make them land lower, so each calculation took more off, until
+  the figure sat at its lowest limit. The figure comes out higher now,
+  nearer to where handoffs land. `/auto-handoff metrics` still says how far
+  past the figure Claude's own handoffs landed, as a fact that does not move
+  it, and its table no longer has a "figure" column.
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
   starts the first turn after a handoff. That turn ran without it, on the
@@ -181,8 +189,8 @@
   the 5-minute rate, which Claude Code asks for there, not at the 1-hour
   rate, so the figure comes out somewhat lower. A subscription is priced as
   before. `/auto-handoff metrics` names the rate, and the heading over its
-  inputs now says that the floor, the landing gap and the growth are plain
-  tokens, not weighted ones.
+  inputs now says that the floor and the growth are plain tokens, not
+  weighted ones.
 
 ## 0.3.0 - 2026-11-07
 

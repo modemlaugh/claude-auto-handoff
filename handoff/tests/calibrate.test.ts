@@ -1,9 +1,8 @@
 // auto calibration: the mod keeps one record per handoff in the project's
 // store, and from 5 records on it sets the context target itself, at each
 // handoff, to the left edge of the cost curve's valley floor (2% over the
-// cheapest) less the median gap between the figure and where handoffs
-// land. the figures expected here were worked out from the cost model's rule
-// independently of the mod's code, over the same records.
+// cheapest). the figures expected here were worked out from the cost model's
+// rule independently of the mod's code, over the same records.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -160,14 +159,14 @@ describe('calibration records', () => {
   })
 
   // with that edit at the first request the live handoff's cost is in the
-  // compacts' median at once: 524K and 198K, where an unfinished one is left
-  // out, for 536K and 200K.
+  // compacts' median at once: 524K and 243K, where an unfinished one is left
+  // out, for 536K and 245K.
   test('a first request that edits counts in the handoff cost at once', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     const next = await handOff($, seen)
     await request($, seen, next, 96_000, { write: 70_000, output: 800, tools: [EDIT_CALL] })
     expect('isPartial' in (stored(seen).records[4] as Rec)).toBe(false)
-    expect(stored(seen).figure).toBe(198_000)
+    expect(stored(seen).figure).toBe(243_000)
     expect(await metrics($)).toContain('\nhandoff cost 524K: the median of prep, summary and recovery, mixed by count\n')
   })
 
@@ -355,7 +354,7 @@ describe('calibration records', () => {
     const seen = await session($, on, { store: seeded([...SEEDED, { at: 'x' } as unknown as Rec]) })
     await liveHandoff($, seen)
     expect(stored(seen).records).toEqual([...SEEDED, { ...unfinished(liveRecord(0)), at: expect.any(Number) }])
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
   })
 
   test('a stored figure that is no target, and a time that is no time, are left out', async ($, on) => {
@@ -416,7 +415,7 @@ describe('calibration records', () => {
   test('a calculation on an API key replaces a subscription the store held', async ($, on) => {
     const seen = await session($, on, { store: { [CALIBRATION]: { records: SEEDED, figure: null, changedAt: null, isPlan: true } } })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     expect(await metrics($)).toContain('This account uses an API key')
   })
 
@@ -574,10 +573,10 @@ describe('the calibrated figure', () => {
     )
   })
 
-  test('from 5 records on, the figure is the 2% left edge of the valley floor less the median landing gap', async ($, on) => {
+  test('from 5 records on, the figure is the 2% left edge of the valley floor', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     expect(stored(seen).changedAt).toEqual(expect.any(Number))
   })
 
@@ -586,10 +585,10 @@ describe('the calibrated figure', () => {
     await liveHandoff($, seen)
     await command($, 'context-target 300K')
     await command($, 'context-target auto')
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     await operatorCompacts($)
-    expect(await figure($)).toBe('200K')
-    expect((await command($, 'status')).text).toContain("The context target is auto: 200K tokens, calibrated from this project's handoffs.")
+    expect(await figure($)).toBe('245K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 245K tokens, calibrated from this project's handoffs.")
   })
 
   test('the first edit after a handoff keeps the figure and when it changed, and the next handoff puts the figure in force', async ($, on) => {
@@ -597,13 +596,13 @@ describe('the calibrated figure', () => {
     const next = await liveHandoff($, seen)
     const { changedAt } = stored(seen)
     await request($, seen, next, 100_000, { write: 3_000, output: 500, tools: [EDIT_CALL] })
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     expect(stored(seen).changedAt).toBe(changedAt)
     await end($, next)
     await flush($)
     await handOff($, seen)
-    expect(await figure($)).toBe('200K')
-    expect((await command($, 'status')).text).toContain("The context target is auto: 200K tokens, calibrated from this project's handoffs.")
+    expect(await figure($)).toBe('245K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 245K tokens, calibrated from this project's handoffs.")
   })
 
   test('the figure moves only at a handoff, never in the middle of a context', async ($, on) => {
@@ -616,7 +615,7 @@ describe('the calibrated figure', () => {
     expect((await command($, 'context-target')).text).toMatch(
       new RegExp(
         "^Auto-handoff's context target for this project is auto: 400K tokens, or half the window if that is smaller, in this context; " +
-          "from the next handoff on, 200K, calibrated from this project's handoffs\\. It last changed on ",
+          "from the next handoff on, 245K, calibrated from this project's handoffs\\. It last changed on ",
       ),
     )
     // another session of the project moves the figure: this context keeps its line.
@@ -668,37 +667,37 @@ describe('the calibrated figure', () => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     await liveHandoff($, seen)
     await operatorCompacts($)
-    expect(await figure($)).toBe('200K')
+    expect(await figure($)).toBe('245K')
     // a response gives the gauge its reading: 90K, so the floor's lift
     // (its size plus 100K) stays under the figure.
     seen.usage = { window: 1_000_000, tokens: 90_000, percent: 9 }
     await end($, await begin($))
-    expect(String((await $.tool.call({ tool: CONTEXT } as Parameters<Engine['tool']['call']>[0])).result)).toContain('Around 200K, a clean seam')
-    expect((await command($, 'status')).text).toContain('around 200K, a clean seam is a good time to hand off')
+    expect(String((await $.tool.call({ tool: CONTEXT } as Parameters<Engine['tool']['call']>[0])).result)).toContain('Around 245K, a clean seam')
+    expect((await command($, 'status')).text).toContain('around 245K, a clean seam is a good time to hand off')
   })
 
   test('on a subscription, the cache read is priced at the plan weight', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     seen.rateLimits = [{ kind: 'five_hour', percentUsed: 12 }, { kind: 'seven_day', percentUsed: 30 }]
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(305_000)
+    expect(stored(seen).figure).toBe(350_000)
   })
 
   test("a gateway's spend limit is not a subscription: list prices", async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     seen.rateLimits = [{ kind: 'spend_limit', percentUsed: 40 }]
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
   })
 
   test('the figure comes from the last 20 records, with the mix of shapes among them', async ($, on) => {
     const seen = await session($, on, { store: seeded(twenty()) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(214_000)
+    expect(stored(seen).figure).toBe(254_000)
   })
 
   test('the limits clip the figure: never under the latest floor plus 100K', async ($, on) => {
-    const records = SEEDED.map(one => ({ ...one, figure: one.landing - 400_000 }))
+    const records = SEEDED.map(one => ({ ...one, prep: counts(1, 0, 0, 0), summary: {}, recovery: {} }))
     const seen = await session($, on, { store: seeded(records) })
     await liveHandoff($, seen)
     expect(stored(seen).figure).toBe(196_000)
@@ -706,40 +705,37 @@ describe('the calibrated figure', () => {
 
   // the ceiling is the window's, and sessions of one project may run on
   // models with different windows: the store keeps the figure past it, and
-  // each window's ceiling clips it where it is used. each record landed
-  // 100K under its figure, the most the gap still counts: the 2% edge,
-  // 245.3K, less a gap of -100K is 345K.
+  // each window's ceiling clips it where it is used. 65% of 300K is 195K.
   test('the limits clip the figure: never past the ceiling, where it is used', async ($, on) => {
-    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 100_000 }))
-    const seen = await session($, on, { store: seeded(records) })
+    const seen = await session($, on, { store: seeded(SEEDED) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(345_000)
-    seen.usage = { window: 500_000 }
+    expect(stored(seen).figure).toBe(245_000)
+    seen.usage = { window: 300_000 }
     await operatorCompacts($)
-    expect(await figure($)).toBe('325K')
-    expect((await command($, 'status')).text).toContain("The context target is auto: 325K tokens, calibrated from this project's handoffs.")
+    expect(await figure($)).toBe('195K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 195K tokens, calibrated from this project's handoffs.")
   })
 
   test('the ceiling is the window\'s: a smaller window clips lower', async ($, on) => {
-    const records = SEEDED.map(one => ({ ...one, figure: one.landing + 100_000 }))
-    const seen = await session($, on, { store: seeded(records) })
-    seen.usage = { window: 400_000 }
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    // a ceiling of 227.5K.
+    seen.usage = { window: 350_000 }
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(345_000)
+    expect(stored(seen).figure).toBe(245_000)
     await operatorCompacts($)
-    expect(await figure($)).toBe('260K')
+    expect(await figure($)).toBe('228K')
   })
 
   // on a 200K window the latest floor plus 100K, 196K, is past the ceiling,
   // 130K: the ceiling holds the figure where it is used. the store keeps the
-  // figure no window clipped, 200K.
+  // figure no window clipped, 245K.
   test('where the two limits conflict, the ceiling holds the figure: in the line and status, not the store', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     const next = await handOff($, seen)
     // the next context runs on a model with a 200K window.
     seen.usage = { window: 200_000 }
     await request($, seen, next, 96_000, { write: 70_000, output: 800 })
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     await operatorCompacts($)
     expect(await figure($)).toBe('130K')
     expect((await command($, 'status')).text).toContain("The context target is auto: 130K tokens, calibrated from this project's handoffs.")
@@ -750,7 +746,7 @@ describe('the calibrated figure', () => {
     // on a 400K window, the ceiling is 260K.
     seen.usage = { window: 400_000 }
     expect((await command($, 'status')).text).toContain(
-      "The context target is auto: 200K tokens, calibrated from this project's handoffs; from the next handoff on, 260K.",
+      "The context target is auto: 245K tokens, calibrated from this project's handoffs; from the next handoff on, 260K.",
     )
   })
 
@@ -792,12 +788,12 @@ describe('the calibrated figure', () => {
     // the next context runs on a model with a 1M window.
     seen.usage = { window: 1_000_000 }
     await operatorCompacts($)
-    expect(await figure($)).toBe('200K')
-    expect((await command($, 'status')).text).toContain("The context target is auto: 200K tokens, calibrated from this project's handoffs.")
+    expect(await figure($)).toBe('245K')
+    expect((await command($, 'status')).text).toContain("The context target is auto: 245K tokens, calibrated from this project's handoffs.")
     seen.usage = { window: 1_000_000, tokens: 90_000, percent: 9 }
     await end($, await begin($))
-    expect(String((await $.tool.call({ tool: CONTEXT } as Parameters<Engine['tool']['call']>[0])).result)).toContain('Around 200K, a clean seam')
-    expect((await command($, 'status')).text).toContain('around 200K, a clean seam is a good time to hand off')
+    expect(String((await $.tool.call({ tool: CONTEXT } as Parameters<Engine['tool']['call']>[0])).result)).toContain('Around 245K, a clean seam')
+    expect((await command($, 'status')).text).toContain('around 245K, a clean seam is a good time to hand off')
   })
 
   test('a fixed target keeps the line; calibration still records, and keeps the figure auto would set', async ($, on) => {
@@ -806,17 +802,16 @@ describe('the calibrated figure', () => {
     const setAt = stored(seen).changedAt
     await seen.clock.advance(60_000)
     await liveHandoff($, seen)
-    // the live record keeps the figure in force, 500K, so its gap is -55K
-    // and the median gap 40K.
+    // the live record keeps the figure in force, 500K.
     expect(stored(seen).records).toHaveLength(5)
     expect(stored(seen).records[4]?.figure).toBe(500_000)
-    expect(stored(seen).figure).toBe(205_000)
+    expect(stored(seen).figure).toBe(245_000)
     // the figure in force is the fixed one: it last changed when the operator set it.
     expect(stored(seen).changedAt).toBe(setAt)
     await operatorCompacts($)
     expect(await figure($)).toBe('500K')
     await command($, 'context-target auto')
-    expect(await figure($)).toBe('205K')
+    expect(await figure($)).toBe('245K')
   })
 
   test("the record keeps the figure the line gave, lifted to a fresh context's size plus 100K", async ($, on) => {
@@ -835,46 +830,39 @@ describe('the calibrated figure', () => {
 
   test('a newer record with no floor yet: each shape keeps its latest measured floor', async ($, on) => {
     const seen = await newerRecordWithNoFloor($, on, SEEDED)
-    expect(stored(seen).figure).toBe(204_000)
+    expect(stored(seen).figure).toBe(246_000)
   })
 
   test('a newer record with no floor yet: the floor limit keeps the latest measured floor plus 100K', async ($, on) => {
-    const seen = await newerRecordWithNoFloor($, on, SEEDED.map(one => ({ ...one, figure: one.landing - 400_000 })), one => one.landing - 400_000)
+    const seen = await newerRecordWithNoFloor($, on, SEEDED.map(one => ({ ...one, prep: counts(1, 0, 0, 0), summary: {}, recovery: {} })), one => one.landing - 400_000)
     expect(stored(seen).figure).toBe(196_000)
   })
 
   // an idle handoff lands where the context stood when the session went
   // idle, not past the figure: here 152K under 400K. it is recorded, marked,
-  // and counts toward the handoff cost, the floor, the growth and the mix
-  // of shapes, but not toward the landing gap: the gap is the four seeded
-  // handoffs' median, 45K, and the figure 173K. with the idle handoff in the
-  // gap, the gap is 40K and the figure 178K.
-  // the next context's first edit rewrites the record with its whole
-  // recovery: the idle mark stays, and the gap still leaves the handoff out.
-  test('an idle handoff is recorded, and left out of the landing gap alone', async ($, on) => {
+  // and counts toward the handoff cost, floor, growth and mix of shapes.
+  test('an idle handoff is recorded, and left out of the landing fact', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     const next = await idleHandoff($, seen)
     expect(stored(seen).records).toEqual([...SEEDED, { ...unfinished(idleRecord(0)), at: expect.any(Number) }])
-    expect(stored(seen).figure).toBe(173_000)
+    expect(stored(seen).figure).toBe(218_000)
     const text = await metrics($)
     expect(text).toContain('Handoffs recorded: 5 (4 compact, 1 clear); the figure uses the last 20.')
     expect(text).toContain('\nfloor 59K: the latest floor of each shape, mixed by count (compact 60K, clear 53K)\n')
     expect(text).toContain(
-      '\nlanding gap +45K: the median of how far past the figure in force a handoff landed, over 4 of the 5 handoffs, ' +
-        'leaving out 1 idle: an idle handoff lands where the context stood when the session went idle, not past the figure\n',
+      '\nlanding +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 4 of the 5 handoffs (1 idle left out); it does not move the figure\n',
     )
     expect(text).toContain(
       '\nhandoff cost 536K: the median of prep, summary and recovery, mixed by count, leaving out 1 unfinished: a recovery is whole at the first edit or commit\n',
     )
     expect(text).toContain('\ngrowth 2.05K tokens per request: the median\n')
-    expect(text).toContain('\nAuto sets the figure at the 2% edge less the gap: 173K.\n')
+    expect(text).toContain('\nAuto sets the figure at the 2% edge: 218K.\n')
     await request($, seen, next, 64_000, { write: 4_000, output: 500 })
     await request($, seen, next, 66_000, { write: 1_000, output: 300, tools: [EDIT_CALL] })
     const recovery = counts(20, 1_100, 60_000 - 10 - 45_000 + 64_000 - 10 - 4_000, 49_000)
     expect(stored(seen).records).toEqual([...SEEDED, { ...idleRecord(0), at: expect.any(Number), recovery }])
     expect(await metrics($)).toContain(
-      '\nlanding gap +45K: the median of how far past the figure in force a handoff landed, over 4 of the 5 handoffs, ' +
-        'leaving out 1 idle: an idle handoff lands where the context stood when the session went idle, not past the figure\n',
+      '\nlanding +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 4 of the 5 handoffs (1 idle left out); it does not move the figure\n',
     )
   })
 
@@ -885,9 +873,9 @@ describe('the calibrated figure', () => {
   // crossed by the hold timer within seconds, long before an idle request.
 
   // an operator-typed handoff is no idle one, and no more led by the
-  // figure: it carries the operator's mark, not the idle one, and its
-  // landing is left out of the gap, by compaction as by clear.
-  test("the operator's /handoff, by compaction and then by clear, is recorded as the operator's, and left out of the gap", async ($, on) => {
+  // figure: it carries the operator's mark, not the idle one, and the landing
+  // fact leaves it out, by compaction as by clear.
+  test("the operator's /handoff, by compaction and then by clear, is recorded as the operator's, and left out of the landing fact", async ($, on) => {
     const seen = await start($, on, { store: seeded(SEEDED) })
     await typed($)
     const first = await begin($, '/handoff')
@@ -913,8 +901,7 @@ describe('the calibrated figure', () => {
     expect(stored(seen).records.slice(4).map(one => [one.shape, 'isIdle' in one, one.isOperators])).toEqual([['compact', false, true], ['clear', false, true]])
     expect(stored(seen).records.slice(0, 4).every(one => !('isOperators' in one))).toBe(true)
     expect(await metrics($)).toContain(
-      '\nlanding gap +45K: the median of how far past the figure in force a handoff landed, over 4 of the 6 handoffs, ' +
-        "leaving out 2 of the operator's: the operator's own /handoff lands where the operator chose, not past the figure\n",
+      '\nlanding +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 4 of the 6 handoffs (2 of the operator\'s left out); it does not move the figure\n',
     )
   })
 
@@ -926,6 +913,6 @@ describe('the calibrated figure', () => {
     seen.store.set(CALIBRATION, { ...now, records: [...now.records.slice(0, 3), SEEDED[3] as Rec, ...now.records.slice(3)] })
     await request($, seen, next, 96_000, { write: 70_000, output: 800 })
     expect(stored(seen).records).toHaveLength(5)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
   })
 })

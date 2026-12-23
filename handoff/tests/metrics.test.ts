@@ -34,28 +34,30 @@ function idleNewest(k: number): Rec[] {
   return twenty().map((one, i) => (i >= 20 - k ? { ...one, landing: 150_000, isIdle: true } : one))
 }
 
-// why metrics leaves an idle handoff out of the landing gap.
-const IDLE_WHY = 'an idle handoff lands where the context stood when the session went idle'
-
 // twenty(), its newest k records the operator's own handoffs that landed at
 // 150K under the 400K figure, all else kept.
 function operatorsNewest(k: number): Rec[] {
   return twenty().map((one, i) => (i >= 20 - k ? { ...one, landing: 150_000, isOperators: true } : one))
 }
 
-// twenty(), its newest k records claude's own handoffs that landed at 150K
-// under the 400K figure, all else kept.
-function claudesNewest(k: number): Rec[] {
-  return twenty().map((one, i) => (i >= 20 - k ? { ...one, landing: 150_000 } : one))
-}
-
-// why metrics leaves the operator's own handoff out of the landing gap.
-const OPERATOR_WHY = "the operator's own /handoff lands where the operator chose"
-
-// why metrics leaves out a handoff that landed far under the figure.
-const FAR_WHY = 'a handoff that landed more than 100K under the figure in force was not led by it'
-
 describe('/auto-handoff metrics', () => {
+  // each landing is put 400K past the figure in force, then 400K under it.
+  test('landings far past or under the figure leave the edge as the figure', () => {
+    for (const offset of [-400_000, 400_000]) {
+      const result = calibrate(FIVE.map(one => ({ ...one, landing: one.figure + offset })), BOOK, false, 1_000_000)
+      if (!('edge' in result)) throw new Error('no edge')
+      expect(result.figure).toBe(243_000)
+    }
+  })
+
+  test('landing is a fact after the table, without a figure column', async ($, on) => {
+    await session($, on, { store: seeded(FIVE) })
+    const text = await metrics($)
+    expect(text).toContain('   lands     cost handoffs per 10,000 requests')
+    expect(text).toContain("landing +45K: the median of how far past the figure in force Claude's own handoffs landed, over 5 of the 5 handoffs; it does not move the figure")
+    expect(text.indexOf('landing +45K:')).toBeGreaterThan(text.indexOf("Each shape's cheapest landing:"))
+  })
+
   test('with fewer than 5 handoffs, it says how many so far, and the figure stays at 400K', async ($, on) => {
     await session($, on, { store: seeded(SEEDED.slice(0, 3)) })
     const text = await metrics($)
@@ -73,18 +75,18 @@ describe('/auto-handoff metrics', () => {
   test('it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked', async ($, on) => {
     await session($, on, { store: seeded(FIVE) })
     const lines = (await metrics($)).split('\n')
-    expect(lines).toContain('   lands  figure     cost handoffs per 10,000 requests')
-    expect(lines).toContain('    243K    198K   +2.00%      131  <- the 2% edge')
-    expect(lines).toContain('    300K    255K   +0.02%       96')
-    expect(lines).toContain('    295K    250K   +0.00%       99  <- the cheapest')
+    expect(lines).toContain('   lands     cost handoffs per 10,000 requests')
+    expect(lines).toContain('    243K   +2.00%      131  <- the 2% edge')
+    expect(lines).toContain('    300K   +0.02%       96')
+    expect(lines).toContain('    295K   +0.00%       99  <- the cheapest')
     // the rows run from the first 50K step past the floor to the window.
-    const rows = lines.filter(line => /^ {2,}\d+K {2,}/.test(line))
+    const rows = lines.filter(line => /^ {2,}\d+K +\+/.test(line))
     expect(rows[0]).toMatch(/^ {4}100K/)
     expect(rows.at(-1)).toMatch(/^ {3}1000K/)
     // in order of where a handoff lands.
     const lands = rows.map(line => Number(/^ *(\d+)K/.exec(line)?.[1]))
     expect(lands).toEqual([...lands].sort((x, y) => x - y))
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 198K.')
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 243K.')
   })
 
   test("it prints the inputs, and each shape's cheapest landing", async ($, on) => {
@@ -94,7 +96,7 @@ describe('/auto-handoff metrics', () => {
     expect(text).toContain('Inputs (sizes in tokens; costs in weighted tokens, at the weights below):')
     expect(text).toContain('Cost per request by where a handoff lands, against the cheapest:')
     expect(text).toContain('floor 87K: the latest floor of each shape, mixed by count (compact 96K, clear 53K)')
-    expect(text).toContain('landing gap +45K: the median of how far past the figure in force a handoff landed')
+    expect(text).toContain('landing +45K: the median of how far past the figure in force Claude\'s own handoffs landed')
     expect(text).toContain('handoff cost 524K: the median of prep, summary and recovery, mixed by count')
     expect(text).toContain('growth 2.05K tokens per request: the median')
     expect(text).toContain('carrying price 0.050: what reading one token of context costs, per request')
@@ -119,7 +121,7 @@ describe('/auto-handoff metrics', () => {
       'This account is on a subscription (it reports rate-limit windows), so a cache read counts 0.28 of its list price: ' +
         'the plan weight, 0.014 of an input token on Opus 5.5, measured 2026-10-17.',
     )
-    expect(text).toContain('    348K    303K   +2.00%       79  <- the 2% edge')
+    expect(text).toContain('    348K   +2.00%       79  <- the 2% edge')
   })
 
   // Sonnet 4.5 reads a cache read at 0.1 of an input token, Opus 5.5 at 0.05.
@@ -127,7 +129,7 @@ describe('/auto-handoff metrics', () => {
     await session($, on, { store: seeded(SONNET) })
     const text = await metrics($)
     expect(text).toContain('claude-sonnet-4-5: output 5, cache write 1.25 (the 5-minute rate), cache read 0.1\n')
-    expect(text).toContain('The 2% edge less the gap comes to 173K, under the latest floor plus 100K (196K), so the figure is 196K.')
+    expect(text).toContain('Auto sets the figure at the 2% edge: 218K.')
   })
 
   test("on a subscription, records on another model weigh a cache read at the plan's share of that model's list price", async ($, on) => {
@@ -135,22 +137,21 @@ describe('/auto-handoff metrics', () => {
     seen.rateLimits = [{ kind: 'five_hour', percentUsed: 12 }]
     const text = await metrics($)
     expect(text).toContain('claude-sonnet-4-5: output 5, cache write 2 (the 1-hour rate), cache read 0.028\n')
-    expect(text).toContain('Auto sets the figure at the 2% edge less the gap: 243K.')
+    expect(text).toContain('Auto sets the figure at the 2% edge: 288K.')
   })
 
   test('it says when a limit clipped the figure: the latest floor plus 100K', async ($, on) => {
-    await session($, on, { store: seeded(FIVE.map((one, i) => (i < 4 ? { ...one, figure: one.landing - 400_000 } : one))) })
+    await session($, on, { store: seeded(FIVE.map(one => ({ ...one, prep: counts(1, 0, 0, 0), summary: {}, recovery: {} }))) })
     expect(await metrics($)).toContain(
-      'The 2% edge less the gap comes to -157K, under the latest floor plus 100K (196K), so the figure is 196K.',
+      'The 2% edge comes to 87K, under the latest floor plus 100K (196K), so the figure is 196K.',
     )
   })
 
   test('it says when a limit clipped the figure: the ceiling', async ($, on) => {
-    // four landed 100K under the figure, the most the gap still counts.
-    const seen = await session($, on, { store: seeded(FIVE.map((one, i) => (i < 4 ? { ...one, figure: one.landing + 100_000 } : one))) })
-    seen.usage = { window: 500_000 }
+    const seen = await session($, on, { store: seeded(FIVE) })
+    seen.usage = { window: 300_000 }
     expect(await metrics($)).toContain(
-      'The 2% edge less the gap comes to 343K, past the ceiling, 65% of the window (325K), so the figure is 325K.',
+      'The 2% edge comes to 243K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
     )
   })
 
@@ -158,14 +159,14 @@ describe('/auto-handoff metrics', () => {
   test('where the two limits conflict, the ceiling holds the figure', async ($, on) => {
     const seen = await session($, on, { store: seeded(FIVE) })
     seen.usage = { window: 200_000 }
-    expect(await metrics($)).toContain('The 2% edge less the gap comes to 198K, past the ceiling, 65% of the window (130K), so the figure is 130K.')
+    expect(await metrics($)).toContain('The 2% edge comes to 243K, past the ceiling, 65% of the window (130K), so the figure is 130K.')
   })
 
-  test('where the two limits conflict under the edge less the gap, it names the ceiling that set the figure', async ($, on) => {
-    const seen = await session($, on, { store: seeded(FIVE.map((one, i) => (i < 4 ? { ...one, figure: one.landing - 400_000 } : one))) })
+  test('where the two limits conflict under the edge, it names the ceiling that set the figure', async ($, on) => {
+    const seen = await session($, on, { store: seeded(FIVE.map(one => ({ ...one, prep: counts(1, 0, 0, 0), summary: {}, recovery: {} }))) })
     seen.usage = { window: 200_000 }
     expect(await metrics($)).toContain(
-      'The 2% edge less the gap comes to -157K, under the latest floor plus 100K (196K), which is past the ceiling, ' +
+      'The 2% edge comes to 87K, under the latest floor plus 100K (196K), which is past the ceiling, ' +
         '65% of the window (130K), so the figure is 130K.',
     )
   })
@@ -183,105 +184,81 @@ describe('/auto-handoff metrics', () => {
     await session($, on, { store: seeded([...twenty(), liveRecord(500_000)]) })
     const text = await metrics($)
     expect(text).toContain('Handoffs recorded: 20 (20 compact); the figure uses the last 20.')
-    expect(text).toContain('Auto sets the figure at the 2% edge less the gap: 214K.')
+    expect(text).toContain('Auto sets the figure at the 2% edge: 254K.')
   })
 
-  // records with no idle mark, as the store held them before idle handoffs
-  // were marked: each counts toward the gap, as it did.
-  test('it names how many handoffs the gap is taken over, and how many idle ones it leaves out', async ($, on) => {
+  // the first five have no idle mark, as the store held them before idle
+  // handoffs were marked: each counts as claude's own.
+  test('it names the landing count and excluded idle handoffs', async ($, on) => {
     const seen = await session($, on, { store: seeded(FIVE) })
     expect((await metrics($)).split('\n')).toContain(
-      'landing gap +45K: the median of how far past the figure in force a handoff landed, over 5 of the 5 handoffs',
+      'landing +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 5 of the 5 handoffs; it does not move the figure',
     )
     seen.store.set(CALIBRATION, { records: idleNewest(10), figure: null, changedAt: null })
     const lines = (await metrics($)).split('\n')
     expect(lines).toContain('Handoffs recorded: 20 (19 compact, 1 clear); the figure uses the last 20.')
     expect(lines).toContain(
-      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
-        `leaving out 10 idle: ${IDLE_WHY}, not past the figure`,
+      'landing +40K: the median of how far past the figure in force Claude\'s own handoffs landed, over 10 of the 20 handoffs (10 idle left out); it does not move the figure',
     )
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 210K.')
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 250K.')
   })
 
-  // the one handoff the figure led to among the 20 is the clear, 50K past
-  // it: that is the gap, and a gap is subtracted.
-  test('with one handoff among the last 20 that the figure led to, it takes the gap from that one, and says so', async ($, on) => {
+  test('one own handoff supplies the landing fact', async ($, on) => {
     await session($, on, { store: seeded(idleNewest(19)) })
     const lines = (await metrics($)).split('\n')
     expect(lines).toContain(
-      'landing gap +50K: the median of how far past the figure in force a handoff landed, over 1 of the 20 handoffs, ' +
-        `leaving out 19 idle: ${IDLE_WHY}, not past the figure`,
+      'landing +50K: the median of how far past the figure in force Claude\'s own handoffs landed, over 1 of the 20 handoffs (19 idle left out); it does not move the figure',
     )
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 200K.')
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 250K.')
   })
 
-  test('with no handoff among the last 20 that the figure led to, it says that no gap is subtracted, and why', async ($, on) => {
+  test('with only idle handoffs it reports no own landing', async ($, on) => {
     await session($, on, { store: seeded(FIVE.map(one => ({ ...one, isIdle: true }))) })
     const lines = (await metrics($)).split('\n')
-    expect(lines).toContain(`landing gap none: none of the 5 handoffs was led by the figure (${IDLE_WHY}), so no gap is subtracted`)
-    expect(lines).toContain('    243K    243K   +2.00%      131  <- the 2% edge')
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 243K.')
+    expect(lines).toContain(`landing none: none of the 5 handoffs was Claude's own (5 idle left out); it does not move the figure`)
+    expect(lines).toContain('    243K   +2.00%      131  <- the 2% edge')
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 243K.')
   })
 
-  // twenty() with its newest 10 marked as the operator's, landing at 150K:
-  // the gap is taken over the other 10. then 5 of those 10 marked idle
-  // instead: each kind is named with its count.
-  test("it names how many of the operator's own handoffs it leaves out of the gap", async ($, on) => {
+  // twenty() with its newest 10 marked as the operator's, landing at 150K.
+  // then 5 of those 10 marked idle instead: each kind is named with its count.
+  test("it names excluded operator handoffs", async ($, on) => {
     const seen = await session($, on, { store: seeded(operatorsNewest(10)) })
     const lines = (await metrics($)).split('\n')
     expect(lines).toContain(
-      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
-        `leaving out 10 of the operator's: ${OPERATOR_WHY}, not past the figure`,
+      'landing +40K: the median of how far past the figure in force Claude\'s own handoffs landed, over 10 of the 20 handoffs (10 of the operator\'s left out); it does not move the figure',
     )
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 210K.')
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 250K.')
     // both kinds left out: each is named with its count.
     seen.store.set(CALIBRATION, { records: operatorsNewest(10).map((one, i) => (i >= 15 ? { ...one, isOperators: undefined, isIdle: true } : one)), figure: null, changedAt: null })
     expect((await metrics($)).split('\n')).toContain(
-      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
-        `leaving out 5 idle: ${IDLE_WHY}, and 5 of the operator's: ${OPERATOR_WHY}, not past the figure`,
+      'landing +40K: the median of how far past the figure in force Claude\'s own handoffs landed, over 10 of the 20 handoffs (5 idle and 5 of the operator\'s left out); it does not move the figure',
     )
   })
 
-  test("it names how many of claude's own handoffs that landed far under the figure it leaves out of the gap", async ($, on) => {
-    const seen = await session($, on, { store: seeded(claudesNewest(10)) })
-    expect((await metrics($)).split('\n')).toContain(
-      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
-        `leaving out 10 that landed far under it: ${FAR_WHY}, not past the figure`,
-    )
-    // with every kind left out, each is named with its count, and with none led, why none is subtracted.
-    const mixed = claudesNewest(10).map((one, i) => (i >= 17 ? { ...one, isIdle: true } : i >= 14 ? { ...one, isOperators: true } : one))
-    seen.store.set(CALIBRATION, { records: mixed, figure: null, changedAt: null })
-    expect((await metrics($)).split('\n')).toContain(
-      'landing gap +40K: the median of how far past the figure in force a handoff landed, over 10 of the 20 handoffs, ' +
-        `leaving out 3 idle: ${IDLE_WHY}, and 3 of the operator's: ${OPERATOR_WHY}, and 4 that landed far under it: ${FAR_WHY}, not past the figure`,
-    )
-    seen.store.set(CALIBRATION, { records: FIVE.map(one => ({ ...one, landing: one.figure - 100_001 })), figure: null, changedAt: null })
-    expect((await metrics($)).split('\n')).toContain(`landing gap none: none of the 5 handoffs was led by the figure (${FAR_WHY}), so no gap is subtracted`)
-  })
-
-  test("with only the operator's own handoffs among the last 20, it says that no gap is subtracted, and why", async ($, on) => {
+  test("with only operator handoffs it reports no own landing", async ($, on) => {
     await session($, on, { store: seeded(FIVE.map(one => ({ ...one, isOperators: true }))) })
     const lines = (await metrics($)).split('\n')
-    expect(lines).toContain(`landing gap none: none of the 5 handoffs was led by the figure (${OPERATOR_WHY}), so no gap is subtracted`)
-    expect(lines).toContain('Auto sets the figure at the 2% edge less the gap: 243K.')
+    expect(lines).toContain(`landing none: none of the 5 handoffs was Claude's own (5 of the operator's left out); it does not move the figure`)
+    expect(lines).toContain('Auto sets the figure at the 2% edge: 243K.')
   })
 
-  test("a stored operator's mark that is no flag is no mark: the handoff counts toward the gap", async ($, on) => {
+  test("a stored operator's mark that is no flag is no mark: the handoff counts toward the landing fact", async ($, on) => {
     const seen = await session($, on)
     for (const mark of ['yes', 1, false, null, {}]) {
       seen.store.set(CALIBRATION, { records: FIVE.map(one => ({ ...one, isOperators: mark })), figure: null, changedAt: null })
       expect((await metrics($)).split('\n'), JSON.stringify(mark)).toContain(
-        'landing gap +45K: the median of how far past the figure in force a handoff landed, over 5 of the 5 handoffs',
+        'landing +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 5 of the 5 handoffs; it does not move the figure',
       )
     }
   })
 
-  test('a stored idle mark that is no flag is no mark: the handoff counts toward the gap', async ($, on) => {
+  test('a stored idle mark that is no flag is no mark: the handoff counts toward the landing fact', async ($, on) => {
     const seen = await session($, on)
     for (const mark of ['yes', 1, false, null, {}]) {
       seen.store.set(CALIBRATION, { records: FIVE.map(one => ({ ...one, isIdle: mark })), figure: null, changedAt: null })
       expect((await metrics($)).split('\n'), JSON.stringify(mark)).toContain(
-        'landing gap +45K: the median of how far past the figure in force a handoff landed, over 5 of the 5 handoffs',
+        'landing +45K: the median of how far past the figure in force Claude\'s own handoffs landed, over 5 of the 5 handoffs; it does not move the figure',
       )
     }
   })
@@ -545,16 +522,16 @@ describe('/auto-handoff metrics', () => {
     expect(text).toContain('so the figure is 196K.')
   })
 
-  test('a landing gap of 0 reads +0K', async ($, on) => {
+  test('a landing distance of 0 reads +0K', async ($, on) => {
     await session($, on, { store: seeded(FIVE.map(one => ({ ...one, figure: one.landing }))) })
-    expect(await metrics($)).toContain('\nlanding gap +0K: the median')
+    expect(await metrics($)).toContain('\nlanding +0K: the median')
   })
 
-  test('a landing gap just under 0 reads without a plus', async ($, on) => {
-    // gaps of -1, -1, -1, 0, 0 and 0: the median is -0.5.
+  test('a landing distance just under 0 reads without a plus', async ($, on) => {
+    // distances of -1, -1, -1, 0, 0 and 0: the median is -0.5.
     const six = [...FIVE, liveRecord(600_000)].map((one, i) => ({ ...one, figure: one.landing + (i < 3 ? 1 : 0) }))
     await session($, on, { store: seeded(six) })
-    expect(await metrics($)).toContain('\nlanding gap 0K: the median')
+    expect(await metrics($)).toContain('\nlanding 0K: the median')
   })
 
   // every floor at 50K: the 100K row's handoffs per 10,000 requests are the
@@ -575,11 +552,9 @@ describe('/auto-handoff metrics', () => {
     expect(lines.find(line => /^ {4}100K .*\d$/.test(line))).toMatch(/ 100$/)
   })
 
-  test("the figure's sentence rounds the edge less the gap to 1K as the figure does", async ($, on) => {
-    // a gap of 45,030 puts the edge less the gap at 198.35K (worked out
-    // independently).
-    await session($, on, { store: seeded(FIVE.map(one => ({ ...one, figure: one.landing - 45_030 }))) })
-    expect(await metrics($)).toContain('Auto sets the figure at the 2% edge less the gap: 198K.')
+  test("the figure's sentence rounds the edge to 1K as the figure does", async ($, on) => {
+    await session($, on, { store: seeded(FIVE) })
+    expect(await metrics($)).toContain('Auto sets the figure at the 2% edge: 243K.')
   })
 
   // five records alike whose cheapest point lies 0.00000005 tokens past the
@@ -600,7 +575,7 @@ describe('/auto-handoff metrics', () => {
       recovery: {},
     }))
     await session($, on, { store: seeded(alike) })
-    expect((await metrics($)).split('\n')).toContain('    300K    255K   +0.00%      100')
+    expect((await metrics($)).split('\n')).toContain('    300K   +0.00%      100')
   })
 })
 
@@ -619,8 +594,8 @@ describe("the calculation's own numbers, against figures worked out independentl
     const result = calibrate(FIVE, BOOK, false, 1_000_000)
     if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
     const { model } = result
-    expect(digits({ a: model.a, b: model.b, F: model.floor, H: model.cost, g: model.growth, gap: result.gap, best: result.best, edge: result.edge, raw: result.raw })).toEqual(
-      digits({ a: 6298.1875, b: 0.05, F: 87400, H: 523588, g: 2050, gap: 45000, best: 294605.73351140646, edge: 243380.4917448726, raw: 198380.4917448726 }),
+    expect(digits({ a: model.a, b: model.b, F: model.floor, H: model.cost, g: model.growth, best: result.best, edge: result.edge })).toEqual(
+      digits({ a: 6298.1875, b: 0.05, F: 87400, H: 523588, g: 2050, best: 294605.73351140646, edge: 243380.4917448726 }),
     )
   })
 
@@ -631,7 +606,7 @@ describe("the calculation's own numbers, against figures worked out independentl
     const result = calibrate(FIVE.map((one, i) => (i === 1 || i === 4 ? { ...one, isPartial: true } : one)), BOOK, false, 1_000_000)
     if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
     expect(digits({ H: result.model.cost, F: result.model.floor, edge: result.edge, figure: result.figure })).toEqual(
-      digits({ H: 535872, F: 87400, edge: 245330.04427061623, figure: 200_000 }),
+      digits({ H: 535872, F: 87400, edge: 245330.04427061623, figure: 245_000 }),
     )
     expect(result.shapes.map(one => [one.shape, one.count])).toEqual([['compact', 4], ['clear', 1]])
   })
@@ -644,65 +619,6 @@ describe("the calculation's own numbers, against figures worked out independentl
     expect(digits({ a: model.a, b: model.b, F: model.floor, H: model.cost })).toEqual(
       digits({ a: 6290.746527777777, b: 0.05, F: 88833.33333333333, H: 525805.8333333334 }),
     )
-  })
-
-  // the gap is the median over the handoffs the figure led to, so idle ones
-  // move neither it nor the figure while those remain (here, until the 15
-  // newest are idle). with every handoff in the gap, 10 idle of 20 make the
-  // figure 356K, and 11 make it 500K.
-  test('idle handoffs among the last 20 move neither the gap nor the figure', () => {
-    for (const k of [0, 1, 4, 8, 10, 11, 12, 15]) {
-      const result = calibrate(idleNewest(k), BOOK, false, 1_000_000)
-      if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
-      expect({ k, gap: result.gap, figure: result.figure }).toEqual({ k, gap: 40_000, figure: 210_000 })
-    }
-    // one handoff the figure led to is left, the clear: its gap is the gap.
-    const one = calibrate(idleNewest(19), BOOK, false, 1_000_000)
-    if (!('model' in one)) throw new Error(`no figure: ${JSON.stringify(one)}`)
-    expect({ gap: one.gap, figure: one.figure }).toEqual({ gap: 50_000, figure: 200_000 })
-  })
-
-  // the operator's own handoff is no more led by the figure than an idle
-  // one: one that lands well under the figure would make the gap negative
-  // and raise the figure, and the next such one, measured against the
-  // higher figure, raise it again. left out of the gap, they move neither
-  // it nor the figure. with every handoff in the gap, 10 of 20 at 150K make
-  // the figure 356K, and 11 make it 500K.
-  test("the operator's own handoffs among the last 20, landing well under the figure, do not raise it", () => {
-    for (const k of [0, 1, 4, 8, 10, 11, 12, 15]) {
-      const result = calibrate(operatorsNewest(k), BOOK, false, 1_000_000)
-      if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
-      expect({ k, gap: result.gap, figure: result.figure }).toEqual({ k, gap: 40_000, figure: 210_000 })
-    }
-  })
-
-  // claude's own handoff can land well under the figure too: at an early
-  // seam, or told to by text it read. one that lands more than 100K under
-  // the figure in force was not led by it, so it is left out of the gap as
-  // the operator's are; the same counts that raise the figure to 356K and
-  // 500K above do not move it.
-  test("claude's own handoffs landing more than 100K under the figure do not raise it", () => {
-    for (const k of [0, 1, 4, 8, 10, 11, 12, 15]) {
-      const result = calibrate(claudesNewest(k), BOOK, false, 1_000_000)
-      if (!('model' in result)) throw new Error(`no figure: ${JSON.stringify(result)}`)
-      expect({ k, gap: result.gap, figure: result.figure }).toEqual({ k, gap: 40_000, figure: 210_000 })
-    }
-    // one that lands just 100K under the figure is in the gap.
-    const near = calibrate(twenty().map((one, i) => (i >= 10 ? { ...one, landing: one.figure - 100_000 } : one)), BOOK, false, 1_000_000)
-    if (!('model' in near)) throw new Error(`no figure: ${JSON.stringify(near)}`)
-    expect(near.led).toBe(20)
-  })
-
-  test('with no handoff among the last 20 that the figure led to, no gap is subtracted', () => {
-    const allIdle = calibrate(FIVE.map(one => ({ ...one, isIdle: true })), BOOK, false, 1_000_000)
-    if (!('model' in allIdle)) throw new Error(`no figure: ${JSON.stringify(allIdle)}`)
-    expect(digits({ gap: allIdle.gap, edge: allIdle.edge, raw: allIdle.raw, figure: allIdle.figure })).toEqual(
-      digits({ gap: 0, edge: 243380.4917448726, raw: 243380.4917448726, figure: 243_000 }),
-    )
-    // an older handoff the figure led to, before the last 20, is not among them.
-    const older = calibrate([{ ...(SEEDED[0] as Rec), at: 500 }, ...idleNewest(20)], BOOK, false, 1_000_000)
-    if (!('model' in older)) throw new Error(`no figure: ${JSON.stringify(older)}`)
-    expect({ gap: older.gap, figure: older.figure }).toEqual({ gap: 0, figure: 250_000 })
   })
 
   test('amounts read in millions from 1M, in thousands from 10K, with two decimals below; weights to four places', () => {
