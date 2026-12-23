@@ -34,9 +34,9 @@ async function idleHandoff($: Engine, on: On): Promise<Seen> {
   return seen
 }
 
-// a turn that a task's notice starts, which does not carry the continuation.
+// a turn that a task's notice starts without the continuation: the notice
+// passed the mod's prompt hook before the compaction was done.
 async function noticed($: Engine): Promise<string> {
-  await prompt($, { kind: 'task-notification' }, NOTICE)
   return begin($, NOTICE)
 }
 

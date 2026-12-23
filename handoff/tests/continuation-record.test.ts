@@ -1297,15 +1297,28 @@ describe("the crossing's record", () => {
 })
 
 describe("the send at the end of a turn that other input started, after an idle handoff", () => {
-  // the idle crossing, then a notice's turn, which carries nothing.
-  async function idleThenNotice($: Engine, on: On, keys: string[]) {
+  // a notice's row alone: its prompt passed the mod's prompt hook before the
+  // compaction was done, so the turn it starts carries nothing.
+  function noticeRow($: Engine) {
+    return $.session.append({
+      message: { type: 'user', content: [{ type: 'text', text: NOTICE }] },
+      door: 'prompt',
+      origin: TASK,
+      uuid: 'row-notice',
+    } as Parameters<Engine['session']['append']>[0])
+  }
+
+  // the idle crossing, then a notice's turn, which carries nothing. `before`:
+  // what a test sets before the crossing.
+  async function idleThenNotice($: Engine, on: On, keys: string[], before?: (seen: Seen) => void) {
     const state = stateCalls(on, keys)
     const seen = await idleSession($, on)
     const asking = await asked($, seen)
     await arm($)
+    before?.(seen)
     await end($, asking)
     await flush($)
-    await prompt($, TASK, NOTICE)
+    await noticeRow($)
     const turnId = await begin($, NOTICE)
     return { state, seen, turnId }
   }
@@ -1333,11 +1346,16 @@ describe("the send at the end of a turn that other input started, after an idle 
   })
 
   test("the end of a notice's turn with a second notice on its way leaves the continuation to it, and once that notice entered carrying nothing, the continuation goes on its own", async ($, on) => {
-    const { state, seen, turnId } = await idleThenNotice($, on, ['owed', 'carrying'])
     let open = () => {}
-    seen.gates.set(SECOND, new Promise<void>(resolve => (open = resolve)))
-    const second = prompt($, TASK, SECOND)
-    await flush($)
+    let second: Promise<unknown> = Promise.resolve()
+    // held in the hooks beneath the mod since before the compaction was done.
+    const { state, seen, turnId } = await idleThenNotice($, on, ['owed', 'carrying'], seen => {
+      seen.gates.set(SECOND, new Promise<void>(resolve => (open = resolve)))
+      seen.during = async () => {
+        second = prompt($, TASK, SECOND)
+        await flush($)
+      }
+    })
     const at = state.count()
     const logged = seen.logs.length
     await end($, turnId)
@@ -1373,7 +1391,7 @@ describe("the send at the end of a turn that other input started, after an idle 
     await end($, asking)
     await flush($)
     state.refuse(() => false)
-    await prompt($, TASK, NOTICE)
+    await noticeRow($)
     const turnId = await begin($, NOTICE)
     const at = state.count()
     const logged = seen.logs.length

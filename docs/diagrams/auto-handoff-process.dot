@@ -77,7 +77,7 @@ digraph process {
   fallback -> compact [style=dashed, color="#888888", label="instead of\na clear"];
   clear -> fresh;
   compact -> fresh;
-  idlec -> fresh [style=dashed, label="with the next input,\nor after a turn that\nother input started"];
+  idlec -> fresh [style=dashed, label="with the next input,\nor after a turn that\nstarted without it"];
   header -> fresh [style=dashed, arrowhead=none, color="#888888"];
   fail -> cross [style=dotted, label="retry", color="#c0563b", fontcolor="#c0563b", constraint=false];
   fresh -> gauge [style=dashed, label="the next handoff", constraint=false];

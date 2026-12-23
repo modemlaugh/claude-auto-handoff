@@ -68,11 +68,10 @@ describe('input queued at the crossing', () => {
     expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
   })
 
-  // a task's notice on its way: its row carries nothing, so the continuation
-  // goes on its own once the notice is through.
-  test("a task's notice whose slow hooks still run as the crossing ends carries nothing; the continuation goes on its own, once", async ($, on) => {
+  const NOTICE = '<task-notification>the helper finished</task-notification>'
+
+  test("a task's notice whose slow hooks still run as the crossing ends has the continuation beside it; no copy is sent", async ($, on) => {
     const seen = await session($, on)
-    const NOTICE = '<task-notification>the helper finished</task-notification>'
     const open = onItsWay($, seen, NOTICE, { kind: 'task-notification' })
     const turnId = await begin($)
     await arm($)
@@ -82,6 +81,32 @@ describe('input queued at the crossing', () => {
     open()
     await settle($, () => seen.rows.some(row => row.startsWith(NOTICE)))
     expect(seen.rows.find(row => row.startsWith(NOTICE))).toBe(NOTICE)
+    expect(beside(seen, NOTICE)).toContain(CONTINUATION)
+    await drain(seen)
+    expect(seen.submits).toEqual([])
+    expect(seen.logs.some(line => line.includes('did not enter'))).toBe(false)
+  })
+
+  // the notice passed the mod's prompt hook while the compaction ran, when
+  // there was nothing to give it, and its row may not carry: the continuation
+  // goes on its own once the notice is through.
+  test("a task's notice held in the hooks beneath from before the compaction was done carries nothing; the continuation goes on its own, once", async ($, on) => {
+    const seen = await session($, on)
+    let open = () => {}
+    seen.gates.set(NOTICE, new Promise<void>(resolve => (open = resolve)))
+    seen.during = async () => {
+      void prompt($, { kind: 'task-notification' }, NOTICE)
+      await flush($)
+    }
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.submits).toEqual([])
+    open()
+    await settle($, () => seen.rows.some(row => row.startsWith(NOTICE)))
+    expect(seen.rows.find(row => row.startsWith(NOTICE))).toBe(NOTICE)
+    expect(beside(seen, NOTICE)).not.toContain(NEXT)
     await seen.clock.advance(1)
     await settle($, () => seen.submits.length > 0)
     expect(seen.submits).toEqual([CONTINUATION])

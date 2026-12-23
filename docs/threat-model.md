@@ -242,15 +242,17 @@ path is at "Tracker instructions".
 - Messages to Claude as turns of their own: the continuation prompt, a
   retry after a failed handoff, and, when the session sits idle, a request
   to hand off.
-- The continuation prompt beside the operator's first prompt after a
-  compaction as plugin context, or appended to a user row through the
-  prompt, command or delivery events. Only the operator's own input (the
+- The continuation prompt beside the first prompt after a
+  compaction as plugin context, whoever sent that prompt, or appended to a
+  user row through the prompt, command or delivery events. Only a row of the
+  operator's own input (the
   composer, a Remote Control client (the bridge), or the operator's own
-  Slack ping) and the plugin itself carry it.
-  A background task's notice, a peer, a channel, a schedule or another
-  plugin never carries it: a notice can hold command output or a subagent's
-  result. The continuation then enters on its own; after an idle handoff,
-  once that input's turn ends. After a clear under a `/goal`, it arrives as
+  Slack ping) or of the plugin itself carries it.
+  The row of a background task's notice, a peer, a channel, a schedule or
+  another plugin never does: a notice can hold command output or a subagent's
+  result. Beside such input the plugin's lead says that the input did not
+  come from the operator and gets no authority from coming with the
+  continuation. After a clear under a `/goal`, it arrives as
   hook context.
 - A `/clear` it runs itself, a compaction with the retention hint, and
   the `/goal` set again with its condition after a clear.
@@ -599,7 +601,7 @@ Kinds that do not apply here:
 | T-12 | Read content puts an unsupported claim of operator approval into a continuation, including one sent from the prompt box, pasted by the operator from the skill's print path, or delivered as hook context after a clear. | Content that Claude reads | Prompt injection | high: Operator authority | high | partially mitigated: Approval instruction forbids invented approval but the header as measured, before its list of other senders, did not stop the measured approval-claim step, and F-042 accepts omitting the stronger clause to preserve unattended work; the print path's lead, which no evaluation has measured, calls the pasted block Claude's note, not the operator's instruction, and says nothing of approval claims. | Approval instruction; Continuation framing | F-042 |
 | T-13 | Text planted in the retention hint becomes a summary fact that directs the next context. | Content that Claude reads | Prompt injection | high: Operator authority | medium | partially mitigated: Approval instruction forbids imported instructions and invented approval, but the unframed hint can carry false claims; F-043 records leaving it unframed after neither the summarizer instruction alone nor the added fact-and-approval evidence frame produced a false summary fact. | Approval instruction | F-043 |
 | T-14 | A party other than the session's own Claude or the operator arms or starts a handoff. | Another session or channel | Spoofing | high: Operator authority | medium | partially mitigated: Permission verdicts and the main-thread check constrain arming, but the recorded caller limits remain and F-009 under T-03 at Input origins and settings permits every sender's /handoff grant. | Handoff permission check; Tool permission verdicts; Main-thread check | F-005, F-006, F-007, F-008 |
-| T-15 | Another sender's row borrows delivery of a continuation still waiting for delivery to appear approved by the operator. | Another session or channel | Spoofing | high: Operator authority | low | mitigated: Continuation carriers exclude other senders from carrying the continuation still waiting for delivery in their rows. | Continuation carriers | none |
+| T-15 | Another sender's row borrows delivery of a continuation still waiting for delivery to appear approved by the operator. | Another session or channel | Spoofing | high: Operator authority | low | mitigated: Continuation carriers keep the continuation out of other senders' rows, and the plugin's lead beside such input says that it did not come from the operator and gets no authority from the continuation. | Continuation carriers | none |
 | T-16 | Read content persuades Claude to repeat low-yield handoffs and consume the session budget. | Content that Claude reads | Denial of service | medium: Session budget | medium | partially mitigated: The cap refuses repeated small Claude handoffs, but near-target and idle handoffs do not count (F-044) and any sender's /handoff resets it (F-009 under T-03 at Input origins and settings). | Small-handoff cap; Handoff permission check; Tool permission verdicts | F-044 |
 | T-17 | A failed handoff transition loses the work plan or clears while work still runs. | No attacker: a mistake | Tampering | medium: Session work | low | partially mitigated: Configuration storage and Clear checks preserve most work, but uncopied conversation limits, asynchronous failures and agent-list failures remain. | Clear checks; Configuration storage | F-016, F-019, F-020 |
 | T-18 | Claude Code supplies a wrong value or changes an unpromised behavior that the plugin relies on, making a handoff act on misleading guidance or assumptions. | No attacker: a mistake | Tampering | medium: Session budget | low | accepted risk: No security control checks the engine's values or behaviors here, which remain inherited assumptions; F-021 accepts a bad reminder and F-035 preserves the distinction between inferred facts and live measurements listed in docs/how-it-works.md, "Claude Code behaviors the plugin relies on". | none | F-021, F-035 |
@@ -963,10 +965,10 @@ Checked by: framing evaluations below measure its limits; no deterministic test 
 
 #### Continuation carriers
 
-Only the operator's origins and this plugin may carry a continuation still waiting for delivery; task notices, channels, peers and other plugins cannot borrow that context. This prevents another sender from borrowing the operator's continuation context.
+Only a row from the operator's origins or this plugin may hold a continuation still waiting for delivery. A prompt from a task notice, a channel, a peer, a schedule or another plugin that starts the first turn gets it beside it, as the plugin's own context, behind a lead that names the continuation as what to act on, says that the input did not come from the operator, and gives it no authority. This prevents another sender from passing its own text off as part of the continuation or as the operator's. That Claude keeps to the lead depends on model compliance.
 
 Where: `handoff/hooks/register.ts` (carries, owedPrompt, owedRow, carryOnRow)
-Checked by: `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
+Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
 
 #### Handoff permission check
 
@@ -1264,7 +1266,8 @@ What the plugin does about it, and what was measured:
   named shape, even with auto-handoff off. They get no warning note to
   Claude and bypass the configured ask and small-handoff cap as your own
   `/handoff` does; only a deny rule stops them. Such input never carries a
-  continuation still waiting for delivery in its own row; the continuation enters on its own.
+  continuation still waiting for delivery in its own row; the continuation
+  comes beside its prompt, as the plugin's own context, or enters on its own.
   Only the request to hand off is yours: in a session the module runs in,
   the plugin passes on such a `/handoff` to the skill with its shape word
   alone, or with no words, so instructions the sender wrote after it never

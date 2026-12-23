@@ -130,10 +130,21 @@ describe('the auto-compact window beside a step of a handoff that no record show
 })
 
 describe('the auto-compact window while a continuation is on its way', () => {
-  test("a turn that a task's notice starts first does not carry it: nothing runs in that turn; the next input's turn, which carries it, corrects", async ($, on) => {
+  test("a turn that a task's notice starts with it beside the notice corrects", async ($, on) => {
     const seen = await idleSession($, on)
     await idleHandoff($, seen)
     await prompt($, { kind: 'task-notification' }, NOTICE)
+    expect(beside(seen, NOTICE)).toContain(NEXT)
+    await begin($, NOTICE)
+    await model($, seen)
+    await soon($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+
+  // the notice passed the mod's prompt hook before the compaction was done.
+  test("a turn that a task's notice starts without it: nothing runs in that turn; the next input's turn, which carries it, corrects", async ($, on) => {
+    const seen = await idleSession($, on)
+    await idleHandoff($, seen)
     await begin($, NOTICE)
     await model($, seen)
     await soon($, seen)

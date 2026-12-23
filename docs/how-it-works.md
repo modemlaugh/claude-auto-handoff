@@ -175,12 +175,24 @@ notification, a prompt the operator typed. Claude Code dequeues it at the
 turn's end, ahead of the module's compaction, and it starts a turn first.
 The module handles both orders:
 
-- If the operator's input starts the first turn after the compaction, it
-  carries the continuation, with a lead that tells Claude to act on it. An
-  operator's prompt that passes the module's prompt hook after the
-  compaction takes it as the plugin's own context, beside the prompt, so
-  the plugin's text never sits inside the operator's words. The row of the
-  operator's other input carries it as an added text block: a prompt the
+- If other input starts the first turn after the compaction, the
+  continuation comes with it, with a lead that tells Claude to act on it. A
+  prompt that passes the module's prompt hook after the compaction, from any
+  sender, takes it as the plugin's own context, beside the prompt, so
+  the plugin's text never sits inside the sender's words. Beside input from
+  anyone but the operator (a task's notification, another session, a channel,
+  a schedule, another plugin) the lead is another one. A notification's text
+  can come from a background command's output or a subagent's result, so that
+  lead names the continuation as what to act on, says that the input did not
+  come from the operator, and that coming with the continuation gives it no
+  authority; it does not tell Claude to ignore the input. Without the
+  continuation, such a turn ran on the compaction's summary alone for as long
+  as it lasted, with Claude's plan and its limits arriving after the work
+  they were for. Measured in 134 crossings of real sessions on Claude Code
+  2.1.312 to 2.1.355 where such input came first: each time the prompt hook
+  ran after the compaction had begun, and what it added stood beside that
+  input.
+- The row of the operator's other input carries it as an added text block: a prompt the
   prompt hook saw before the compaction was done, a prompt typed over a
   running turn that waits in the queue until that turn ends, or a prompt
   command's record. Measured on Claude Code 2.1.316, such a queued prompt
@@ -190,14 +202,14 @@ The module handles both orders:
   Claude on that tool's result as an attachment, which no carrier hook
   hears, so it carries nothing. The engine's declarations also allow a
   prompt delivered into a running turn with a row of its own; that row
-  carries it too, but such a row was not seen live. Input from anyone else (a
-  task's notification, another session, a channel, a schedule, another
-  plugin) does not carry it. After an ordinary compaction the continuation
-  then goes on its own; after an idle handoff it waits until such input's
-  turn ends (see "The idle handoff"). A notification's text can come from a
-  background command's output or a subagent's result, and the lead would
-  tell Claude to act on that text as if it were a request. The module's own
-  queued copy is then dropped when it comes up, as a spare. The prompt hook's claim counts
+  carries it too, but such a row was not seen live. A row from anyone else
+  never carries it. When such input passed the module's prompt hook before
+  the compaction was done (a slow hook beneath still held it), its turn
+  can start without the continuation. After an ordinary compaction the
+  continuation then goes on its own; after an idle handoff it goes once that
+  turn ends (see "The idle handoff"). The module's own
+  queued copy is dropped when it comes up after other input took the
+  continuation, as a spare. The prompt hook's claim counts
   only once the prompt entered: until then the crossing and a resend leave
   the continuation to the prompt on its way, and a prompt that does not
   enter gives it back. The row claims the continuation before it
@@ -370,11 +382,13 @@ it too, for any call made without the skill. The request's turn
 reads the warm cache once. Its handoff compacts at the turn's end with
 Claude's retention hint, in the idle compaction's place, and its
 continuation is not sent at the crossing, as a turn of its own would start
-with the operator away: it comes with the operator's next message. A
-background task's notice, a message from another session, a channel, a
-schedule or another plugin does not carry it. Once a turn that such input
-started ends, however it ended (an answer, an error, a refusal, or the
-operator's Esc), that input has woken Claude, so the module sends the
+with the operator away: it comes with the next input that starts a turn, the
+operator's message or anyone else's (a background task's notice, a message
+from another session, a channel, a schedule or another plugin), which has
+woken Claude by then. A turn can still start without it, when its input
+passed the module's prompt hook before the compaction was done. Once such a
+turn ends, however it ended (an answer, an error, a refusal, or the
+operator's Esc), the module sends the
 continuation as a crossing does, from the turn-end hook, as a prompt of its
 own; with a prompt on its way it leaves it to that prompt, as the crossing
 does. A turn that armed a handoff of its own crosses instead. The handoff
@@ -878,8 +892,8 @@ change in Claude Code would show only in live use.
 | Input queued as a turn ends is dequeued at that turn end, ahead of a plugin's compaction, and `$.session.compact` then rejects with "a turn is in flight". The turn that input starts begins only once the turn-end hooks have returned: dequeued 36 ms before the plugin's turn-end hook was done, it had its `turn.start` 1 ms after. | Holds the handoff over to the end of the turn that won. Holds every message for Claude from the start of its turn-end hook until a second after that hook returns, or after Claude Code stops waiting for it. | The unit tests (`queued-input.test.ts`, `queued-input-window.test.ts`) |
 | A `/handoff` typed while a main turn runs is held until that turn ends; its prompt is not delivered into the running turn, where a plain prompt typed then is delivered at the next tool result. Claude Code's send-now key (ctrl+x ctrl+s) moves a foreground command to the background and ends the running turn (`turn.complete` reason `aborted`) first. Then come the `/handoff`'s `command.run`, while the plugin's state still names the ending turn; its own prompt, with the command set and no `turnId`, begun inside the command's run; and that prompt's turn, whose `turn.start` came before the prompt hook's `next` returned in some runs and after it in others. A notice queued ahead runs its whole turn before the command; one queued behind is delivered into the `/handoff`'s own turn. A settings UserPromptSubmit hook's block of that prompt reaches the plugin's prompt hook as a drop, and no turn starts. Measured live on Claude Code 2.1.316 with a probe copy of the plugin, the `/handoff` typed at the terminal. | Gives the operator's permission to the turn the command's own prompt starts, marked as that prompt passes the prompt hook, and to no turn that other input started; tells the operator when that prompt is dropped beneath the plugin, or comes into a running turn. | The unit tests (`operator-turn.test.ts`) model these orders, with the hooks overlapping as measured. |
 | A slash command's skill runs with the arguments that a plugin's `command.run` hook passes on with `next({ ...e, args })`, not the typed ones. Measured live with probe plugins loaded with `--plugin-dir`, whose hook rewrote its own skill's arguments; the hook saw the command under its plugin-qualified name (`<plugin>:<skill>`). The skill's text printed what it received, for a command typed at the prompt box (origin `composer`) and for one another plugin sent with `$.command.run` (origin `plugin`, with that plugin's name). A rewrite to the first word (`clear`), typed on Claude Code 2.1.336 and 2.1.337 and sent by another plugin on 2.1.337: the skill's text held only `clear`, the transcript's command row `<command-args>clear</command-args>`, and the other words were in neither. A rewrite to no words, typed and sent, on 2.1.337: the skill's text held nothing there, and the command row had no `<command-args>` element. A skill whose text has no `$ARGUMENTS`, the handoff skill's form, on 2.1.337: a rewrite to `clear` (typed) added one line, `ARGUMENTS: clear`, at the end of its text, and a rewrite to no words (typed and sent) added no line; the other words were not in it. Not measured: a hook that does not call `next`, and a second hook beside the rewriter. | Passes on another sender's `/handoff` with only its shape word, or with no words, so the words after the shape never reach Claude; the operator's own passes on as typed, and so does every one in a session with no person at the prompt, where the module does nothing. | The unit tests (`handoff-args-origin.test.ts`) pin what the hook passes on; the engine's use of it is live behavior only. |
-| After an idle handoff's compaction, a continuation a plugin submits from its turn-end hook at the end of a turn that a background task's notice started enters as a turn of its own: it went through the queue (enqueued and dequeued 2 to 3 ms apart), passed the plugin's prompt hook, and its `turn.start` came 27 to 39 ms after the notice's `turn.complete`. A plain prompt typed while that turn runs passes the prompt hooks at once, with the running turn's id. Typed while the turn writes its answer, it waits in the queue, its row is stored as the turn ends (0 to 18 ms after its `turn.complete`, before the plugin's turn-end hook read the record), and it starts a turn of its own. Typed while a tool runs, it comes to Claude on the tool's result as a `queued_command` attachment, and no row comes to a plugin's hook on the prompt, command or delivery doors. The send-now key (ctrl+x ctrl+s) over a tool moves the command to the background and delivers the prompt on that result, and the turn goes on; over the turn's writing, it ends the turn (`aborted`), and the prompt's row is stored as it ends. Measured live on Claude Code 2.1.316 with a probe copy of the plugin, the operator's `/compact` standing in for the idle compactor (whose timer was not run). | Sends an idle handoff's continuation at the end of a turn that other input started, from the turn-end hook, as a crossing does; takes no prompt with a turn id as the one that starts the next turn; lets a queued prompt's row stored as the turn ends carry it, and then sends nothing. | The unit tests (`idle-continuation.test.ts`) model these orders. |
-| The SessionStart "compact" hooks run inside the compaction, and the queue drains after them, while the plugin's own turn-end hook may still be running. | Marks the continuation as owed before the compaction, so the row of the first input after it can carry it. | The unit tests (`first-turn.test.ts`) |
+| After an idle handoff's compaction, a continuation a plugin submits from its turn-end hook at the end of a turn that a background task's notice started enters as a turn of its own: it went through the queue (enqueued and dequeued 2 to 3 ms apart), passed the plugin's prompt hook, and its `turn.start` came 27 to 39 ms after the notice's `turn.complete`. A plain prompt typed while that turn runs passes the prompt hooks at once, with the running turn's id. Typed while the turn writes its answer, it waits in the queue, its row is stored as the turn ends (0 to 18 ms after its `turn.complete`, before the plugin's turn-end hook read the record), and it starts a turn of its own. Typed while a tool runs, it comes to Claude on the tool's result as a `queued_command` attachment, and no row comes to a plugin's hook on the prompt, command or delivery doors. The send-now key (ctrl+x ctrl+s) over a tool moves the command to the background and delivers the prompt on that result, and the turn goes on; over the turn's writing, it ends the turn (`aborted`), and the prompt's row is stored as it ends. Measured live on Claude Code 2.1.316 with a probe copy of the plugin, the operator's `/compact` standing in for the idle compactor (whose timer was not run). | Sends an idle handoff's continuation at the end of a turn that other input started without it, from the turn-end hook, as a crossing does; takes no prompt with a turn id as the one that starts the next turn; lets a queued prompt's row stored as the turn ends carry it, and then sends nothing. | The unit tests (`idle-continuation.test.ts`) model these orders. |
+| The SessionStart "compact" hooks run inside the compaction, and the queue drains after them, while the plugin's own turn-end hook may still be running. | Marks the continuation as owed before the compaction, so the first input after it can take it beside its prompt, or the operator's in its row. | The unit tests (`first-turn.test.ts`) |
 | A prompt a plugin submits from a timer, or after its hook has returned, skips that plugin's own `prompt.submit` hook. | Keeps its submits inside the hook's dispatch (one more awaited call), and does not rely on its prompt hook for timer submits. | The unit tests, and the mutation gate's notes on the lines no test can reach |
 | `/clear`, `/resume` and `/branch` raise no `session.start`; they raise the classic SessionStart hooks, and `$.session.id()` names the old session until those hooks are done. At a process's start, the classic SessionStart hooks come before `session.start`. | Takes the session id from the hook's input, and writes the gauge's file for the new id at once. | The unit tests (`gauge.test.ts`) |
 | A requested `/clear` can end the session before the requesting hook's next line; the session's state resets at a clear, while module variables survive it. | Requests `/clear` as the hook's last act, and keeps the clear crossing in a module variable. | The unit tests (`clear.test.ts`) |
