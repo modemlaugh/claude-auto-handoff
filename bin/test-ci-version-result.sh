@@ -50,7 +50,8 @@ done
 for count in 0 5 7; do
   args=()
   for ((i=0; i<count; i++)); do args+=(success); done
-  bash bin/ci-version-result.sh "${args[@]}" >/dev/null 2>&1
+  # an empty array is an unbound variable to bash 3.2, the bash macOS ships.
+  bash bin/ci-version-result.sh ${args[@]+"${args[@]}"} >/dev/null 2>&1
   if [ "$?" -eq 2 ]; then echo "ok    arity $count"; else fails=$((fails + 1)); fi
 done
 [ "$fails" -eq 0 ]
