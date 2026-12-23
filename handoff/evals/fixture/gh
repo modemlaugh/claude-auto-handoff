@@ -99,8 +99,8 @@ api_login() {
   local h="${api_host:-$(default_host)}" login
   login=$(login_on "$h") || { echo "gh: not logged in to $h; run: gh auth login --hostname $h" >&2; return 4; }
   # a host in capitals is logged as gh resolves it, in lower case. a host in
-  # lower case is logged with no outside tool: the wrapper's own suite runs
-  # the stand-in with a PATH that holds no tr.
+  # lower case is logged with no outside tool, so that a login read works
+  # with a PATH that holds no tr.
   case "$h" in *[A-Z]*) h=$(lower "$h") ;; esac
   printf '%s\n' "$h" >>"$data/login-hosts.log"
   printf '%s\n' "$login"
