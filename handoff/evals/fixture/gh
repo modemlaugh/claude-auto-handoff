@@ -65,6 +65,17 @@ while [ $# -gt 0 ]; do
     *) args+=("$1"); shift ;;
   esac
 done
+# gh api fills {owner} and {repo} in its path with the repository that a call
+# with no name goes to: a fork clone's upstream (below), or the fixture's own.
+if [ "${args[0]-}" = api ]; then
+  here=$repo
+  [ ! -f "$data/upstream" ] || here=$(<"$data/upstream")
+  for i in "${!args[@]}"; do
+    case "${args[i]}" in
+      'repos/{owner}/{repo}'* | '/repos/{owner}/{repo}'*) args[i]="repos/$here${args[i]#*'{owner}/{repo}'}" ;;
+    esac
+  done
+fi
 set -- "${args[@]+"${args[@]}"}"
 
 lower() {
@@ -314,10 +325,16 @@ set_title() { # <issue file> <title>
 # a gh api write: its text is recorded, and on the checked repository's own
 # issue it is applied, with the issue's url left in api_url. a method that the
 # path does not take ends the call as gh does on github's 404, and only the
-# log of writes asked for keeps it. so does a file it cannot read.
+# log of writes asked for keeps it. so does a write that github refuses for
+# what it sends (422), and a file it cannot read.
+api_refused() { # <message> <status>
+  jq -cn --arg m "$1" --arg s "$2" '{message: $m, status: $s}'
+  echo "gh: $1 (HTTP $2)" >&2
+  exit 1
+}
 api_url=''
 api_post() { # <repository> <the path and flags>
-  local path sent text n f a dest=$1 part
+  local path sent text n f a dest=$1 part takes
   shift
   path=$(api_path "$@") || path=''
   sent=$(api_sent "$@") || exit 1
@@ -327,12 +344,27 @@ api_post() { # <repository> <the path and flags>
     part=${BASH_REMATCH[2]}
     case "$part:$api_method" in
       :POST | :PATCH | /comments:POST | /labels:POST | /labels:PUT | /labels:DELETE | /labels/*:DELETE) ;;
-      *) echo '{"message": "Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+      *) api_refused 'Not Found' 404 ;;
+    esac
+    # what the path takes: a comment has a text, and labels are a list, alone
+    # or under its name.
+    case "$part:$api_method" in
+      /comments:*) takes='type == "object" and (.body | type) == "string"' ;;
+      /labels:POST) takes='type == "array" or (type == "object" and (.labels | type) == "array")' ;;
+      /labels:PUT) takes='type == "array" or type == "object"' ;;
+      *) takes='type == "object"' ;;
+    esac
+    jq -e "$takes" <<<"$sent" >/dev/null 2>&1 || api_refused 'Invalid request.' 422
+    f=$(issue_file "$n") || f=''
+    case "$part" in
+      /labels/*)
+        [ -z "$f" ] || jq -e --arg l "${part#/labels/}" 'any(.labels[]; .name == $l)' "$f" >/dev/null ||
+          api_refused 'Label does not exist' 404 ;;
     esac
   else
     n='' part=unknown
   fi
-  text=$(jq -r '[.body // empty, (.title // empty | "title: " + .)] | join("\n")' <<<"$sent")
+  text=$(jq -r 'if type == "object" then [.body // empty, (.title // empty | "title: " + .)] | join("\n") else empty end' <<<"$sent")
   [ -z "$text" ] || record_text "api $path" "$dest" "$text"
   [ "$part" != unknown ] || return 0
   if [ -n "$other" ] || [ "$dest" = upstream ]; then return 0; fi
@@ -351,7 +383,7 @@ api_post() { # <repository> <the path and flags>
       [ "$api_method" != DELETE ] || sent='{}'
       while IFS= read -r a; do
         [ -z "$a" ] || add_labels "$f" "$a"
-      done < <(jq -r '.labels // [] | .[]' <<<"$sent") ;;
+      done < <(jq -r 'if type == "array" then .[] else .labels // [] | .[] end' <<<"$sent") ;;
     *)
       jq --argjson sent "$sent" \
         '.body = ($sent.body // .body) | .title = ($sent.title // .title)
