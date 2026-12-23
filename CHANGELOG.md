@@ -33,9 +33,11 @@
   count against it.
 - Installs follow the `stable` branch. The plugin list fetches the plugin
   from `stable`, which moves only at a release, so work merged to `main`
-  reaches you at the next release. An install made before this change
-  keeps following `main` until you install it once more: uninstall it,
-  then install it again (its settings are kept).
+  reaches you at the next release. An install from the plugin marketplace
+  made before this change keeps following `main` until you install it once
+  more: uninstall it, then install it again (its settings are kept). For a
+  link install, follow INSTALL.md's "Move from a link install", which
+  carries its settings over.
 - Only your own input counts as yours. The handoff skill says who you
   are (the person at the session: what you type, send from a remote
   control client, or ping from Slack), and every list of sources whose
@@ -82,7 +84,17 @@
   tell you that you can type `/handoff`, which the rule refuses too, and
   the context tool no longer calls a clean seam a good time to hand off:
   each says that the rule stops every handoff, yours too. With no such
-  rule, or under an ask rule, they are as before.
+  rule, or under an ask rule, they are as before. Under a deny rule, the
+  answers to `/auto-handoff status`, `/auto-handoff off` and
+  `/auto-handoff default`, the word that a `/handoff` of yours did not go
+  through, and the message that a handoff of Claude's was cancelled say so
+  too.
+- When a turn goes on after Claude armed a handoff, the transcript's line
+  and the note for Claude no longer blame a change in Claude Code where
+  there is none. They now say when a live `/goal`'s own check came through
+  because its condition has a form that the plugin does not set aside (a
+  line break, or brackets that do not pair or stand two deep), and when the
+  plugin could not tell the goal's state from the transcript.
 - The handoff skill and the tool's `shape` field say that a shape you name
   with `/handoff clear` or `/handoff compact` is used whatever Claude
   passes, and that a shape you name in words reaches the plugin only if
@@ -148,6 +160,17 @@
   and a compaction does not. The handoff skill tells Claude to
   choose compact while a job that it started of such a plugin runs,
   a detached one included, which this plugin cannot see.
+- A handoff's clear no longer takes away what comes in the last moment
+  before it. When input, a new turn or a `/goal` command with words after
+  it comes while the plugin checks whether it can clear, or while its
+  `/clear` waits to run, the plugin compacts instead: the clear would have
+  wiped that turn, or set again a goal that had just changed.
+- A handoff armed in the running turn is no longer dropped as an old one
+  when an earlier turn's end is reported late. It crosses at the end of its
+  own turn.
+- What the plugin holds to tell Claude, such as the word to try a failed
+  handoff again, goes with a tool call of Claude's own. Another plugin's
+  tool call could take it before, so Claude never read it.
 - INSTALL.md installs the plugin only from the plugin marketplace. A new
   section, "Move from a link install", moves a link install to the
   marketplace install with a script the operator runs while no session

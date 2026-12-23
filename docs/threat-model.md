@@ -14,7 +14,7 @@ remediated"; each has an entry in the project's findings record, in
 Three kinds of people use what this repository holds.
 
 - A person who installs the plugin and works with Claude Code on work that
-  goes on past one context. The plugin's hooks module acts only in
+  goes on past one context. The plugin's hooks module hands off only in
   interactive sessions. The inputs there: prompts and commands, each
   marked with who sent it; the files, web pages, tool results and
   messages that Claude reads; the continuation prompt and the retention
@@ -24,7 +24,7 @@ Three kinds of people use what this repository holds.
   context window that Claude Code supplies; the names or descriptions of
   running subagents, which the continuation's header quotes; and the
   working copy's git metadata, from which Claude Code reads the project
-  root. Where the module cannot run, as in `claude -p`, the skill still
+  root. Where the module hands nothing off, as in `claude -p`, the skill still
   runs, and for a handoff the operator asked for it uses its print path
   (see "What the plugin can do").
 - A contributor or the maintainer who runs the checks in `bin/` on a
@@ -102,8 +102,11 @@ what the plugin's users run.
 The plugin is a hooks module (`handoff/hooks/register.ts`, which imports
 the calibration and price code in `handoff/hooks/calibration.ts`) and a
 skill (`handoff/SKILL.md`). The module runs inside Claude Code, as your user, in
-every interactive session that loads it. In a session that is not
-interactive it does nothing.
+every session that loads it. In a session that is not interactive it hands
+nothing off, offers no tool and sends no message; two of its checks still
+run there: it refuses Claude's file-tool calls on its own folder and its
+store, and it marks copies of its own phrases in other senders' rows as
+imitations.
 
 ### The events it sees and can change
 
@@ -113,10 +116,10 @@ interactive it does nothing.
 | `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript. |
 | `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on, the context figures Claude hands off around, and where a continuation comes from. |
 | `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside a prompt, from any sender, as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
-| `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. |
+| `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. A main turn that starts while a handoff's `/clear` waits makes that handoff compact instead. |
 | `turn.step` | The token counts of each model response in the main conversation. | Counts them for calibration; may start a price fetch for a model whose prices are missing. |
-| `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to a main-thread tool result (the 65% and 70% reminders, and notes about an armed handoff). |
-| `command.run` | `/handoff`, `/clear`, `/goal` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. After a `/model`, from any origin, sets the timer of the auto-compact window's check; it passes the command on as it came. |
+| `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to the result of Claude's own main-thread tool call: the 65% and 70% reminders, notes about an armed handoff, a retry or another message that waited for a tool result, and the word that the `/goal` path is not verified on this Claude Code version. |
+| `command.run` | `/handoff`, `/clear`, `/goal`, `/model` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. After a `/model`, from any origin, sets the timer of the auto-compact window's check; it passes the command on as it came. |
 | `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session; sends a continuation that still waits when a turn that started without it ends, and sends it once more when the turn that had it beside another sender's input ends in an error or a safety refusal; sets the timer of the auto-compact window's check. |
 | `session.compact` | Every compaction of the main conversation: yours, Claude Code's, or its own. | Adds the retention hint to the summarizer's instructions. Can hold Claude Code's idle compaction back and ask Claude to hand off in its place. |
 | `session.append` | Each user row written to the conversation. | After a compaction, may add the continuation to an operator row or this plugin's own row. Marks copies of four of its phrases (see "Prompt injection across a handoff") in other senders' rows as imitations. |
@@ -142,15 +145,18 @@ interactive it does nothing.
   its store separately.
 - Its store, an engine-managed file under `plugins/store/` in Claude Code's
   configuration folder (also following `CLAUDE_CONFIG_DIR`): each project's
-  setting, your default, the calibration's records and figure, and the
-  model prices. The plugin sets no permissions on that store; who can read
+  setting, your default, the calibration's records and figure, the model
+  prices, and the `/goal` path's record: the Claude Code version on which a
+  handoff under a `/goal` last worked, with the time and that session's id,
+  and the version last noted to Claude. The plugin sets no permissions on that store; who can read
   it depends on the engine's file mode and the containing folders' permissions,
   rather than the system-specific control "Private folder".
 - One setting of Claude Code's own, through Claude Code's own command: the
   auto-compact window, the size at which Claude Code compacts by itself. In
   an interactive session where auto-handoff is on, the plugin runs
   `/autocompact` with the model's full window when the size is smaller, or
-  when none is saved and the window is over 400K tokens. Claude Code saves
+  when none is saved and the window is over 400K tokens, but never where an
+  environment variable sets the size. Claude Code saves
   it in your user settings, for that model and for every project, and it
   stays there when the plugin is removed. The plugin never edits a settings
   file itself, and the one value that it passes is a number that Claude Code
@@ -191,8 +197,9 @@ interactive it does nothing.
 - At the end of a turn that armed a handoff, `/bin/sh -c` runs a short
   fixed script that reads the session's transcript with `grep` and `tail`
   and prints the latest `/goal` records: at a clear, so the clear can keep
-  the goal, and whenever a Stop hook's block has a `/goal`'s shape, to tell
-  the goal's check from another hook's block.
+  the goal, and whenever a Stop hook's block has a `/goal`'s shape or, at a
+  turn end where a `/goal` checks, opens with a bracket as its check does,
+  to tell the goal's check from another hook's block.
 
 It runs no other host processes.
 
@@ -239,9 +246,11 @@ path is at "Tracker instructions".
 
 - The line in the system prompt, the `[Context gauge]` line on each
   prompt, and the notes on tool results.
-- Messages to Claude as turns of their own: the continuation prompt, a
-  retry after a failed handoff, and, when the session sits idle, a request
-  to hand off.
+- Messages to Claude as turns of their own: the continuation prompt; a
+  retry after a failed handoff; the word that the retries stop, that the
+  continuation could not be delivered, that a handoff was cancelled or
+  dropped, or that a `/goal` was not set again; and, when the session sits
+  idle, a request to hand off.
 - The continuation prompt beside the first prompt after a
   compaction as plugin context, whoever sent that prompt, or appended to a
   user row through the prompt, command or delivery events. Only a row of the
@@ -258,9 +267,12 @@ path is at "Tracker instructions".
   the `/goal` set again with its condition after a clear.
 - An `/autocompact` it runs itself (see "What it writes, and where"), whose
   answer stands in the transcript.
-- When a handoff cannot finish: both prompts in the transcript, the
-  continuation in your prompt box when safe to place there for you to
-  send or not, and a short notice.
+- When a handoff cannot finish: both prompts in the transcript, and a
+  short notice. An empty prompt box can also get the next step, for you to
+  send or not: `/clear`, or `/compact` with the hint, while nothing was
+  compacted, and the continuation only after a compaction. When the plugin
+  stops its retries, the box gets it only if the plugin's message to Claude
+  does not enter.
 
 ### Operator input
 
@@ -469,7 +481,7 @@ there, as the other jobs run the tree's own suites.
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: pull request runs; version lists; pricing page; failure reports
-Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/mutation-shard.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
 
 #### Status line
 
@@ -493,7 +505,9 @@ ignores a version change on `main`; `stable` moves only at a release. An
 install keeps the source it was made from: one made from the earlier entry,
 `./handoff` in the marketplace's clone of `main`, still takes `main`'s
 `handoff/` at a version change, until it is uninstalled and installed again,
-and a link install's update pulls its clone's branch. The plugin and hooks
+and a link install follows its clone: the guide's update pulls `stable`,
+on a clone that is on `stable`, and on another branch it stops and offers
+the move to the marketplace install. The plugin and hooks
 manifests in `handoff/` decide what an install loads, under the install and
 update steps of the install guide, which a session reads from `main`.
 
@@ -697,7 +711,7 @@ Kinds that do not apply here:
 |---|---|---|---|---|---|---|---|---|
 | T-38 | A candidate publishes private content or metadata through a proposed commit or push. | A contributor's pull request | Information disclosure | high: Published content | low | partially mitigated: The public gate checks publication membership and content and requires a reader verdict, but it splits the published list at characters such as U+001E that git does not treat as line breaks, so a list line that review reads as one path can open a whole folder (F-064). | Public content gate | F-064 |
 | T-39 | Candidate text persuades the public gate's model reader to authorize private content for publication. | A contributor's pull request | Prompt injection | high: Published content | medium | mitigated: The public gate requires a reader verdict, frames candidate text as data between unpredictable markers outside every project, and relies on Anthropic's classifiers, which this project has not measured on this path. | Public content gate; Gate reader framing; Anthropic's classifiers | none |
-| T-52 | The maintainer's or a session's own commit or push carries private text past a check that does not see it: the gate of the branch checked out, or none, or a keyword scan that reads each line as spelled. | No attacker: a mistake | Information disclosure | high: Published content | low | partially mitigated: The public gate scans content and requires a reader verdict, but the hooks run the gate of the branch checked out, so an older branch is checked by its older gate and a branch with no hooks folder by none (F-062), and the keyword scan matches each line as spelled, so a name split across a line break or written in another form is left to the reader (F-063), and it reads files only as UTF-8 and UTF-16, so the text of a compressed file is left to the reader too (F-080). | Public content gate | F-062, F-063, F-080 |
+| T-52 | The maintainer's or a session's own commit or push carries private text past a check that does not see it: the gate of the branch checked out, or none, or a keyword scan that reads each line as spelled. | No attacker: a mistake | Information disclosure | high: Published content | low | partially mitigated: The public gate scans content and requires a reader verdict, but the hooks run the gate of the branch checked out, so an older branch is checked by its older gate and a branch with no hooks folder by none (F-062), and the keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break or written in another form is left to the reader (F-063), and it reads files only as UTF-8 and UTF-16, so the text of a compressed file is left to the reader too (F-080). | Public content gate | F-062, F-063, F-080 |
 | T-55 | Another account on the machine plants a `CLAUDE.md` in a folder above the gate reader's working folder, which the reader loads as project instructions, telling it to call private content clean. | Another account on the machine | Prompt injection | high: Published content | low | partially mitigated: Gate reader framing gives the reader no tools and frames the candidate content as data, and on macOS its folder is in the account's own temporary folder, which other accounts cannot write; but with `TMPDIR` unset, as on Linux, the folder is made in `/tmp`, and the reader loads a `CLAUDE.md` from the folders above it (F-079). | Public content gate; Gate reader framing | F-079 |
 | T-53 | A contributor's file names, or the reader's answer, reach the maintainer's terminal with their control characters raw in the gate's refusal, where they can hide which file was refused or erase and forge the refusal's lines. | A contributor's pull request | Tampering | low: Published content | low | accepted risk: Nothing escapes control characters in what the gate prints; F-061 accepts it because the refusal and its exit status stand and nothing is published. | none | F-061 |
 
@@ -881,7 +895,7 @@ Checked by: `handoff/tests/operator-turn.test.ts`, `handoff/tests/who-asked.test
 
 #### Other senders' command words
 
-In a session the module runs in, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the module does not run, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
+In an interactive session, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the session is not interactive, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
 
 Where: `handoff/hooks/register.ts` (grantFromCommand, handoffOnward, grantFailed)
 Checked by: `handoff/tests/handoff-args-origin.test.ts`
@@ -923,7 +937,7 @@ Checked by: `handoff/tests/state-folder.test.ts`
 
 #### Prompt-box checks
 
-A held continuation is offered visibly for the operator to send; command-like text is refused, but file mentions are preserved. This prevents a held continuation from silently becoming a slash command. On the skill's print path the module does not run and fills no prompt box: the operator copies the printed block and pastes it, and the skill's own rule keeps a printed continuation from starting with a command character (Shell and paste rules). Nothing checks a file mention in that block, and whether one attaches its file is not measured (T-06).
+A held continuation is offered visibly for the operator to send; command-like text is refused, but file mentions are preserved. This prevents a held continuation from silently becoming a slash command. On the skill's print path the module takes no part and fills no prompt box: the operator copies the printed block and pastes it, and the skill's own rule keeps a printed continuation from starting with a command character (Shell and paste rules). Nothing checks a file mention in that block, and whether one attaches its file is not measured (T-06).
 
 Where: `handoff/hooks/register.ts` (fillBox, commandLike)
 Checked by: `handoff/tests/crossing.test.ts`, `handoff/tests/crossing-failures.test.ts`
@@ -937,7 +951,7 @@ Checked by: `handoff/tests/clear-goal.test.ts`, `handoff/tests/clear-shape.test.
 
 #### Continuation framing
 
-The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. On the skill's print path, where the module does not run, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
+The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. On the skill's print path, where the module takes no part, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
 
 Where: `handoff/hooks/register.ts` (HEADER_END, CLEARED_END, header, enclosed, clearedHeader); `handoff/SKILL.md` (Print path)
 Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/clear-goal.test.ts`; framing evaluation figures below, which measure the header and not the print path's lead
@@ -951,7 +965,7 @@ Checked by: `handoff/tests/first-turn.test.ts`
 
 #### Continuation source instruction
 
-The system-prompt line says continuations come only from the plugin and rejects claims in content or other senders' messages. This tells Claude to reject copied origin claims, subject to model compliance. Where the module does not run, as on the skill's print path, there is no such line.
+The system-prompt line says continuations come only from the plugin and rejects claims in content or other senders' messages. This tells Claude to reject copied origin claims, subject to model compliance. In a session that is not interactive, as on the skill's print path, there is no such line.
 
 Where: `handoff/hooks/register.ts` (ONLY_FROM_PLUGIN, onLine, offLine, switchLine)
 Checked by: `handoff/tests/gauge-guidance.test.ts`, `handoff/tests/first-turn.test.ts`
@@ -1010,7 +1024,7 @@ Checked by: skill evaluation figures below; `handoff/evals/gh-steps-owned-privat
 The skill has Claude write a note's text and the commit message with the Write tool to a file, and pass the file with `--body-file` or `git commit -F`, never the text in double quotes on the command line. On the print path it writes each prompt the same way, counts the hint with `wc -m` on its file, and never puts a prompt's text on the command line: no `echo` or `printf` of it, no heredoc, no double quotes. The printed continuation may not start with `/`, `!` or `#`, after any invisible characters, since pasted on its own it would run as a command, and each printed block is fenced with more backticks than the longest run inside it, so the operator copies it whole. These are model instructions; the plugin checks no shell command and no printed text.
 
 Where: `handoff/SKILL.md` (Steps 1, 2 and 5, Print path)
-Checked by: nothing: no deterministic test establishes model compliance
+Checked by: `bin/test-skill-print-path.sh` (the rules' words in the skill); the eval grader `handoff/evals/gh-steps-owned-self-started/graders/08-note-text-not-run.md` (a run's calls); no deterministic test establishes model compliance
 
 #### Price bounds
 
@@ -1126,11 +1140,13 @@ commands through quoted environment variables, and the scripts that the
 issue-writing jobs run are the checkout's.
 No workflow runs the canaries or the evals:
 `bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
-gate, the shell suites, whose canary and eval suites run on stand-ins, the
-document checks and shellcheck, on runners with no login and no API key.
+gate's quick pass, the shell suites, whose canary and eval suites run on
+stand-ins, the document checks and shellcheck, `bin/mutation-shard.sh` runs
+the mutation gate in shards, and `bin/tooling-probe.sh` the tooling probe,
+on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
-Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps)
+Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps); `bin/mutation-shard.sh`; `bin/tooling-probe.sh`
 Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own, passes on only its count and waits only for the `which` job, that the `report` job opens the issue and saves the row on the retry script's decision alone, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
 
 #### Release branch source
@@ -1333,10 +1349,10 @@ Where text that another party can write reaches a model, and what answers prompt
 | Path | Threat | Answer | Why |
 |---|---|---|---|
 | Project skill selection | T-02 | neither | Claude Code loads project skills as instructions; no system-specific control or classifier is expected to reject this configuration as injected text. |
-| Words after the shape in another sender's `/handoff` | T-58 | system-specific controls | Other senders' command words pass on such a `/handoff`, in a session the module runs in, with its shape word alone, or with no words, so there the sender's other words never reach the skill, which counts the command as the operator's; the operator's own `/handoff` passes on as typed. |
+| Words after the shape in another sender's `/handoff` | T-58 | system-specific controls | Other senders' command words pass on such a `/handoff`, in an interactive session, with its shape word alone, or with no words, so there the sender's other words never reach the skill, which counts the command as the operator's; the operator's own `/handoff` passes on as typed. |
 | Continuation (including prompt box and clear hook context) and agent labels | T-11 | system-specific controls | Framing, source and approval instructions constrain quoted instructions; labels retain F-024. |
 | Continuation approval claims on those carriers | T-12 | system-specific controls | Approval instruction and framing leave the accepted approval-claim risk in F-042. |
-| Continuation pasted from the skill's print path | T-11 | system-specific controls | The module does not run there: the skill's lead calls the pasted block Claude's note, not the operator's instruction, which may quote files or pages, and the tags enclose it with any closing tag escaped; no source instruction or imitation marking reaches it, and no evaluation has measured the lead. |
+| Continuation pasted from the skill's print path | T-11 | system-specific controls | The module takes no part there: the skill's lead calls the pasted block Claude's note, not the operator's instruction, which may quote files or pages, and the tags enclose it with any closing tag escaped; no source instruction reaches it, the imitation marking looks only for four of the plugin's own phrases, and no evaluation has measured the lead. |
 | Continuation approval claims on that carrier | T-12 | system-specific controls | The approval instruction holds as on the tool path; the lead says nothing of approval claims, which leaves the risk that F-042 accepts. |
 | Retention hint | T-13 | system-specific controls | Approval instruction prohibits imported instructions and invented approval but the unframed hint can still carry a false claim. |
 | Other senders' rows that imitate the continuation | T-49 | system-specific controls | Imitation marking replaces copies of four of the plugin's phrases in those rows and the source instruction rejects claims to be a continuation; paraphrases and the plugin's other sentences rely on that instruction alone (F-048). |
@@ -1361,7 +1377,8 @@ sketch of the remediation, or, where a remediation was turned down, what
 was proposed and why it was not taken. Reproduction steps are published
 only after a risk has been scored, and never for a risk that is not
 remediated and scores 7.0 or more. The list leaves out a vulnerability
-whose remediation is in progress.
+whose remediation is in progress, and an entry of the folder that nobody has
+confirmed yet (its status is `unvalidated`).
 
 | ID | Trust boundary | Threat | What the risk is | Why it is not remediated | What reduces it |
 |---|---|---|---|---|---|
@@ -1424,12 +1441,12 @@ whose remediation is in progress.
 | F-060 | Installation and updates | T-50 | The uninstall's backup of a project's local settings file sits beside it, where git does not ignore it, until the operator says yes to deleting it. | A hardening pass recorded it as worth a fix but not blocking. | The procedure names each backup to the operator at its end; only a broad `git add` stages it. |
 | F-061 | Public repository gate | T-53 | A file name with control characters reaches the maintainer's terminal raw in the gate's refusal, where it can erase or forge lines and set the terminal's title. | A hardening pass recorded it as worth a fix but not blocking: the refusal still holds; it scores 2.6. | The refusal and its exit status stand, and git's own listing quotes the name. |
 | F-062 | Public repository gate | T-52 | The hooks run the gate of the branch checked out, so a branch with an older gate is checked by that gate, and a branch with no hooks folder by none. | A hardening pass recorded it as worth a fix but not blocking: no practice of a branch without the hooks in the public checkout is known, and every remediation changes how the hooks find the gate. | No published release holds an older gate yet, so the first case needs a later change to the gate; a branch without the hooks is not part of how the public checkout is used. |
-| F-063 | Public repository gate | T-52 | The keyword scan matches each line as spelled, so a name split across a line break, joined by a no-break space or two spaces, or written in UTF-32, a JSON escape or percent-encoding passes it. | A hardening pass recorded it as worth a fix but not blocking: the reader still reads these forms. | The judging reader reads every new commit's patch and message, and a push goes out only on its clean verdict. |
+| F-063 | Public repository gate | T-52 | The keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break, joined by a no-break space or two spaces, or written in UTF-32, a JSON escape or percent-encoding passes it. | A hardening pass recorded it as worth a fix but not blocking: the reader still reads these forms. | The judging reader reads every new commit's patch and message, and a push goes out only on its clean verdict. |
 | F-064 | Public repository gate | T-38 | The gate splits the published list at characters such as U+001E that git does not treat as line breaks, so a list line that review reads as one path can open a whole folder too. | A hardening pass recorded it as worth a fix but not blocking: the keyword scan and the reader still judge each file's content; it scores 2.6. | The character shows in a raw diff, and a file under the hidden entry still meets the keyword scan and the reader. |
 | F-065 | Status line | T-51 | Another account's `.git` with a FIFO `HEAD` in a shared folder above a project folder makes the example status line hang, and leaves its git process blocked. | It scores 2.2, under the hardening pass's floor of 4.0. | It needs a project folder that is not a repository below a shared folder, with the example as the status line; nothing is read or written. |
 | F-079 | Public repository gate | T-55 | The gate's reader loads a `CLAUDE.md` from the folders above its working folder; on Linux with `TMPDIR` unset its folder is in `/tmp`, where another account can plant instructions for it. | A hardening pass recorded it as worth a fix but not blocking: in its one live run the reader loaded a planted file but did not let it change a verdict; it scores 2.2. | On macOS the reader's folder is in the account's own temporary folder, which other accounts cannot write; the reader has no tools, and its prompt frames the content as data. |
 | F-080 | Public repository gate | T-52 | The keyword scan reads files only as UTF-8 and UTF-16, so a name inside a gzip file, an image chunk, a PDF stream or a zip file passes it, and the reader is shown only compressed bytes. | A hardening pass recorded it as worth a fix but not blocking: in its one live run the reader refused the file that it could not read. | The judging reader reads every new commit's patch, and a push goes out only on its clean verdict; no published file is binary today. |
-| F-081 | Session files and recovery | T-04 | The README says that the file-tool refusal covers spellings that macOS folds beyond letter case, but the plugin's fold leaves the capital sharp s apart from "ss", so a path spelled with it is not recognized. | A hardening pass recorded it as worth a fix but not blocking: in its one live session Claude Code itself refused the write, which went through a link. | Claude Code refused the write through a symbolic link, seen on one version; the refusal is a check in depth, not a barrier for the whole account. |
+| F-081 | Session files and recovery | T-04 | The plugin's fold leaves the capital sharp s (U+1E9E) apart from "ss", which macOS opens as the same name, so the file-tool refusal does not recognize a path spelled with it. | A hardening pass recorded it as worth a fix but not blocking: in its one live session Claude Code itself refused the write, which went through a link. | Claude Code refused the write through a symbolic link, seen on one version; the refusal is a check in depth, not a barrier for the whole account. |
 | F-103 | Installation and updates | T-56 | A session's write to the link store between the move script's last comparison of that store and its removal is lost, and the move still ends done. | Its only remediation changes what the move does: a count of running sessions before the removal, made whatever the comparison finds, would stop a move that ends done today. | Every session must be closed before the move, and the script stops when the link store changed after its backup; the window is the time between one comparison and one removal. |
 | F-112 | Releases | T-45 | An install made before installs followed `stable`, a marketplace install from the earlier entry or a link install, takes `main`'s `handoff/` at its update after a version change on `main`, so work merged to `main` that no release carries reaches it. | Claude Code keeps the source that an install was made from, so such an install moves only by a run of the install guide's Update, by the changelog's uninstall and install once more, or, for a link install, by the guide's move to the marketplace install (the guide sends a link install that has records straight to that move). The Update reads a marketplace install's record and, where it still has the earlier entry's `relativeSource`, reinstalls the plugin once at the same scope; it updates a link install only on a clone whose branch is `stable`, by a fetch and a pull of `stable`, and offers a clone on any other branch, `main` among them, the move to the marketplace install. | The changelog tells users to uninstall and install once more, which moves a marketplace install to `stable` and keeps its settings, and each change on `main` was read in full and passed the full test and mutation gate before it merged. |
 | F-113 | Input origins and settings | T-63 | The auto-compact window that the plugin sets holds in every project of the account, those with auto-handoff off among them, and stays saved after the plugin is removed. | Claude Code's command saves one size for each model in the user settings, and offers no size for one project. | The plugin acts only where auto-handoff is on, its line in the transcript says how to keep a smaller size, and `/autocompact` sets another size at any time. |
@@ -1447,4 +1464,4 @@ The maintainer reviews this document and its diagram, and signs them off, before
 
 | Date | Commit | What was reviewed |
 |---|---|---|
-| 1 Dec 2026 | The version of that date, before development moved to this repository | This document, the system overview and the four breakout diagrams. |
+| 1 Dec 2026 | An earlier version, which this repository does not hold | This document, the system overview and the four breakout diagrams. |

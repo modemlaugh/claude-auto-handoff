@@ -46,17 +46,21 @@ seam and puts Claude in charge of what carries over:
    more, on its own; it does that once for each handoff. Only your own
    input (the composer, a bridge or a Slack ping) and the plugin itself carry
    it in their rows. Otherwise it reaches Claude once: while the plugin's own
-   copy is on its way, no other input carries it. A continuation
+   copy is on its way, no other input carries it. The exception is a reload
+   of the plugin while input is on its way with the continuation: that can
+   bring a second copy, since one sent twice costs less than one lost. A
+   continuation
    comes only from the plugin itself: Claude is told that text elsewhere claiming to be one
    is not, and when four of the plugin's phrases (its headers' opening, the
    clause of the headers' end that names the text, the earlier header, and
    the lead on an input that carries the continuation) show up in such a
    message, the plugin replaces them with a mark that says the text
    imitates the plugin, in any letter case or spacing, with invisible format
-   and default-ignorable characters inside words as well as between them.
+   and default-ignorable characters inside words as well as between them. A
+   message that comes to Claude while a tool runs is not marked.
    The plugin's other sentences (the `/goal` context's lead and the
-   continuation tags among them), like a paraphrase, are left to the
-   system-prompt line.
+   continuation tags among them), like a paraphrase and a message that is
+   not marked, are left to the system-prompt line.
 
 The plugin also gives Claude a context gauge: a `[Context gauge]` line on
 each prompt, and a `context` tool for a fresh reading in the middle of a
@@ -87,22 +91,29 @@ the handoff skill tells it to do. Put limits that must last in CLAUDE.md
 or in your permission settings, where every context reads them.
 
 The plugin compacts instead of clearing when it cannot clear cleanly: input
-on its way or delivered into the turn that armed the handoff, a subagent, a
-workflow or a teammate running, a background command that runs a job of
+on its way or delivered into the turn that armed the handoff, a turn that
+ended in an error, work running that a clear can end (a subagent, a
+workflow, a teammate, an MCP task, any kind but a background command or a
+monitor), a background command that runs a job of
 the Codex plugin (`codex-companion.mjs`), plan mode, or a `/goal` whose
 state it cannot read, or a `/goal` command with words after it (which can
 change the goal) that ran before the clear. A bare `/goal`, which only opens
-its status panel, changes nothing and does not count.
-It logs one line that says why. A clear would stop
+its status panel, changes nothing and does not count. A clear would stop
 such a job: the Codex plugin stops a session's jobs when the session ends,
-and a compaction does not end it.
+and a compaction does not end it. The plugin also compacts when Claude Code
+does not tell it what is running, when a turn starts before the clear runs,
+and when the `/clear` is refused or does not come within 30 seconds. It logs
+one line that says why.
 
 The continuation's header names each running subagent in quotation marks,
 using up to 80 characters of its name or description, cleaned to one line.
-After Esc during a handoff's compaction, the continuation goes into an
-empty prompt box behind a lead that says Claude wrote it, including any
-`@` file mentions. You see them before Enter, which may attach those files.
-A held continuation that reads as a command stays out of the box.
+Esc during a handoff's compaction stops it, and nothing is compacted: an
+empty prompt box gets `/compact` with the retention hint, if the handoff
+has one, and the transcript holds the continuation to send after it. Where
+the compaction had already finished, the box gets the continuation instead,
+behind a lead that says Claude wrote it, including any `@` file mentions.
+You see them before Enter, which may attach those files. A held
+continuation that reads as a command stays out of the box.
 
 Under a `/goal`, a clear keeps the goal: the plugin sets it again with the
 same condition, and the continuation prompt goes with the goal's first turn.
@@ -229,11 +240,12 @@ decides the moment.
   never past the ceiling.
 - **The ceiling:** 65% of the window. Past it, Claude finishes the unit of
   work it is in and hands off at that seam, and starts no new big unit. At
-  65% and again at 70% the plugin adds a note to a tool result. While
-  auto-handoff is on and Claude Code compacts at a smaller size than the
-  window (see "Claude Code's own compaction" below), that size takes the
-  window's place in all of these figures; when it grows again, the notes come
-  again at 65% and 70% of the larger one.
+  65% and again at 70% the plugin adds a note to a tool result. Where Claude
+  Code compacts at a smaller size than the window (see "Claude Code's own
+  compaction" below), that size takes the window's place in all of these
+  figures; when it grows again, the notes come again at 65% and 70% of the
+  larger one. The plugin reads the size only while auto-handoff is on. Once
+  it is off, the last size it read stays in the figures until a `/model`.
 - Running work never holds a handoff back: subagents, background commands
   and monitors keep running, and their results arrive after the handoff.
   While a job runs of a plugin that stops a session's jobs when the
@@ -291,7 +303,9 @@ ceiling, with no retention hint and no continuation prompt.
 
 So in a session where auto-handoff is on, the plugin runs `/autocompact` with
 the model's full window when the size is smaller, whoever set it, and also
-when no size is saved and the window is over 400K tokens. It looks when the
+when no size is saved and the window is over 400K tokens. A size that the
+environment variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets is the
+exception: the plugin never runs the command there. It looks when the
 session starts (after a `/clear`, `/resume` or `/branch` too), after a
 `/model`, when you turn auto-handoff on, and at the end of each turn. The
 transcript shows the command and its answer, and one line from the plugin
@@ -393,7 +407,9 @@ Claude Code's configuration folder (`~/.claude`, or the folder
 - **Its store**, a file under `plugins/store/` there
   (`auto-handoff_<install>-<hash>.json`), which Claude Code keeps for the
   plugin. It holds each project's setting and your default, which decide,
-  the calibration's records and figure, and the model prices.
+  the calibration's records and figure, the model prices, and the Claude
+  Code version on which a handoff under a `/goal` last worked, with the time
+  and that session's id, and the version last noted to Claude.
 - **Its folder**, `auto-handoff/` there. Beneath it each project has a
   folder named by the project root's full path, every character kept: for
   a project at `/home/you/code/app`, that is
@@ -470,9 +486,10 @@ instead. Such a link outside the project is let through. If its own check
 fails, it denies only a path whose spelling names the folder, and lets
 other calls through. It hears only Write, Edit and NotebookEdit: any other
 tool that writes a file, built in or from an MCP server or another plugin, and a
-shell command Claude runs, are not covered. Nor are a hard link and a path
-spelled by its volume and file id (macOS `/.vol/`). So this is defence in
-depth.
+shell command Claude runs, are not covered. Nor are a hard link, a path
+spelled by its volume and file id (macOS `/.vol/`), and a path that spells
+`ss` with the capital sharp s (U+1E9E), which macOS opens as the same name.
+So this is defence in depth.
 
 The plugin keeps the five newest nonempty safety copies of a project at
 session start, counting the session's own among them, and empties the
@@ -487,7 +504,7 @@ names an empty file.
 | `.gitignore` | One per install, at the top of the plugin's folder, not in a project's: `*`, so git leaves every file in the folder out of a repository that holds your configuration folder. It holds nothing private. |
 | `setting.json` | The project's setting in force, for status lines: `enabled` (`true` or `false`), with the context target and the idle handoff when they are not the default, for example `{"enabled":true,"target":300000,"idle":false}`. It mirrors the plugin's store: the project's setting, else your default (`/auto-handoff default`), else on. Nothing reads it to decide: the plugin writes it whenever it differs from the setting in force, so a hand edit or damage is written over, and changes nothing. Change a setting with the `/auto-handoff` commands. Where the folder cannot be written, the setting still works from the store, and the answer to your command says the file could not be written. |
 | `context-<session id>.json` | The latest context reading for that session, for a status line or a shell script. |
-| `cleared-for-handoff.json` | Written just before a handoff's clear: `{"at":<time in milliseconds>,"sessionId":"<the session that clears>","root":"<the folder that session runs in>"}`. If the clear is refused, or none follows within 30 seconds, or the plugin gives it up after it wrote the file (input came in, a turn started or a `/goal` command with words after it ran before the `/clear` ran), the plugin compacts instead and, while the file still names that session, rewrites it with no `at`: `{"refusedAt":<time in milliseconds>,"sessionId":...,"root":...}`. Every worktree of a repository shares this one file. A SessionStart hook of your own can tell a handoff's clear from a `/clear` you typed, in this worktree or another: the clear is a handoff's when `0 <= now - at < 120000` (in milliseconds, so an `at` in the future does not count) and `root` equals the `cwd` in the hook's input. The hook removes the file once it has read it. |
+| `cleared-for-handoff.json` | Written just before a handoff's clear: `{"at":<time in milliseconds>,"sessionId":"<the session that clears>","root":"<the folder that session runs in>"}`. If the clear is refused, or none follows within 30 seconds, or the plugin gives it up after it wrote the file (input came in, a turn started or a `/goal` command with words after it ran before the `/clear` ran), the plugin compacts instead and, while the file still names that session, rewrites it with no `at`: `{"refusedAt":<time in milliseconds>,"sessionId":...,"root":...}`. If the session ends in another way while the `/clear` waits (an exit, a `/resume`), nothing is compacted and the file keeps its `at`. Every worktree of a repository shares this one file. A SessionStart hook of your own can tell a handoff's clear from a `/clear` you typed, in this worktree or another: the clear is a handoff's when `0 <= now - at < 120000` (in milliseconds, so an `at` in the future does not count) and `root` equals the `cwd` in the hook's input. The hook removes the file once it has read it. |
 | `last-<session id>.md` | One per session: a copy of that session's last handoff prompts, the retention hint and the continuation prompt in full (the continuation behind a lead that calls it Claude's note, not your instruction, and between `<continuation>` tags, ready to paste), saved when it was armed, for you to read if a handoff goes wrong. At session start the plugin keeps five nonempty copies: its own, if present, and the newest others by modification time, with ties by file name. It empties the rest, whatever their age. Empty files do not count and remain on disk; without a later session start nothing is pruned. A failure to prune is logged. |
 | `goal-path.jsonl` | A line for each turn that went on after a handoff was armed, when a `/goal` or another Stop hook sent Claude back (see `docs/how-it-works.md`). |
 
@@ -595,7 +612,7 @@ path to keep its safety copies; the other files in it rebuild themselves.
 
 ### The folder of earlier versions
 
-Versions before this one kept these files in each project, in
+Versions before 0.3.0 kept these files in each project, in
 `.claude/state/auto-handoff/`. The plugin no longer reads or writes that
 folder: you can delete it. Its safety copies are the last from before the
 move.
@@ -618,8 +635,9 @@ What the plugin does about it:
   instruction it quotes from a file, a web page, a tool result or a
   message that did not come from your own input (another session, a
   channel, a scheduled task, another plugin, a task notice) has no
-  authority. A closing tag inside the text is changed, so the text cannot
-  end the block early. Under a `/goal`, where
+  authority. A closing tag inside the text is changed, so that the text does
+  not end the block early; one with a `<` inside its own attribute is
+  missed. Under a `/goal`, where
   the continuation arrives as hook context, it says that the plugin added
   it.
 - **The rule on what Claude may write travels with the tool.** The handoff
@@ -654,9 +672,10 @@ Tested on **macOS 27** with **Claude Code 2.1.319**, and on
 **Debian 13 (arm64)** with **Claude Code 2.1.322**. Windows is untested.
 
 The plugin is built on Claude Code's plugin hooks modules (the "Mods" API),
-which are in early access. It runs only in interactive sessions; under
-`claude -p` it stays out of the way and Claude prints the handoff prompts
-for you to run instead.
+which are in early access. It hands off only in interactive sessions; under
+`claude -p` Claude prints the handoff prompts for you to run instead, and
+all the plugin does is keep Claude's file tools off its own files and mark
+imitations of its phrases.
 
 Where an organization manages Claude Code, a plugin a person installs does
 not get four of the hook events this plugin uses (`classic.Stop`,
@@ -697,6 +716,10 @@ the plugin, then restart Claude Code to apply it:
 claude plugin marketplace update claude-auto-handoff
 claude plugin update auto-handoff@claude-auto-handoff
 ```
+
+An install made before 0.4.0 follows the repository's `main`, and an update
+alone keeps it there: uninstall it and install it again once, with the
+commands here (its settings are kept).
 
 To remove it:
 

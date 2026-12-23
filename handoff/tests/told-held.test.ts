@@ -46,8 +46,8 @@ const TELLS_DENY = /\bpermission rule\b[^.]*\bden(y|ies)\b|\bdeny rule\b/i
 const CAP_REFUSES = /\brefus\w*/i
 const UNTIL_INPUT = /\buntil\b[^.]{0,60}\boperator\b/i
 // the idle request's handoff, and the words that make it the cap's
-// exception (as the skill's check reads the cap's bullet): a sentence that
-// names it with none of them says the cap refuses it too. a negation just
+// exception (as bin/test-skill-sources.sh reads the skill's bullet on the
+// cap): a sentence that names it with none of them says the cap refuses it too. a negation just
 // before an exception word ("is no exception", "not exempt") turns it
 // around, so a sentence with one (NOT_EXCEPT) names no exception either.
 const IDLE = /\bidle\b/i

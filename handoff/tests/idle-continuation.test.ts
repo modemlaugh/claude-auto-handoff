@@ -292,8 +292,8 @@ describe('after an idle handoff, the end of a turn that other input started', ()
     expect(ownPrompts(seen)).toEqual([CONTINUATION])
   })
 
-  // the decision makes no exception for how that turn ended: an answer, an
-  // error, a refusal, or the operator's Esc.
+  // the continuation goes however that turn ended: an answer, an error, a
+  // refusal, or the operator's Esc.
   for (const reason of ['error', 'refusal', 'aborted'] as const) {
     test(`after an idle handoff, a notice's turn that ends as ${reason} is followed by the continuation too`, async ($, on) => {
       const seen = await idleHandoff($, on)
