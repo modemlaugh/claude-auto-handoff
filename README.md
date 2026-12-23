@@ -38,9 +38,10 @@ seam and puts Claude in charge of what carries over:
    (see "The session was compacted while you were away" below), the
    continuation waits for the next input, so that the plugin does not start
    Claude working while you are away; if a turn starts without it, the plugin
-   sends it once that turn ends, however it ended. When input that is not
-   yours took the continuation and does not get through (a hook refuses it),
-   the plugin sends the continuation itself. Only your own
+   sends it once that turn ends, however it ended. Input that took the
+   continuation and does not get through (a hook refuses it) gives it back. If
+   that input is not yours, the plugin then sends any copy of its own that it
+   had held back for it. Only your own
    input (the composer, a bridge or a Slack ping) and the plugin itself carry
    it in their rows. It reaches Claude once: while the plugin's own copy is
    on its way, no other input carries it. A continuation

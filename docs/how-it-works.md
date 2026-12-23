@@ -216,10 +216,10 @@ The module handles both orders:
   operator is there to type again: the next input carries the continuation,
   and where a send of the module's own had stood down for that prompt, the
   continuation also goes in the transcript. Beside anyone else's prompt
-  nobody is there, so the module sends the continuation itself when nothing
-  else is on its way to send it: a send stood down for the prompt, a
-  crossing or a resend left the continuation to it, or it is an idle
-  handoff's (also one that no turn has started on). Until such a prompt has
+  nobody is there, so where a send of the module's own had stood down for
+  that prompt, or had left the continuation to it, the module sends the
+  continuation, once. Where none had, a send is still on its way, or the
+  continuation is an idle handoff's and waits on. Until such a prompt has
   entered, nothing takes its claim for delivery: a session that ends
   meanwhile, or a later handoff that crosses, puts the continuation in the
   transcript. The row claims the continuation before it
@@ -407,11 +407,12 @@ turn ends, however it ended (an answer, an error, a refusal, or the
 operator's Esc), the module sends the
 continuation as a crossing does, from the turn-end hook, as a prompt of its
 own; with a prompt on its way it leaves it to that prompt, as the crossing
-does. A turn that armed a handoff of its own crosses instead. When input
-that is not the operator's took the continuation beside it and does not
-enter (a hook beneath refuses it, or it fails on its way), the module sends
-the continuation then, from a timer: the turn end that would have sent it
-may have passed, or may never come. The handoff
+does. A turn that armed a handoff of its own crosses instead. Where input
+that is not the operator's holds the continuation at such a turn's end and
+then does not enter (a hook beneath refuses it, or it fails on its way), the
+module sends the continuation then, from a timer. Input that did not enter
+starts nothing by itself: with no such turn's end, the continuation waits
+on. The handoff
 the send needs is kept on the owed record, so a reload of the module keeps
 it, and the record gives it up by a compare-and-set, so one turn end sends
 it at most once. A reload that gives back the claim of input still on its

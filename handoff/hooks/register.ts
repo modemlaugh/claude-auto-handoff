@@ -4311,19 +4311,24 @@ async function settleWaiting($: EngineInterface, isEntered: boolean) {
 // continuation goes as a crossing's does: called at a main turn end that
 // armed no handoff. the handoff is taken from the record by a compare-and-set:
 // one turn end sends it at most once, and input that took it since this
-// dispatch read the record makes the write miss. a claim by input still on
-// its way is left alone, here or by that miss: if it does not enter, its
-// give-back sends the continuation or leaves it to the operator
-// (owedPrompt). measured live (Claude Code
+// dispatch read the record makes the write miss: the record is then read
+// again. a claim by input still on its way is left alone. where that input is
+// not the operator's, its give-back is told that this send stood down
+// (leftToRow), and makes up for it (owedPrompt); if it entered, nothing reads
+// that. measured live (Claude Code
 // 2.1.316, with the operator's /compact in place of the idle compactor):
 // sent from here, it entered as a turn of its own 27 to 39 ms after the
 // notice's turn ended.
 async function sendAfterOtherInput($: EngineInterface) {
   const { value: due, version } = await $.state.get(owed)
   const held = due?.idleHandoff
-  if (!due || !held || due.isGiven) return
+  if (!due || !held) return
+  if (due.isGiven) {
+    if (isOthersClaim) leftToRow = due.text
+    return
+  }
   const { idleHandoff: _sent, ...rest } = due
-  if (!(await $.state.set(owed, rest, { ifVersion: version })).isSet) return
+  if (!(await $.state.set(owed, rest, { ifVersion: version })).isSet) return sendAfterOtherInput($)
   // input on its way carries it, or, if it may not, it goes on its own
   // after that input entered (settleWaiting), as at a crossing.
   if (entering > 0) {
@@ -4471,37 +4476,37 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
   // the next input. it is not sent from here: the operator is there.
   //
   // beside input that is not the operator's, nobody is there, so the mod
-  // sends it (sendOnItsOwn) when nothing else is on its way to: a send stood
-  // down (leftToRow), a crossing or a resend left it to the input on its way
-  // (waiting), or it is an idle handoff's. a turn's end sends that one, and
-  // such a turn may have ended while the claim held it, or never come; so it
-  // goes back without its idle handoff, and no turn's end sends it a second
-  // time. otherwise a send is still on its way (a copy in the queue, a
-  // resend's timer, the crossing's own send) and finds the record owed. with
-  // the session ended meanwhile, its end showed the continuation (the claim
-  // was no delivery), and nothing is sent.
+  // makes up for a send that stood down for the claim (sendOnItsOwn): the
+  // copy's, a resend's or a turn's end's (leftToRow), or the one a crossing or
+  // a resend left to the input on its way (waiting). an idle handoff's is
+  // then taken from the record, as a turn's end takes it, so no turn's end
+  // sends it a second time. where no send stood down, one is still on its way
+  // (a copy in the queue, a resend's timer, the crossing's own send) and finds
+  // the record owed, or the continuation is an idle handoff's that waits, and
+  // waits on: input that did not enter has woken nobody. with the session
+  // ended meanwhile, its end showed the continuation (the claim was no
+  // delivery), and nothing is sent.
   //
   // the note is read after the write and cleared, as unclaim does, when it
   // names this continuation: a later crossing's stays.
   const giveBack = async (why: string) => {
     if (claimed === null || claim === null) return
     if (claiming === claimed.text) claiming = null
-    const { idleHandoff, ...unsent } = claimed
-    const back = owedAgain(isOperator ? claimed : unsent)
-    const isUndone = (await $.state.set(owed, back, { ifVersion: claim.version })).isSet
+    const { isSet: isUndone, version: undone } = await $.state.set(owed, owedAgain(claimed), { ifVersion: claim.version })
     const isLeft = leftToRow === claimed.text
     if (isLeft) leftToRow = null
     const isEnded = !isOperator && sessionEnds !== ends
     if (!isOperator && isUndone && !isEnded) {
       // a turn that started meanwhile took the claim for delivery (turnStarted).
       isUndelivered = true
-      const held = idleHandoff ?? claimed.held
+      const { idleHandoff, held = idleHandoff, ...rest } = owedAgain(claimed)
       const isWaitedFor = waiting?.text === claimed.text
-      if (held !== undefined && (isLeft || isWaitedFor || idleHandoff !== undefined)) {
+      if (held !== undefined && (isLeft || isWaitedFor)) {
         if (isWaitedFor) {
           waiting = null
           await keepCarried($)
         }
+        if (idleHandoff !== undefined) await $.state.set(owed, { ...rest, held }, { ifVersion: undone })
         log($, `${why}; the continuation is owed again, and goes on its own.`)
         await sendOnItsOwn($, held, claimed.text)
         return

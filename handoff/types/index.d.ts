@@ -225,7 +225,7 @@ export type OwedContinuation = {
   // a prompt took it as context and is still passing the hooks beneath the
   // mod: it is given only once that prompt entered, and given back if the
   // prompt does not enter; where that prompt is not the operator's, the mod
-  // then sends it, unless a send is still on its way. absent otherwise.
+  // then makes up for a send that stood down for it. absent otherwise.
   isClaimed?: true
   // the mod's own copy holds it (isGiven is set too), past the point where
   // the mod's prompt hook could still drop that copy: no row and no prompt
@@ -238,9 +238,9 @@ export type OwedContinuation = {
   copy?: string | null
   // the idle handoff whose continuation this is, while nothing has sent it:
   // the end of a turn that started without it sends it, as a crossing does,
-  // and so does the mod when input that is not the operator's took it and
-  // did not enter; either takes this away. absent for any other handoff, and
-  // once sent.
+  // and takes this away; where that end stood down for input that is not the
+  // operator's, that input's give-back does both. absent for any other
+  // handoff, and once sent.
   idleHandoff?: PendingHandoff
   // the handoff whose continuation this is, kept for its whole life: a
   // reload that gives back a claim or a copy's hold, with no input kept on
