@@ -208,6 +208,11 @@ THINKING_CONFIRM=' Toggle thinking mode
  Changing thinking mode mid-conversation will increase latency and may reduce quality. For best results, set this at the start of a session.
  Do you want to proceed?
  Enter to confirm · Esc to cancel'
+# the same confirmation with its last line the other way round (made up), so
+# that it starts as a permission prompt's does: only the missing Yes option
+# tells the two apart.
+CONFIRM_ESC_FIRST="${THINKING_CONFIRM%$'\n'*}
+ Esc to cancel · Enter to confirm"
 # sentences of the model's that name a prompt's words: no prompt. each case
 # draws them above the prompt box.
 PROSE_ASKS='⏺ I can write a.txt with the Write tool.
@@ -230,10 +235,9 @@ $PROSE_OWN_QUESTION"
 PROSE_ESC_ABOVE="$PROSE_BOTH
 ⏺ In that dialog, press tab to amend · esc to cancel$BOX"
 PROSE_ESC_LAST="$PROSE_BOTH$BOX · esc to cancel"
-# that bare Yes above the thinking-mode confirmation: the Yes is not under
-# its question.
+# that bare Yes above that confirmation: the Yes is not under its question.
 YES_THEN_CONFIRM="$PROSE_OWN_QUESTION
-$THINKING_CONFIRM"
+$CONFIRM_ESC_FIRST"
 # the typed /goal command; the goal-path setup prompt names /goal in its text.
 GOAL='-l /goal '
 
@@ -351,6 +355,7 @@ check "goal-record: the sentence that says yes, then the question, is no prompt"
 check "goal-record: the question, then the model's own question and a bare yes, is no prompt" $REC "$PROSE_ASKS_OWN$BOX" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a dialog that asks another question is no prompt" $REC "$OTHER_DIALOG" 1 'the first goal was not met' "$GOAL"
 check "goal-record: the question with no Yes option under it is no prompt" $REC "$THINKING_CONFIRM" 1 'the first goal was not met' "$GOAL"
+check "goal-record: the question with no Yes option under it, over a prompt's last line, is no prompt" $REC "$CONFIRM_ESC_FIRST" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a Yes above the question is no prompt" $REC "$YES_THEN_CONFIRM" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a Write outside the project in the first goal's wait is no verdict" $REC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 check "goal-record: an Edit outside the project in the first goal's wait is no verdict" $REC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
@@ -384,6 +389,7 @@ check "goal-path: the sentence that says yes, then the question, is no prompt" $
 check "goal-path: the question, then the model's own question and a bare yes, is no prompt" $PATHC "$PROSE_ASKS_OWN$BOX" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a dialog that asks another question is no prompt" $PATHC "$OTHER_DIALOG" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: the question with no Yes option under it is no prompt" $PATHC "$THINKING_CONFIRM" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
+check "goal-path: the question with no Yes option under it, over a prompt's last line, is no prompt" $PATHC "$CONFIRM_ESC_FIRST" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a Yes above the question is no prompt" $PATHC "$YES_THEN_CONFIRM" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a Write outside the project in the goal's wait is no verdict" $PATHC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 check "goal-path: an Edit outside the project in the goal's wait is no verdict" $PATHC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
