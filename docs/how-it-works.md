@@ -16,10 +16,11 @@ Code behaviors it depends on that Claude Code does not document.
 | Mutation list | `handoff/tests/mutations.txt` | One planted bug per line, and the test that must catch it. |
 
 The module registers two tools, `mcp__auto-handoff__handoff` and
-`mcp__auto-handoff__context`, and two commands, `/handoff` (the skill) and
-`/auto-handoff`. It answers its own tools, which skips Claude Code's
-permission system, so each tool asks `$.tool.check` first. That query
-consults the settings rules, managed policy and the plugins' `tool.check`
+`mcp__auto-handoff__context`, and one command, `/auto-handoff`. `/handoff` is
+the skill's own command, and the module's hooks see each run of it. The module
+answers its own tools, which skips Claude Code's permission system, so each
+tool asks `$.tool.check` first. That query consults the settings rules,
+managed policy and the plugins' `tool.check`
 hooks. A deny from any of them stops both tools. An ask that someone set
 up (a rule, a plugin hook's ask, an organization's ceiling) stops Claude's
 own handoff, because the tool cannot show the prompt, and Claude is told
@@ -158,12 +159,11 @@ copied from tool output, files or pages, or anything that an issue, a
 comment, a file, a page, tool output or a message that did not come from
 the operator's own input asked for; how the operator's instruction files
 and the project's instructions say to write a record is no such request.
-Claude writes the work's state in a few sentences. The module never sees a
-gh command: these are instructions to Claude, which the skill evals
-measure, not checks the module runs. A hook that parsed gh commands would
-not close the gap: `gh api`, an MCP tool, `curl` or a script go around
-it. The old `github` field in settings is ignored and is not written back
-when settings are saved.
+Claude writes the work's state in a few sentences. The module checks no gh
+command: these are instructions to Claude, which the skill evals measure, not
+checks the module runs. A hook that parsed gh commands would not close the
+gap: `gh api`, an MCP tool, `curl` or a script go around it. The old `github`
+field in settings is ignored and is not written back when settings are saved.
 
 The payloads are checked at the arm: control characters other than tabs and
 new lines are stripped, and
@@ -239,12 +239,14 @@ The module handles both orders:
   prompt hook's claim counts
   only once the prompt entered: until then the crossing and a resend leave
   the continuation to the prompt on its way, and a prompt that does not
-  enter gives it back. What follows depends on who sent that prompt. The
+  enter gives it back. Where the crossing or a resend had left it to that
+  prompt, the module then sends the continuation, once, whoever sent the
+  prompt. Otherwise what follows depends on who sent it. The
   operator is there to type again: the next input carries the continuation,
   and where a send of the module's own had stood down for that prompt, the
   continuation also goes in the transcript. Beside anyone else's prompt
   nobody is there, so where a send of the module's own had stood down for
-  that prompt, or had left the continuation to it, the module sends the
+  that prompt, the module sends the
   continuation, once. Where none had, a send is still on its way, or the
   continuation is an idle handoff's and waits on. Until such a prompt has
   entered, nothing takes its claim for delivery: a session that ends
@@ -841,7 +843,8 @@ the figure in the system-prompt line itself, per project:
   parsed strictly from the pricing page's markdown, with a dated snapshot
   shipped. A page over 1,000,000 characters, a table row over 2,000, a
   table of more than 200 rows, or a price too large to count is refused;
-  a failure quotes at most 80 characters of the page, with no control
+  each piece of the page that a failure quotes is at most 80 characters,
+  with no control
   characters other than tabs and new lines, since the reason is stored,
   logged and shown by metrics (a reason stored before is shown cut at 400
   characters). A fetch that has
@@ -860,7 +863,8 @@ the figure in the system-prompt line itself, per project:
   models the snapshot lacks it keeps at most 50, the
   most recently read, so the prices cannot grow the plugin's store for
   good. Metrics names where each such price came from, a snapshot by its
-  own date. A failed fetch stores the snapshot; once an update ships a
+  own date. A failed fetch keeps the stored prices. With none stored, it
+  stores the snapshot; once an update ships a
   newer one, that stored copy gives way to it, so new models are priced
   where the page cannot be read. Claude and any
   other origin can run `/auto-handoff metrics refresh`; the same fetch
@@ -896,7 +900,8 @@ leaves no reading until the next response; the gauge then says there is no
 reading, never the old figure.
 
 The guidance in the system prompt (around the calibrated figure, 400K tokens
-until there is one, or the operator's fixed target; 65% of the window as the
+or half the window, if that is smaller, until there is one, or the
+operator's fixed target; 65% of the window as the
 ceiling) moves only with the switch, the target, the model, the size at which
 Claude Code compacts, a compaction and, with auto-handoff off, a permission
 rule that denies the handoff tool, so it keeps the prompt cache within a
@@ -973,7 +978,7 @@ show only in live use.
 
 | Behavior | What the plugin does with it | What watches it |
 |---|---|---|
-| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. Another Stop hook's block can have the same shape ("[tests]: 3 failing"), so a block is set aside only when the transcript's latest goal record is a live goal with the same condition, and that condition has a form the plugin reads: one line, with any brackets in pairs and no more than one deep. Any other block passes, and so does one when the record cannot be read. When a live goal's own check passes for its form, or a goal's state cannot be read, the transcript's line and the note for Claude say so, and name no change in Claude Code. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to tell the operator so, once, and to follow the skill's `/goal` step if a `/goal` sends it back after an arm; a turn that goes on anyway after an arm is noted in the transcript and in `goal-path.jsonl` in the project's folder of the plugin's folder. |
+| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. Another Stop hook's block can have the same shape ("[tests]: 3 failing"), so a block is set aside only when the transcript's latest goal record is a live goal with the same condition, and that condition has a form the plugin reads: one line, with any brackets in pairs and no more than one deep. Any other block passes, and so does one when the record cannot be read. When a live goal's own check passes for its form, or the goal's state cannot be told from the transcript (it cannot be read, or the last 20 such rows are all nested ones), the transcript's line and the note for Claude say so, and name no change in Claude Code. A latest goal record in a shape the plugin does not know still gets the words that Claude Code may have changed. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to tell the operator so, once, and to follow the skill's `/goal` step if a `/goal` sends it back after an arm; a turn that goes on anyway after an arm is noted in the transcript and in `goal-path.jsonl` in the project's folder of the plugin's folder. |
 | A subagent's run is a turn of its own: its `turn.start`, with `agentId` set, reaches a plugin inside the main turn, for a background subagent and a foreground one; a background one's `turn.complete` may come after the main turn's. A `/goal`'s check that sends Claude back starts no turn and ends none: the main turn keeps one id. | Takes only a main turn's start as the running turn, so a handoff armed after a subagent started crosses at the main turn's end. If a handoff is dropped at a turn end where the goal's check was set aside for it, tells Claude, so the goal's run goes on. | `bin/canary-goal-path.sh --send-back`, and the unit tests (`goal.test.ts`) |
 | `/goal` takes its whole argument as the condition, a first word of `clear` included. Measured live on Claude Code 2.1.312: `/goal clear the lint warnings in src` set a goal with that whole line as its condition. | Sets a live goal again after a clear as `/goal` and the condition as written, with no check of its first word. | The unit tests (`clear-goal.test.ts`) pin the command it sends; the parse is live behavior only. |
 | A `/goal` typed in the prompt reaches a plugin's `command.run` hook: command `goal`, the whole argument as `args`, origin kind `composer`. A `/goal` with nothing after it reaches it too, with `args` empty, and only opens the goal's status panel: it sets no goal and writes no goal record. Measured live with a probe plugin's `command.run` hook. On Claude Code 2.1.336, Haiku, Code Mode off: a `/goal` with words; a bare `/goal` with a goal active, which opened the "Goal active" panel, also while a turn ran under the panel and after the engine's own "Goal paused" line that follows nine blocked turn ends (the panel still read "Goal active"), and in that panel Enter, Tab, Down, a letter and Esc changed no goal; `/goal` and three spaces, which reached the hook with `args` empty and opened the same panel (the spaces did not show in the prompt). On 2.1.336, Haiku, Code Mode on: both forms, the bare one after the goal was achieved (a panel showing that goal). On 2.1.296: a bare `/goal` after a goal had ended ("No goal set"; the hook not watched). Read in Claude Code 2.1.336's code only, not measured live: the panel of a goal that Claude paused with its own pause tool ("Goal paused") has no key that changes the goal. Not measured: a bare `/goal` with no goal ever set in the session, and whether the hook runs before the goal's record reaches the transcript. | Counts a `/goal` that has words after it, for a clear's last check, and gives up a clear that waits for its `/clear` when one runs; a `/goal` with nothing after it, or white space only, counts for nothing. A `/goal` with words counts also where Claude Code's own `/goal` changes nothing (a clear word with no goal set, an argument over 4000 characters; read in 2.1.336's code): a known limit, so the handoff compacts instead of clearing. | The unit tests (`clear-compact.test.ts`) model the hook; the engine's order is live behavior only. |

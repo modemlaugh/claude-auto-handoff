@@ -28,12 +28,14 @@ Three kinds of people use what this repository holds.
   runs, and for a handoff the operator asked for it uses its print path
   (see "What the plugin can do").
 - A contributor or the maintainer who runs the checks in `bin/` on a
-  change. GitHub runs the same checks on its hosted runners, from the
+  change. GitHub runs most of these checks on its hosted runners, from the
   workflows in `.github/workflows/`: on each pull request to `main` (an
   outside contributor's only after the maintainer approves the run), on
   each push to `main`, every six hours for a new Claude Code version and
-  the pricing page, and by hand. The inputs there: the change's code,
-  tests, scripts and mutation list.
+  the pricing page, and by hand. The type check, the live canaries and the
+  evals do not run there: each needs a signed-in Claude Code, the type
+  check for the declarations that only such a session writes. The inputs
+  on GitHub: the change's code, tests, scripts and mutation list.
 - The maintainer who publishes a release. The input there: the tree that
   is published.
 
@@ -1424,7 +1426,7 @@ confirmed yet (its status is `unvalidated`).
 | F-040 | Eval and canary sessions | T-33 | Canary work folders, plugin copies and transcripts remain after a run. | They are deliberately retained for inspection. | The work folder is private to the runner. |
 | F-042 | Handoff execution | T-12 | A continuation can assert operator approval that was never given. | Rejecting unrecorded approval claims in the header was considered and not taken because it could interrupt work whose approval was given earlier. | The tool and skill forbid invented approval; framing evaluations measure substantial residual risk. |
 | F-043 | Handoff execution | T-13 | A false claim in an unframed retention hint can reach a summary. | The added fact-and-approval evidence frame was not shipped because it did not improve the measured false-summary-fact result over the existing summarizer instruction alone. | Tool and skill instructions prohibit imported instructions and invented approval at composition. |
-| F-044 | Handoff execution | T-16 | Near-target and idle handoffs are outside the small-handoff count. | The cap is deliberately limited to small Claude handoffs and does not bound all unattended cost. | Three counted handoffs cause the next non-idle Claude handoff of any size to be refused. |
+| F-044 | Handoff execution | T-16 | Near-target and idle handoffs are outside the small-handoff count. | The cap is deliberately limited to small Claude handoffs and does not bound all unattended cost. | Three counted handoffs cause every later non-idle handoff of Claude's own, of any size, to be refused until the count is reset. |
 | F-045 | Session files and recovery | T-05 | A failed chmod leaves recovery writes running, and first-write exceptions can expose a file before chmod. | A safety copy matters more than its file mode: refusing the write when the folder cannot be made private would lose the copy of the prompts, so the plugin writes it and says in the transcript that other accounts may read it. | Absolute chmod with a deadline normally precedes private text; failures are logged. |
 | F-046 | Session files and recovery | T-04 | Hard links, volume/file-id paths and unrecognized spellings after a failed check can bypass file-tool refusal. | The documented file-tool check is defense in depth, rather than an account-wide write barrier. | Recognized paths and symbolic links are refused; failed checks still refuse recognized spellings. |
 | F-047 | Releases | T-47 | A change to INSTALL.md built for the move script's suite can make it test other lines than the block that a user copies; the suite's file is listed at Contributor checks, while the harm is at Releases. | Following Markdown's block rules through the whole document requires a parser, a new mechanism for a suite of shell and awk. | The maintainer reads a change to the installation steps in full before any check runs on it. |

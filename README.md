@@ -39,11 +39,14 @@ seam and puts Claude in charge of what carries over:
    continuation waits for the next input, so that the plugin does not start
    Claude working while you are away; if a turn starts without it, the plugin
    sends it once that turn ends, however it ended. Input that took the
-   continuation and does not get through (a hook refuses it) gives it back. If
-   that input is not yours, the plugin then sends any copy of its own that it
-   had held back for it. If input that is not yours started a turn with it, and
-   that turn ends in an API error or a safety refusal, the plugin sends it once
-   more, on its own; it does that once for each handoff. Only your own
+   continuation and does not get through (a hook refuses it) gives it back. The
+   plugin then sends the continuation itself, if the handoff or a retry had
+   left it to that input. Where another copy of the plugin's had stood back for
+   that input, the plugin sends it if the input was not yours; if it was yours,
+   your next input carries it, and the transcript shows it. If input that is
+   not yours started a turn with it, and that turn ends in an API error or a
+   safety refusal, the plugin sends it once more, on its own; it does that once
+   for each handoff. Only your own
    input (the composer, a bridge or a Slack ping) and the plugin itself carry
    it in their rows. Otherwise it reaches Claude once: while the plugin's own
    copy is on its way, no other input carries it. The exception is a reload
@@ -158,8 +161,8 @@ sentences. The reporter's text that a body edit keeps is the reporter's,
 and stays as it was.
 
 These rules are instructions Claude follows, not checks the plugin runs:
-the plugin never sees gh commands. Text that Claude reads could talk it
-past them. Older settings that hold `github` still load; that field is
+the plugin checks and blocks no gh command. Text that Claude reads could talk
+it past them. Older settings that hold `github` still load; that field is
 ignored and left out when the setting is saved again.
 
 ## Commands
@@ -198,12 +201,14 @@ under `claude -p`, where the plugin stays out of the way, it keeps every
 word. While you type either command, Claude Code shows its switches as a
 hint.
 
-"You" means the operator at the keyboard: the plugin refuses the switch, the
-idle handoff, the target and the default when Claude or another plugin
-sends the command. A `/handoff` from your schedules, sessions, channels or
-plugins counts as yours: it hands off at any size, with auto-handoff on or
-off, past an ask rule and the small-handoff cap, in the shape it names, and
-only a deny rule for `mcp__auto-handoff__handoff` stops it. Its permission
+"You" means your own input: typed at the prompt, sent from a Remote Control
+client, or a Slack ping of yours. The plugin refuses the switch, the idle
+handoff, the target and the default from anyone else: Claude, another plugin,
+a schedule, another session or a channel. A `/handoff` from your schedules,
+sessions, channels or plugins counts as yours: it hands off at any size, with
+auto-handoff on or off, past an ask rule and the small-handoff cap, in the
+shape it names, and only a deny rule for `mcp__auto-handoff__handoff` stops
+it. Its permission
 is yours; its other words are not, and in an interactive session they do
 not reach Claude. This goes past
 v0.2.3, where such a `/handoff` was Claude's own handoff: refused with

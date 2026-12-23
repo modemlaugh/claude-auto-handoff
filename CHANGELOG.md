@@ -73,7 +73,7 @@
   while a session sits idle. The README's steps now give the `statusLine`
   setting `"refreshInterval": 5`, since Claude Code does not run the command
   again when the switch flips. A status line set up before needs that field
-  added; the example script is unchanged.
+  added; what the example script runs is unchanged.
 - The handoff skill has Claude say, in the continuation prompt, which
   commands it hands over without having run them in that form, so that the
   next context checks one before it relies on it.
@@ -89,6 +89,9 @@
   (no tracker writes or commits) for a handoff of its own that would be
   refused. In the turn of your own `/handoff`, the notes and the context
   tool send Claude to hand off as before, unless a deny rule is set.
+- Input or an `/auto-handoff` command of yours that comes while a handoff's
+  clear waits to run now sets the small-handoff count back for good: the
+  clear used to bring the old count back.
 - With auto-handoff off and a deny rule for the handoff tool set, the
   system-prompt line and the notes at 65% and 70% no longer have Claude
   tell you that you can type `/handoff`, which the rule refuses too, and
@@ -99,6 +102,9 @@
   `/auto-handoff default`, the word that a `/handoff` of yours did not go
   through, and the message that a handoff of Claude's was cancelled say so
   too.
+- Claude is no longer told that its handoff was cancelled when a newer one
+  was armed, or the session ended, while the plugin prepared that message;
+  the transcript says that it was not sent.
 - When a turn goes on after Claude armed a handoff, the transcript's line
   and the note for Claude no longer blame a change in Claude Code where
   there is none. They now say when a live `/goal`'s own check came through
