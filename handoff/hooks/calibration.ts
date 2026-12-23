@@ -28,9 +28,12 @@ import {
 // did not lead them). it
 // engages at 5 records, uses the last 20 with medians so that one odd handoff
 // cannot swing it, and moves only at a context's start, so the line keeps
-// the prompt cache. tokens are weighed per model against one input token of
-// that model: list prices, and on a subscription a cache read at the plan's
-// own weight. quality is not in the model: nothing measures it.
+// the prompt cache. a handoff's cost is taken from whole recoveries, those a
+// first edit ended: one still unfinished is only a part of one. tokens
+// are weighed per model against one input token of that model: list prices,
+// a cache write at the lifetime Claude Code asks for (weightsOf), and on a
+// subscription a cache read at the plan's own weight. quality is not in the
+// model: nothing measures it.
 export const CALIBRATE_AFTER = 5
 export const CALIBRATE_LAST = 20
 // within 2% of the cheapest: about the cost model's own noise on the
@@ -46,6 +49,8 @@ const PER_REQUESTS = 10_000
 const IDLE_WHY = 'an idle handoff lands where the context stood when the session went idle'
 const OPERATOR_WHY = "the operator's own /handoff lands where the operator chose"
 const FAR_WHY = 'a handoff that landed more than 100K under the figure in force was not led by it'
+// why the handoff cost leaves a record out, as metrics says it.
+const UNFINISHED_WHY = 'a recovery is whole at the first edit or commit'
 // the prices, in the plugin's store for every project, and the page they
 // come from, as markdown.
 const PRICES = 'prices'
@@ -166,8 +171,8 @@ function asSpend(value: unknown): Spend | null {
 }
 
 // a handoff's record as stored; null when it does not read as one. an idle
-// or an operator's mark that is no flag is none, so the handoff counts as
-// any other.
+// or an operator's mark, or the mark of an unfinished recovery, that is no
+// flag is none, so the handoff counts as any other.
 function asRecord(value: unknown): HandoffRecord | null {
   if (typeof value !== 'object' || value === null) return null
   const held = value as Record<string, unknown>
@@ -192,6 +197,7 @@ function asRecord(value: unknown): HandoffRecord | null {
     recovery,
     ...(held.isIdle === true ? { isIdle: true } : {}),
     ...(held.isOperators === true ? { isOperators: true } : {}),
+    ...(held.isPartial === true ? { isPartial: true } : {}),
   }
 }
 
@@ -222,10 +228,14 @@ export async function readCalibration($: EngineInterface, root: string): Promise
 // it changed is kept only in auto, where it is the figure in force, and only
 // when the figure on this window moved: a calculation that moves the stored
 // figure past this window's ceiling changes nothing the line here gives.
-export async function measuredFloor($: EngineInterface, after: number, size: number, first: Spend) {
+// `isWhole`: that request edited, so the recovery ends with it. otherwise the
+// record says it is not whole until the first edit (recovered): for good when
+// the process ends first, or the context never edits.
+export async function measuredFloor($: EngineInterface, after: number, size: number, first: Spend, isWhole: boolean) {
   const root = await projectRoot($)
   const now = await readCalibration($, root)
-  const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first } : one))
+  const mark = isWhole ? {} : { isPartial: true }
+  const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first, ...mark } : one))
   const { context, rateLimits } = await usageNow($)
   const isPlan = isSubscription(rateLimits)
   const result = calibrate(records, await readBook($), isPlan, context.window)
@@ -236,11 +246,17 @@ export async function measuredFloor($: EngineInterface, after: number, size: num
   await $.store.set(calibrationKey(root), { records, figure, changedAt, isPlan })
 }
 
-// the first edit after a handoff: the recovery is whole.
+// the first edit after a handoff: the recovery is whole, and the record's
+// mark that it was not comes off.
 export async function recovered($: EngineInterface, after: number, recovery: Spend) {
   const root = await projectRoot($)
   const now = await readCalibration($, root)
-  await $.store.set(calibrationKey(root), { ...now, records: now.records.map(one => (one.at === after ? { ...one, recovery } : one)) })
+  const records = now.records.map(one => {
+    if (one.at !== after) return one
+    const { isPartial, ...rest } = one
+    return { ...rest, recovery }
+  })
+  await $.store.set(calibrationKey(root), { ...now, records })
 }
 
 // -- the prices --
@@ -550,13 +566,18 @@ function isSubscription(limits: readonly SessionRateLimit[]): boolean {
 
 type Weights = { output: number; write: number; read: number }
 
-// a model's weights against one of its input tokens: a cache write at the
-// 1-hour rate (a request's usage does not split it by lifetime), and on a
-// subscription a cache read at the plan's weight.
+// a model's weights against one of its input tokens. a request's usage does
+// not split its cache writes by lifetime, so a write counts at the lifetime
+// Claude Code asks for in the main conversation: an hour on a subscription,
+// five minutes on an API key or a cloud provider
+// (code.claude.com/docs/en/prompt-caching, "Which TTL each request gets").
+// two cases are not seen: a plan that runs on usage credits, which gets five
+// minutes, and a lifetime the user set (promptCacheTtl). on a subscription a
+// cache read counts at the plan's weight.
 function weightsOf(price: ModelPrice, isPlan: boolean): Weights {
   return {
     output: price.output / price.input,
-    write: price.write1h / price.input,
+    write: (isPlan ? price.write1h : price.write5m) / price.input,
     read: (price.read / price.input) * (isPlan ? PLAN_READ / PLAN_READ_LIST : 1),
   }
 }
@@ -603,6 +624,8 @@ type Calibrated = {
   // how many of the last 20 the gap is taken over: those neither idle nor
   // the operator's, nor landed more than 100K under the figure.
   led: number
+  // how many records' unfinished recoveries the handoff cost leaves out.
+  unfinished: number
   best: number
   edge: number
   raw: number
@@ -619,7 +642,8 @@ type Calibrated = {
 
 // the figure from the last 20 records, or why there is none: too few
 // records, or inputs that give no cheapest point. per shape, the floor of
-// its latest handoff and the median of what its handoffs cost, the two
+// its latest handoff and the median of what its handoffs with a whole
+// recovery cost (of the unfinished ones where it has none), the two
 // mixed by how often the project uses each; growth, the landing gap and the
 // base cost per request as medians; the carrying price from the tokens of
 // context the records read. the figure is the 2% edge less the gap,
@@ -646,12 +670,20 @@ export function calibrate(
     }, 0)
   const read = (spend: Spend) => Object.entries(spend).reduce((sum, [model, c]) => sum + weights(model).read * (c.input + c.read + c.write), 0)
   const size = (spend: Spend) => Object.values(spend).reduce((sum, c) => sum + c.input + c.read + c.write, 0)
-  const shapes: { shape: HandoffShape; count: number; floor: number; cost: number }[] = []
+  const shapes: { shape: HandoffShape; count: number; floor: number; cost: number; left: number }[] = []
   for (const shape of ['compact', 'clear'] as const) {
     const ofShape = last.filter(one => one.shape === shape)
     const latest = ofShape.filter(one => one.floor !== null).at(-1)
-    const cost = median(ofShape.flatMap(one => (one.recovery === null ? [] : [priced(one.prep) + priced(one.summary) + priced(one.recovery)])))
-    if (latest?.floor != null && cost !== null) shapes.push({ shape, count: ofShape.length, floor: latest.floor, cost })
+    const costs = ofShape.flatMap(one =>
+      one.recovery === null ? [] : [{ isPartial: one.isPartial, tokens: priced(one.prep) + priced(one.summary) + priced(one.recovery) }],
+    )
+    // a recovery that never became whole is only a part of what one costs:
+    // the unfinished are taken only where the shape has no whole one, so that
+    // it stays in the mix.
+    const whole = costs.filter(one => !one.isPartial)
+    const used = whole.length > 0 ? whole : costs
+    const cost = median(used.map(one => one.tokens))
+    if (latest?.floor != null && cost !== null) shapes.push({ shape, count: ofShape.length, floor: latest.floor, cost, left: costs.length - used.length })
   }
   if (shapes.length === 0) return { held: "no handoff's next context has run its first request yet" }
   const count = shapes.reduce((sum, one) => sum + one.count, 0)
@@ -680,9 +712,9 @@ export function calibrate(
   // do the same, at an early seam or told to by text it read: one that
   // landed more than 100K under the figure was not led by it (the floor
   // margin, so a handoff near the figure still counts). with 10 such of the
-  // last 20 at 150K under a 400K figure, the figure rose to 366K, and with
-  // 11 to 510K, where 220K is right. with none led among the last 20, no
-  // gap is subtracted.
+  // last 20 at 150K under a 400K figure, a gap over all of them takes the
+  // figure to 356K, and with 11 to 500K, where 210K is right (an API key's
+  // prices). with none led among the last 20, no gap is subtracted.
   const led = last.filter(one => !one.isIdle && !one.isOperators && !isFarUnder(one))
   const gap = median(led.map(one => one.landing - one.figure)) ?? 0
   const raw = edge - gap
@@ -693,6 +725,7 @@ export function calibrate(
     model,
     gap,
     led: led.length,
+    unfinished: shapes.reduce((sum, one) => sum + one.left, 0),
     best: cheapest(model),
     edge,
     raw,
@@ -768,7 +801,8 @@ export async function metricsText($: EngineInterface): Promise<string> {
         continue
       }
       const w = weightsOf(price, isPlan)
-      lines.push(`${model}: output ${weight(w.output)}, cache write ${weight(w.write)} (the 1-hour rate), cache read ${weight(w.read)}`)
+      const rate = isPlan ? '1-hour' : '5-minute'
+      lines.push(`${model}: output ${weight(w.output)}, cache write ${weight(w.write)} (the ${rate} rate), cache read ${weight(w.read)}`)
     }
   }
   // a price a refresh kept for a model the page no longer lists names its own source.
@@ -819,14 +853,15 @@ function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
   const rounded = Math.round(result.raw / 1000) * 1000
   return [
     `Handoffs recorded: ${last.length} (${tally}); the figure uses the last ${CALIBRATE_LAST}.`,
-    'Inputs, in weighted tokens (input tokens of each model, at the weights below):',
+    'Inputs (sizes in tokens; costs in weighted tokens, at the weights below):',
     `floor ${kilo(model.floor)}: the latest floor of each shape, mixed by count (${result.shapes.map(one => `${one.shape} ${kilo(one.floor)}`).join(', ')})`,
     result.led === 0
       ? `landing gap none: none of the ${last.length} handoffs was led by the figure (${whys.join('; ')}), so no gap is subtracted`
       : `landing gap ${gap >= 0 ? '+' : ''}${kilo(gap)}: the median of how far past the figure in force a handoff landed, ` +
         `over ${result.led} of the ${last.length} handoffs` +
         `${leftOut.length > 0 ? `, leaving out ${leftOut.join(', and ')}, not past the figure` : ''}`,
-    `handoff cost ${amount(model.cost)}: the median of prep, summary and recovery, mixed by count`,
+    `handoff cost ${amount(model.cost)}: the median of prep, summary and recovery, mixed by count` +
+      `${result.unfinished > 0 ? `, leaving out ${result.unfinished} unfinished: ${UNFINISHED_WHY}` : ''}`,
     `growth ${amount(model.growth)} tokens per request: the median`,
     `carrying price ${model.b.toFixed(3)}: what reading one token of context costs, per request`,
     `base cost ${amount(model.a)} per request: the median of what a request costs besides reading its context`,

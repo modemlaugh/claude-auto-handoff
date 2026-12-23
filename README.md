@@ -326,8 +326,9 @@ a cheapest size.
 - The plugin keeps a small record of each handoff in its store: where the
   context ended against the figure in force, what the handoff cost, how
   fast the context grew per request, where the next context started,
-  whether it compacted or cleared, whether it was an idle handoff, and
-  whether you started it. It never reads old transcripts.
+  whether it compacted or cleared, whether it was an idle handoff,
+  whether you started it, and whether the next context got to its first
+  edit. It never reads old transcripts.
 - From the fifth handoff on, at each handoff, once the next context's first
   request has run, it works the figure out again from the last 20 records,
   with medians, so one odd handoff cannot swing it. The curve of cost
@@ -345,6 +346,11 @@ a cheapest size.
   models with different windows share the figure, and each holds it to its
   own ceiling. On a small window that start plus 100K can be past the
   ceiling; then the ceiling wins.
+- The catching up counts whole only once the next context has edited: a
+  session that ends before that, or a context that never edits, leaves only
+  its first request. A handoff's cost is taken from the handoffs where it is
+  whole; compactions and clears are taken apart, and a kind with no whole
+  one uses what it has.
 - The figure changes only when a new context starts, so the system-prompt
   line stays the same within a context. It stays a soft target: Claude still
   hands off at a clean seam around it.
@@ -368,12 +374,15 @@ a cheapest size.
   models from the price book it stored. On a subscription
   (the plugin sees the plan's rate-limit windows), a cache read counts at
   the weight measured against a plan's usage meter, a little over a quarter
-  of its list price.
+  of its list price. A cache write is weighed at the cache lifetime Claude
+  Code asks for: an hour on a subscription, five minutes otherwise, as on an
+  API key.
 
 `/auto-handoff metrics` prints the table it chooses from, its inputs (the
 landing gap says how many handoffs it is taken over, and how many idle ones,
 how many of yours, and how many of Claude's that landed more than 100K
-under the figure it leaves out), and where each weight comes from.
+under the figure it leaves out; the handoff cost says how many it leaves out
+for a catching up that is not whole), and where each weight comes from.
 
 ## Files the plugin writes
 
