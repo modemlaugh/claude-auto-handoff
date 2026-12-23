@@ -237,7 +237,10 @@ echo "move: done"@@move: success leaves a stray plugin file'
 # shows, and no key into it. the detector is shared (bin/canary-lib.sh), so each
 # of its mutations is listed once; the suite runs both canaries.
 'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@prompted "$pane" || return 0@@return 0@@both canaries: a permission prompt is no longer seen, and the wait runs out into a fail'
-'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@exit !(yes && last ~ /Esc to cancel/)@@exit !yes@@both canaries: no dialog need be at the foot of the pane, so the model'"'"'s sentences that name the question and a Yes read as a prompt'
+'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@exit !(yes && last ~ /^ *(Esc|tab to amend · esc) to cancel/)@@exit !yes@@both canaries: no dialog need be at the foot of the pane, so the model'"'"'s sentences that name the question and a Yes read as a prompt'
+'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@/^ *(Esc|tab to amend · esc) to cancel/@@/^ *Esc to cancel/@@both canaries: the dialog as claude code 2.1.354 draws it is not seen, and the wait runs out into a fail'
+'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@/^ *(Esc|tab to amend · esc) to cancel/@@/^ *tab to amend · esc to cancel/@@both canaries: the dialog as claude code 2.1.301 draws it is not seen, and the wait runs out into a fail'
+'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@/^ *(Esc|tab to amend · esc) to cancel/@@/[Ee]sc to cancel/@@both canaries: a mode line that names the key reads as the foot of a dialog'
 'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@/^ *Do you want to (proceed|(allow|create|overwrite|write to|make this edit to) [^?]*)\? *$/ { asked = 1; next }@@/\?/ { asked = 1; next }@@both canaries: any question opens a prompt, so a dialog that asks another question reads as one'
 'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@(allow|create|overwrite|write to|make this edit to) [^?]*@@allow [^?]*@@both canaries: a Write or an Edit outside the project is not seen as a prompt, and the wait runs out into a fail'
 'bin/canary-lib.sh@@test-canary-permission-prompt.sh@@exit !(yes && last@@exit !(asked && last@@both canaries: no Yes option is needed, so a confirmation that asks the question reads as a prompt'
