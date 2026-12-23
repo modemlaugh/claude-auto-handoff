@@ -2500,7 +2500,8 @@ async function metered($: EngineInterface, turnId: string, index: number, respon
   const isFirst = now.requests === 0
   const isEdit = takesEdit(response)
   const isRecovering = now.after !== null
-  // a first request that edits is the whole recovery: measuredFloor takes it.
+  // a first request that edits is the whole recovery: measuredFloor takes it,
+  // and marks any other as unfinished.
   const recovery = isRecovering && !isEdit ? add(now.recovery, one) : now.recovery
   await $.state.set(meter, {
     requests: now.requests + 1,
@@ -2514,7 +2515,7 @@ async function metered($: EngineInterface, turnId: string, index: number, respon
     after: isRecovering && isEdit ? null : now.after,
     recovery,
   })
-  if (now.after !== null && isFirst) await measuredFloor($, now.after, size, one)
+  if (now.after !== null && isFirst) await measuredFloor($, now.after, size, one, isEdit)
   // the first edit after it: the recovery is whole.
   else if (now.after !== null && isEdit) await recovered($, now.after, recovery)
   if (!(await hasPrice($, model))) void fetchForModel($, model).catch(error => log($, `the fetch of model prices failed: ${reason(error)}`))

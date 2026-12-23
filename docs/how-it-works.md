@@ -694,7 +694,9 @@ the figure in the system-prompt line itself, per project:
 
 - A `turn.step` hook counts each model request of the main conversation
   once its response is whole: its token counts by type and model, and the
-  tools it calls. A subagent's requests are not counted.
+  tools it calls. A subagent's requests are not counted, and so neither are
+  those of the agents that a handoff starts. That is on purpose: nothing in
+  the counts tells rereading apart from new work handed to an agent.
 - At each crossing, the plugin keeps a record in its store: the figure the
   line gave, where the context landed (the compaction's own count, or the
   last request's size for a clear), the requests and their tokens, the
@@ -707,11 +709,27 @@ the figure in the system-prompt line itself, per project:
   started, or it re-armed in a turn that held the operator's handoff.
   The next context's first request adds the floor (its size) and starts the
   recovery, which runs until the first request that edits a file or
-  commits. The store keeps the last 20 records.
+  commits. The record holds the recovery's first request at once, and the
+  whole of it at that edit. Until then the record is marked as not whole,
+  and the mark stays when the process ends first or the context never
+  edits. A first request that itself edits is a whole recovery at once. The
+  store keeps the last 20 records.
 - At that first request, the figure is worked out again: per request, a
   context that lands at T costs a + b(F + T)/2 + Hg/(T − F) (a the base
   cost, b the carrying price of a cache read, F the floor, H a handoff's
-  cost, g the growth per request), cheapest at F + √(2Hg/b). The figure is
+  cost, g the growth per request), cheapest at F + √(2Hg/b). F is the
+  latest floor of each shape, and H the median of what a shape's handoffs
+  cost (prep, summary and recovery); each is mixed over the two shapes by
+  how many of the last 20 records each shape has. H is taken over the
+  records with a whole recovery, since an unfinished one is only a part of
+  it. A shape with no whole one among the last 20 takes its
+  unfinished ones, so that it stays in the mix. An unfinished record counts
+  toward everything else as before, a record from before the mark counts as
+  whole, and metrics says how many records H leaves out. g is the median of
+  the records' growth per request. a is the median, over the records, of
+  what a request costs besides reading its context. b is what the records
+  paid to read context over the tokens they read: each token of context at
+  its model's cache-read weight. The figure is
   the smallest T within 2% of the cheapest, less the median gap between the
   figure in force and where handoffs land, rounded to 1K and held to at
   least the latest floor plus 100K. The store keeps that figure for the
@@ -720,17 +738,17 @@ the figure in the system-prompt line itself, per project:
   that uses it, so a figure worked out in a session on a 200K window does
   not hold a session on a 1M window to 130K. Where the floor plus 100K is
   past 65% of the window (a 200K window and a floor over 30K), 65% of the
-  window wins. F and H mix the shapes by how often the project uses each.
-  It engages at 5 records. The gap's median leaves out the idle handoffs,
-  which land where the context stood when the session went idle, and the
+  window wins. It engages at 5 records. The gap's median leaves out the
+  idle handoffs, which land where the context stood when the session went idle, and the
   operator's own, which land where the operator chose: neither lands past
   the figure, and one of the operator's well under it would raise the
   figure, and the next, measured against the higher figure, raise it
   again, toward the ceiling. It also leaves out any of Claude's own that
   landed more than 100K under the figure in force: the figure did not lead
   it (an early seam, or text that told Claude to hand off), and such
-  handoffs ratchet the figure the same way (10 of the last 20 at 150K under
-  a 400K figure took it from 220K to 366K, and 11 to 510K). They count
+  handoffs ratchet the figure the same way (with 10 of the last 20 at 150K
+  under a 400K figure, a gap over all of them takes it from 210K to 356K,
+  and with 11 to 500K, on an API key's prices). They count
   toward everything else. With no other handoff among the last 20, no gap
   is subtracted. A record kept
   before idle handoffs were marked has no idle mark, and one kept before
@@ -776,8 +794,14 @@ the figure in the system-prompt line itself, per project:
   `claude-3-5-haiku-20241022` is read as Claude Haiku 3.5. On a
   subscription (a rate-limit window other than a gateway's spend limit), a
   cache read counts at 0.28 of its list price, the share measured on Opus
-  5.5 against a subscription's usage meter. A cache write is priced at the
-  1-hour rate: a request's usage does not split it by lifetime.
+  5.5 against a subscription's usage meter. A request's usage does not
+  split its cache writes by lifetime, so a write is priced at the lifetime
+  Claude Code asks for in the main conversation ([Claude Code's prompt
+  caching](https://code.claude.com/docs/en/prompt-caching.md), "Which TTL
+  each request gets"): the 1-hour rate on a subscription, the 5-minute rate
+  on an API key or a cloud provider. Two cases are not seen: a plan that
+  runs on usage credits, which gets five minutes, and a lifetime that the
+  user set (`promptCacheTtl`). Metrics names the rate it used.
 
 Whether `turn.step` reports every main-thread request with its usage, as
 the plugin API's types say, has not been measured in a live session.
