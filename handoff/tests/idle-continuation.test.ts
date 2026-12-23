@@ -1105,3 +1105,122 @@ describe("the race tests' observer of a write that takes the record", () => {
     }
   })
 })
+
+// input that takes the continuation beside it and then does not enter has
+// woken nobody: the mod sends it, once, whatever stood down for that input's
+// claim meanwhile.
+describe("after an idle handoff, input that took the continuation and does not enter", () => {
+  const NOTICE_DROPPED = '<task-notification>DROP the second helper finished</task-notification>'
+
+  // the input waits in a slow hook beneath the mod, until `open`.
+  function slowly(seen: Seen, text = NOTICE_DROPPED): () => void {
+    let open = () => {}
+    seen.gates.set(text, new Promise<void>(resolve => (open = resolve)))
+    return () => open()
+  }
+
+  // once every wait is past, the mod's own copy went, once, and claude has it once.
+  async function sentOnce(seen: Seen) {
+    await drain(seen)
+    expect(sent(seen)).toBe(1)
+    expect(deliveries(seen)).toBe(1)
+  }
+
+  test('a notice dropped beneath the mod, with no other input: the continuation goes on its own, once, and a later turn that started without it brings it no more', { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    expect((await prompt($, TASK, NOTICE_DROPPED)).drop).toBe('blocked in the test')
+    await sentOnce(seen)
+    await end($, await otherTurn($, seen))
+    await flush($)
+    await sentOnce(seen)
+  })
+
+  test("a notice dequeued as the compaction ends takes it, and is dropped beneath the mod before the crossing is done: the continuation goes on its own, once", { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on, {}, seen => {
+      seen.afterCompact = async () => {
+        expect((await prompt($, TASK, NOTICE_DROPPED)).drop).toBe('blocked in the test')
+      }
+    })
+    await sentOnce(seen)
+  })
+
+  test("a second notice dequeued inside the first notice's turn end takes it, and is dropped beneath the mod: the continuation goes on its own, once", { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    const turnId = await otherTurn($, seen)
+    const open = slowly(seen)
+    let second: ReturnType<typeof prompt> | undefined
+    seen.atTurnEnd = async () => {
+      second = prompt($, TASK, NOTICE_DROPPED)
+      await flush($)
+    }
+    await end($, turnId)
+    await flush($)
+    expect(sent(seen)).toBe(0)
+    open()
+    expect((await second)?.drop).toBe('blocked in the test')
+    await sentOnce(seen)
+  })
+
+  test('a notice holds it, a second notice overtakes it and its turn ends, then the first is dropped beneath the mod: the continuation goes on its own, once', { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    const open = slowly(seen)
+    const first = prompt($, TASK, NOTICE_DROPPED)
+    await flush($)
+    await prompt($, TASK, NOTICE)
+    await end($, await begin($, NOTICE))
+    await flush($)
+    expect(sent(seen)).toBe(0)
+    open()
+    expect((await first).drop).toBe('blocked in the test')
+    await sentOnce(seen)
+  })
+
+  test('a notice holds it and fails on its way beneath the mod: the continuation goes on its own, once', { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    seen.failing.add(NOTICE)
+    await expect(prompt($, TASK, NOTICE)).rejects.toThrow()
+    await sentOnce(seen)
+  })
+
+  // the operator is there: nothing is sent at once, and the record keeps the
+  // idle handoff, for the end of a turn that starts without the continuation.
+  test("the operator's prompt that took it and is dropped beneath the mod: nothing is sent at once, and the end of a turn that started without it sends the continuation", { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    expect((await prompt($, OPERATOR, 'DROP: typed after the compaction')).drop).toBe('blocked in the test')
+    await seen.clock.advance(1)
+    await flush($)
+    expect(sent(seen)).toBe(0)
+    await end($, await otherTurn($, seen))
+    await flush($)
+    await sentOnce(seen)
+  })
+
+  // the send takes the idle handoff from the record, so a turn that ends
+  // while that send waits to go again sends no second copy beside it.
+  test("the copy sent for a dropped notice is refused twice and waits to go again: the end of a turn meanwhile sends nothing more", { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    seen.refuse = 2
+    expect((await prompt($, TASK, NOTICE_DROPPED)).drop).toBe('blocked in the test')
+    await seen.clock.advance(1)
+    await settle($, () => seen.drops.length === 2)
+    await end($, await otherTurn($, seen))
+    await flush($)
+    expect(sent(seen)).toBe(2)
+    await drain(seen)
+    expect(sent(seen)).toBe(3)
+    expect(deliveries(seen)).toBe(1)
+  })
+
+  test('a session that ends while a notice holds it: the continuation goes in the transcript', async ($, on) => {
+    const seen = await idleHandoff($, on)
+    const open = slowly(seen)
+    const notice = prompt($, TASK, NOTICE_DROPPED)
+    await flush($)
+    const logged = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    expect(seen.logs.slice(logged)).toContain('the session ended (prompt_input_exit) before the continuation prompt reached Claude.')
+    expect(seen.logs.slice(logged)).toContain(NEXT)
+    open()
+    await notice
+  })
+})

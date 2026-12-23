@@ -409,6 +409,12 @@ let leftToRow: string | null = null
 // made since. the claim is also kept in the record (isClaimed), for a reload.
 let given: string | null = null
 let claiming: string | null = null
+// whether the claim that claiming names is a prompt's that is not the
+// operator's. nobody is there to type again for such a prompt, so until it
+// enters nothing takes its claim for delivery (a later crossing, the
+// session's end), and when it does not enter the mod sends the continuation
+// itself (owedPrompt).
+let isOthersClaim = false
 // no person at the prompt (claude -p, the sdk): the mod stays out of the way.
 // inert until session.start says a person is there: at a process's start the
 // engine raises the classic SessionStart hooks first (measured live).
@@ -3893,9 +3899,9 @@ const CARRIERS = ['prompt', 'command', 'delivery'] as const
 //
 // the decisions of who carries it are compare-and-sets on the version each
 // carrier read; the rest of what other dispatches must see lives in the
-// module variables above (waiting, leftToRow, given, claiming, resendTimer),
-// which only this section reads or writes, but for the session end's timer
-// stop. `entering` is the prompt hook's, read here at each check's instant;
+// module variables above (waiting, leftToRow, given, claiming, isOthersClaim,
+// resendTimer), which only this section reads or writes, but for the session
+// end's timer stop. `entering` is the prompt hook's, read here at each check's instant;
 // `failures` is shared with the crossing's failure count. every engine call,
 // log line and module-variable read keeps its place: a step with nothing to
 // do is never awaited, and an await is never added before a branch on a
@@ -3921,8 +3927,9 @@ const SPARE = 'auto-handoff removed a spare copy of the continuation; the contin
 // the mod's own copy, dropped because a prompt that claimed the
 // record is still on its way: nothing has reached claude yet, and that
 // prompt carries the continuation if it enters. the copy's send chain reads
-// this reason (sendContinuation): the claim settles the record, so nothing
-// is sent again and no failure is counted.
+// this reason (sendContinuation): the claim settles the record, so this send
+// sends nothing again and counts no failure; where the claim is given back,
+// its give-back makes up for this send (owedPrompt).
 const LEFT_TO_CLAIM = 'auto-handoff removed its copy of the continuation; the prompt on its way to Claude carries it'
 
 // the mod's own copy, dropped because its hold missed: other input took the
@@ -3998,6 +4005,12 @@ async function markCompacted($: EngineInterface) {
 // for the mod's own copy (owedPrompt).
 function isGivenAway(due: OwedContinuation | null | undefined, text: string): boolean {
   return due?.isGiven === true && !due.isClaimed && claiming !== text
+}
+
+// a prompt that is not the operator's has claimed the continuation `text` and
+// is still on its way: nothing of it has reached claude yet.
+function isClaimedByOthers(text: string): boolean {
+  return isOthersClaim && claiming === text
 }
 
 // the continuation `text` is still owed: no other input carried it, and no
@@ -4127,9 +4140,10 @@ function sendContinuation($: EngineInterface, held: PendingHandoff, text: string
         const own = hold === null ? sent.drop : null
         // the mod's own prompt hook left the continuation to the
         // prompt on its way that claimed it (owedPrompt): nothing refused the
-        // copy, and that claim settles the record, its give-back handing the
-        // continuation back if that prompt does not enter. so nothing is
-        // counted, and nothing sent again.
+        // copy, and that claim settles the record. if that prompt does not
+        // enter, its give-back hands the continuation back, or, beside input
+        // that is not the operator's, sends it again. so nothing is counted,
+        // and nothing sent again here.
         if (own === LEFT_TO_CLAIM) return
         if (own === GAVE_WAY) {
           await gaveWay($, held, text, count)
@@ -4253,14 +4267,27 @@ async function sendAgain($: EngineInterface, held: PendingHandoff, text: string,
   sendContinuation($, held, text, count, hold)
 }
 
+// the continuation sent with no input to carry it: from a timer, at once, as a
+// resend does, since the engine refuses a submit from a prompt hook (it would
+// wait on the turn the hook holds). the timer's submit skips the mod's prompt
+// hook, so sendAgain holds the record before it, a prompt on its way by then
+// carries the continuation instead, and turn.start ends what is owed. the
+// resend's wait is kept, for a reload.
+async function sendOnItsOwn($: EngineInterface, held: PendingHandoff, text: string) {
+  const { value: count } = await $.state.get(failures)
+  await $.state.set(resendWait, { held, text, count: count ?? 0, due: await $.clock.now() })
+  resendTimer?.cancel()
+  resendTimer = $.clock.after(0, () => {
+    resendTimer = null
+    void resendIfOwed($, held, text, count ?? 0)
+  })
+}
+
 // a prompt that was on its way at a crossing's turn end is through the hooks
 // beneath the mod. `isEntered`: it entered and carried the continuation. when
 // the last one on its way did not (a hook beneath refused it, or it passed the
 // mod's prompt hook before the compaction was done and its sender's row may
-// not carry), the continuation goes on its own. the engine refuses a submit
-// from a prompt hook (it would wait on the turn the hook holds), so it goes from a timer,
-// as a resend does: that skips the mod's prompt hook, and turn.start ends
-// what is owed.
+// not carry), the continuation goes on its own (sendOnItsOwn).
 async function settleWaiting($: EngineInterface, isEntered: boolean) {
   if (waiting === null) return
   if (isEntered) {
@@ -4271,13 +4298,7 @@ async function settleWaiting($: EngineInterface, isEntered: boolean) {
   const { held, text } = waiting
   waiting = null
   log($, 'the input that came in first did not enter, or may not carry it, so the continuation goes on its own.')
-  const { value: count } = await $.state.get(failures)
-  await $.state.set(resendWait, { held, text, count: count ?? 0, due: await $.clock.now() })
-  resendTimer?.cancel()
-  resendTimer = $.clock.after(0, () => {
-    resendTimer = null
-    void resendIfOwed($, held, text, count ?? 0)
-  })
+  await sendOnItsOwn($, held, text)
 }
 
 // after an idle handoff the continuation waits, so that the mod does not
@@ -4290,7 +4311,10 @@ async function settleWaiting($: EngineInterface, isEntered: boolean) {
 // continuation goes as a crossing's does: called at a main turn end that
 // armed no handoff. the handoff is taken from the record by a compare-and-set:
 // one turn end sends it at most once, and input that took it since this
-// dispatch read the record makes the write miss. measured live (Claude Code
+// dispatch read the record makes the write miss. a claim by input still on
+// its way is left alone, here or by that miss: if it does not enter, its
+// give-back sends the continuation or leaves it to the operator
+// (owedPrompt). measured live (Claude Code
 // 2.1.316, with the operator's /compact in place of the idle compactor):
 // sent from here, it entered as a turn of its own 27 to 39 ms after the
 // notice's turn ended.
@@ -4392,8 +4416,9 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
   // claim's version. the copy stands down for it, as a resend whose hold
   // misses does: its send chain sends nothing more (LEFT_TO_CLAIM), and the
   // give-back is told (leftToRow), so if that prompt does not enter, the
-  // continuation is handed back, and the record, owed again, goes with the
-  // next input. a spare's end is told to no one: no claim on its way meets
+  // continuation is handed back and the record, owed again, goes with the
+  // next input (the operator's), or the mod sends it again (anyone else's).
+  // a spare's end is told to no one: no claim on its way meets
   // it, and a row's give-back (unclaim) hands back an ended record anyway.
   const isContinuation = isSelf && (e.text.startsWith(HEADER_START) || e.text.startsWith(CLEARED_START))
   const isOwn = isContinuation && due != null && e.text === due.text
@@ -4423,32 +4448,72 @@ async function owedPrompt($: EngineInterface, e: PromptIn, seen: OwedSeen, steps
   // a compare-and-set, as a row's is (owedRow), and it holds only once
   // the prompt entered (claiming, isClaimed). the writes after the hooks
   // beneath go by the claim's version: this dispatch's reads hold the moment
-  // it began.
+  // it began. a claim by input that is not the operator's is marked so
+  // (isOthersClaim).
   const claim =
     !isMine(e.origin) && e.turnId === undefined && due && due.isCompacted && !due.isGiven
       ? await $.state.set(owed, { ...due, isGiven: true, isClaimed: true }, { ifVersion: version })
       : null
   const claimed = claim?.isSet && due ? due : null
-  if (claimed !== null) claiming = claimed.text
+  if (claimed !== null) {
+    claiming = claimed.text
+    isOthersClaim = !isOperator
+  }
+  // the session ends counted so far: whether one ends while the claim holds.
+  const ends = sessionEnds
   const sender = isOperator ? "the operator's prompt" : `the input from ${e.origin.kind}`
   // the claim undone: the next input carries the continuation, unless the
   // mod's own send gets there first. a send of the mod's copy that stood
-  // down for this claim told it so (leftToRow): then no send is on its way,
-  // and the continuation is handed back in the transcript, as unclaim hands
-  // back a row's; owed again, it also goes with the next input. it is not
-  // sent again from here: a copy would go from a timer (the engine refuses a
-  // submit from a prompt hook) and would have to hold the record against
-  // the next input's row, while the hand-back sends nothing, so it cannot
-  // reach claude twice. the note is read after the write and cleared, as
-  // unclaim does, when it names this continuation: a later crossing's stays.
+  // down for this claim told it so (leftToRow): then no send is on its way.
+  //
+  // beside the operator's prompt, the continuation is then handed back in the
+  // transcript, as unclaim hands back a row's; owed again, it also goes with
+  // the next input. it is not sent from here: the operator is there.
+  //
+  // beside input that is not the operator's, nobody is there, so the mod
+  // sends it (sendOnItsOwn) when nothing else is on its way to: a send stood
+  // down (leftToRow), a crossing or a resend left it to the input on its way
+  // (waiting), or it is an idle handoff's. a turn's end sends that one, and
+  // such a turn may have ended while the claim held it, or never come; so it
+  // goes back without its idle handoff, and no turn's end sends it a second
+  // time. otherwise a send is still on its way (a copy in the queue, a
+  // resend's timer, the crossing's own send) and finds the record owed. with
+  // the session ended meanwhile, its end showed the continuation (the claim
+  // was no delivery), and nothing is sent.
+  //
+  // the note is read after the write and cleared, as unclaim does, when it
+  // names this continuation: a later crossing's stays.
   const giveBack = async (why: string) => {
     if (claimed === null || claim === null) return
     if (claiming === claimed.text) claiming = null
-    const isUndone = (await $.state.set(owed, owedAgain(claimed), { ifVersion: claim.version })).isSet
+    const { idleHandoff, ...unsent } = claimed
+    const back = owedAgain(isOperator ? claimed : unsent)
+    const isUndone = (await $.state.set(owed, back, { ifVersion: claim.version })).isSet
     const isLeft = leftToRow === claimed.text
     if (isLeft) leftToRow = null
+    const isEnded = !isOperator && sessionEnds !== ends
+    if (!isOperator && isUndone && !isEnded) {
+      // a turn that started meanwhile took the claim for delivery (turnStarted).
+      isUndelivered = true
+      const held = idleHandoff ?? claimed.held
+      const isWaitedFor = waiting?.text === claimed.text
+      if (held !== undefined && (isLeft || isWaitedFor || idleHandoff !== undefined)) {
+        if (isWaitedFor) {
+          waiting = null
+          await keepCarried($)
+        }
+        log($, `${why}; the continuation is owed again, and goes on its own.`)
+        await sendOnItsOwn($, held, claimed.text)
+        return
+      }
+    }
     if (!isLeft) {
-      log($, `${why}; ${isUndone ? 'the continuation is owed again: the next input carries it, unless the mod\'s own send gets there first' : 'a later handoff\'s continuation is owed instead'}.`)
+      const now = isEnded
+        ? 'the session had ended, with the continuation in its transcript'
+        : isUndone
+          ? "the continuation is owed again: the next input carries it, unless the mod's own send gets there first"
+          : "a later handoff's continuation is owed instead"
+      log($, `${why}; ${now}.`)
       return
     }
     log(
@@ -4612,16 +4677,17 @@ async function owedCrossing($: EngineInterface, held: PendingHandoff, from: Cros
     // with another text (an idle handoff's, waiting for the next input, when
     // a turn that other input started armed and crossed), is replaced here
     // and goes nowhere after this: so it goes in the transcript, as at a
-    // session end. the safety copy holds this handoff's prompts by now, so no
-    // line points to it for the replaced one. a record whose copy is on its
-    // way (isSent) is not shown: unlike at a session end, that copy outlives
-    // the crossing and can still enter. a hook beneath that refuses it then
+    // session end. one claimed by a prompt that is not the operator's and
+    // still on its way has not reached claude either. the safety copy holds
+    // this handoff's prompts by now, so no line points to it for the replaced
+    // one. a record whose copy is on its way (isSent) is not shown: unlike at
+    // a session end, that copy outlives the crossing and can still enter. a hook beneath that refuses it then
     // leaves it unshown, as before (its resend stands down: stillOwed).
     owe: async owing => {
       text = owing
       isUndelivered = true
       const { value: earlier } = await $.state.get(owed)
-      if (earlier && earlier.text !== text && !earlier.isGiven) {
+      if (earlier && earlier.text !== text && (!earlier.isGiven || isClaimedByOthers(earlier.text))) {
         log($, 'a later handoff replaced a continuation that had not reached Claude.')
         showOwed($, { ...earlier, copy: null })
       }
@@ -4774,6 +4840,9 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     // continuation, and the resend finds nothing owed; if not, the
     // continuation goes on its own a hold's wait later. a prompt the hooks
     // beneath hold longer than that, and that then enters, gets a second copy.
+    // that is kept on purpose, as since 0.2.3: a continuation sent twice costs
+    // less than one lost. it holds for input from any sender whose claim or
+    // row carried the continuation, the claim given back below included.
     const { value: carried } = await $.state.get(carrying)
     // the prompt that took the continuation as context had not
     // entered: whether it did went with the old module too, so the claim is
@@ -4819,15 +4888,18 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
   // or cleared) that has not reached claude goes nowhere after this (an idle
   // handoff's waits for the next input, and the operator is away; a copy
   // that holds it may still wait in the queue), so it goes in the
-  // transcript, as a hand-back's prompts do. a claim by a prompt
-  // still on its way is not shown: that prompt holds it as its context.
+  // transcript, as a hand-back's prompts do. a claim by the operator's
+  // prompt still on its way is not shown: that prompt holds it as its
+  // context, and the operator saw it go. a claim by any other prompt still on
+  // its way is shown: if that prompt does not enter, nothing else says it.
+  const unentered = isOthersClaim ? claiming : null
   isUndelivered = false
   waiting = null
   leftToRow = null
   given = null
   claiming = null
   const { value: due } = await $.state.get(owed)
-  if (due && (!due.isGiven || due.isSent)) {
+  if (due && (!due.isGiven || due.isSent || due.text === unentered)) {
     log($, `the session ended (${moment.ending}) before the continuation prompt reached Claude.`)
     showOwed($, due)
   }

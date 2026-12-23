@@ -208,9 +208,10 @@ export type GoalWatch = {
 
 // the continuation of a handoff that crossed, until it reaches claude.
 // other input queued at the crossing (a task's notification) can start the
-// first turn after it, and the continuation then waits behind that turn. so
-// the row of that input carries it, and the queued copy is not sent, or is
-// dropped when it comes.
+// first turn after it, ahead of the continuation. that input then has it:
+// beside its prompt, as the plugin's context, or, the operator's or the
+// mod's own, in its row. the queued copy is not sent, or is dropped when it
+// comes.
 export type OwedContinuation = {
   // the continuation as the mod sends it: the header, then claude's prompt
   // between its tags. one kept by an earlier version has no tags, and is
@@ -218,12 +219,13 @@ export type OwedContinuation = {
   text: string
   // the compaction is done, so a turn that starts now is the first after it.
   isCompacted: boolean
-  // the row of other input carried it to that turn, or the operator's
-  // prompt took it as context.
+  // a row (the operator's, or the mod's own) carried it to that turn, or a
+  // prompt, from any sender, took it as context.
   isGiven: boolean
-  // the operator's prompt took it as context and is still passing the hooks
-  // beneath the mod: it is given only once that prompt entered, and given
-  // back if the prompt does not enter. absent otherwise.
+  // a prompt took it as context and is still passing the hooks beneath the
+  // mod: it is given only once that prompt entered, and given back if the
+  // prompt does not enter; where that prompt is not the operator's, the mod
+  // then sends it, unless a send is still on its way. absent otherwise.
   isClaimed?: true
   // the mod's own copy holds it (isGiven is set too), past the point where
   // the mod's prompt hook could still drop that copy: no row and no prompt
@@ -235,8 +237,10 @@ export type OwedContinuation = {
   // one set before this field existed.
   copy?: string | null
   // the idle handoff whose continuation this is, while nothing has sent it:
-  // the end of a turn that other input started sends it, as a crossing
-  // does, and takes this away. absent for any other handoff, and once sent.
+  // the end of a turn that started without it sends it, as a crossing does,
+  // and so does the mod when input that is not the operator's took it and
+  // did not enter; either takes this away. absent for any other handoff, and
+  // once sent.
   idleHandoff?: PendingHandoff
   // the handoff whose continuation this is, kept for its whole life: a
   // reload that gives back a claim or a copy's hold, with no input kept on
@@ -257,9 +261,9 @@ export type PendingResend = {
 }
 
 // the continuation a crossing left to input on its way (a prompt the hooks
-// beneath the mod still held at the crossing's check): that input's row
-// carries it. kept for a reload, which loses the prompt hook that would see
-// whether the input entered.
+// beneath the mod still held at the crossing's check): that input carries
+// it, in its row or beside its prompt. kept for a reload, which loses the
+// prompt hook that would see whether the input entered.
 export type CarriedContinuation = {
   held: PendingHandoff
   text: string

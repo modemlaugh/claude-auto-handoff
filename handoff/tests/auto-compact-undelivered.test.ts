@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { NEXT, OPERATOR, OWN, TRANSCRIPT, acrossReload, arm, begin, end, flush, goalRow, prompt, settle } from './harness'
+import { NEXT, OPERATOR, OWN, QUEUE, TRANSCRIPT, acrossReload, arm, begin, end, flush, goalRow, prompt, release, settle } from './harness'
 import type { Kept, Options, Seen } from './harness'
 import { GOAL_A, armedClear, engineClears, start } from './clear-shared'
 import { asked, idleSession } from './idle-shared'
@@ -98,6 +98,37 @@ describe('the auto-compact window when the continuation reaches claude inside a 
     await moment($, seen)
     expect(seen.ran).toEqual([])
     await begin($, 'back again')
+    await moment($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+})
+
+// a notice took the continuation beside it, and another turn started while
+// that notice was still on its way. it does not enter, so claude does not
+// have the continuation yet.
+describe('the auto-compact window when a notice that took the continuation does not enter', () => {
+  test('after a turn that started meanwhile: nothing runs until the turn that brings the continuation', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await settled($, on)
+    resize(seen, SAVED_400)
+    const first = await begin($, 'some work')
+    await arm($)
+    await end($, first)
+    await flush($)
+    const dropped = '<task-notification>DROP the helper finished</task-notification>'
+    let open = () => {}
+    seen.gates.set(dropped, new Promise<void>(resolve => (open = resolve)))
+    const notice = prompt($, { kind: 'task-notification' }, dropped)
+    await flush($)
+    const turnId = await begin($, 'a turn the mod did not start')
+    open()
+    expect((await notice).drop).toBeDefined()
+    await end($, turnId)
+    await soon($, seen)
+    await moment($, seen)
+    expect(seen.ran).toEqual([])
+    await release($)
+    await flush($)
+    await begin($, seen.submits.at(-1) ?? '')
     await moment($, seen)
     expect(seen.ran).toEqual([FULL])
   })

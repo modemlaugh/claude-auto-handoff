@@ -212,7 +212,17 @@ The module handles both orders:
   continuation, as a spare. The prompt hook's claim counts
   only once the prompt entered: until then the crossing and a resend leave
   the continuation to the prompt on its way, and a prompt that does not
-  enter gives it back. The row claims the continuation before it
+  enter gives it back. What follows depends on who sent that prompt. The
+  operator is there to type again: the next input carries the continuation,
+  and where a send of the module's own had stood down for that prompt, the
+  continuation also goes in the transcript. Beside anyone else's prompt
+  nobody is there, so the module sends the continuation itself when nothing
+  else is on its way to send it: a send stood down for the prompt, a
+  crossing or a resend left the continuation to it, or it is an idle
+  handoff's (also one that no turn has started on). Until such a prompt has
+  entered, nothing takes its claim for delivery: a session that ends
+  meanwhile, or a later handoff that crosses, puts the continuation in the
+  transcript. The row claims the continuation before it
   is changed, so of two rows stored at once only one carries it. If the
   claiming row is not stored, the claim is undone, and the next input
   carries the continuation unless the module's own send gets there first;
@@ -233,7 +243,13 @@ The module handles both orders:
   that comes meanwhile carries nothing. A copy that does not enter gives
   the continuation back, and the resends go on; the turn the copy starts
   ends what is owed. The holds are compare-and-sets, as the claims are: of
-  a copy and a row or prompt at once, one takes the continuation. One
+  a copy and a row or prompt at once, one takes the continuation. One case
+  is kept on purpose, as since 0.2.3: a reload of the module loses the
+  prompt hook that would see whether input on its way entered, so the module
+  takes it that it did not, and sends the continuation a few seconds later.
+  Input that the hooks beneath held longer than that, and that then enters,
+  brings a second copy: a continuation sent twice costs less than one lost.
+  That holds for input from any sender whose claim the reload gives back. One
   section of the hooks module, the owed continuation, owns this rule: who
   carries the continuation, each write on its record, each give-back and
   each commit, and its resends. The hooks call it at their points (the
@@ -391,10 +407,16 @@ turn ends, however it ended (an answer, an error, a refusal, or the
 operator's Esc), the module sends the
 continuation as a crossing does, from the turn-end hook, as a prompt of its
 own; with a prompt on its way it leaves it to that prompt, as the crossing
-does. A turn that armed a handoff of its own crosses instead. The handoff
+does. A turn that armed a handoff of its own crosses instead. When input
+that is not the operator's took the continuation beside it and does not
+enter (a hook beneath refuses it, or it fails on its way), the module sends
+the continuation then, from a timer: the turn end that would have sent it
+may have passed, or may never come. The handoff
 the send needs is kept on the owed record, so a reload of the module keeps
 it, and the record gives it up by a compare-and-set, so one turn end sends
-it at most once. A notice's turn that ran before the idle handoff crossed
+it at most once. A reload that gives back the claim of input still on its
+way sends the continuation too, and that input, if it then enters, brings a
+second copy (see "Input that arrives at the crossing"). A notice's turn that ran before the idle handoff crossed
 (the handoff held over for it) is not after the handoff, so the
 continuation still waits. The switches do not stop the send: the handoff
 has crossed. With no input at all, the continuation waits for the
@@ -495,8 +517,10 @@ ends with the next `/handoff` or the session. Should the command's own
 prompt come into a running turn (not seen live; the engine's declarations
 allow it), that turn, which other input started, gets nothing, and the
 operator is told the same way. The plugin adds no note about the command's
-origin. The rules for which input may carry a continuation stay separate:
-other senders' messages still do not carry it.
+origin. Which input gets the continuation is a rule of its own, and the
+grant does not change it: another sender's prompt that starts the first turn
+has it beside it, as the plugin's own context, and that sender's row never
+holds it (see "Input that arrives at the crossing").
 
 The retry turn is known by the module's own message, which it finds in the
 turn's text. Each retry message carries a fresh token, so a message that

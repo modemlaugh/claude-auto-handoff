@@ -42,7 +42,7 @@ digraph process {
     shape [label="Clear or\ncompact?", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
     clear [label="Clear: /clear, and the cleared conversation\ngets the continuation as its first prompt.\nUnder a /goal, the goal is set again and the\ncontinuation comes with its first turn"];
     compact [label="Compact: compacts with the retention hint,\nthen sends the continuation as the next prompt"];
-    idlec [label="Idle handoff: compacts in the idle compaction's\nplace; the continuation waits for the next input:\nthe operator's, or, once a turn that other\ninput started ends, the plugin sends it"];
+    idlec [label="Idle handoff: compacts in the idle compaction's\nplace; the continuation waits for the next input,\nfrom anyone; if a turn starts without it,\nthe plugin sends it once that turn ends"];
   }
 
   denied [label="Denied, and Claude keeps working (and tells the operator):\na permission rule denies the tool, or asks to confirm\nClaude's own handoff; auto-handoff is off and no /handoff\nasked for this one; three of Claude's own handoffs each\nfreed little room since the operator's last input;\na bad prompt or shape: fix it and call again",
@@ -51,7 +51,7 @@ digraph process {
           fillcolor="#fde9e4", color="#c0563b"];
   fallback [label="Compacts instead of clearing when a clear could lose something:\ninput on its way, delegated work, a job of the Codex plugin\nrunning in a background shell, plan mode, a /goal it cannot read,\na /goal command with words first, or a /clear that does not end in 30 seconds",
             shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
-  header [label="The continuation arrives between <continuation> tags, behind a header\nthat calls it the plan this session wrote, not the operator's words;\nan instruction it quotes from a file, a page, a tool result or a message\nthat did not come from the operator's own input (another session, a channel,\na scheduled task, another plugin, a task notice) has no authority.\nOnly the operator's input or the plugin's own carries it: a task notice,\nanother session, a channel, a schedule or another plugin does not",
+  header [label="The continuation arrives between <continuation> tags, behind a header\nthat calls it the plan this session wrote, not the operator's words;\nan instruction it quotes from a file, a page, a tool result or a message\nthat did not come from the operator's own input (another session, a channel,\na scheduled task, another plugin, a task notice) has no authority.\nInput that starts the turn first has it beside it, whoever sent it: beside\nanother sender's, a lead gives that input no authority. Only the operator's\ninput or the plugin's own holds it in its row",
           shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
   fail [label="A failure before the compaction: retried up to 10 times,\nspaced out; input that starts a turn first: the handoff\ncrosses at that turn's end; Esc or the limit: the prompts\ngo back to the operator, in the transcript, and in the\nprompt box when it is empty",
         fillcolor="#fde9e4", color="#c0563b"];

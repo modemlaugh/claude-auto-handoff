@@ -13,6 +13,10 @@
   holds nothing of the plugin's. Your own input carries it as before. Input
   that was already on its way before the compaction was done can still start
   its turn without it; the continuation then follows on its own, as before.
+  When a notice or another sender's message takes it and then does not get
+  through (a hook refuses it), the plugin sends it itself; until that input
+  is through, a session that ends, or a later handoff, shows the
+  continuation in the transcript.
 - Claude Code no longer compacts a session before Claude can hand off. It
   compacts by itself at the auto-compact window, which can be 400K tokens on
   a model with a 1M window: under the ceiling, with no retention hint and no

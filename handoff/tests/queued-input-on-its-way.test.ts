@@ -419,6 +419,71 @@ describe('input queued at the crossing', () => {
     expect(seen.logs.filter(line => line.includes('goes on its own')).length).toBe(said)
   })
 
+  // the notice took the continuation beside it as the compaction ended, and the
+  // crossing left the send to it. it does not enter: nobody is there to send
+  // it again, so the mod does.
+  const NOTICE_DROPPED = '<task-notification>DROP the helper finished</task-notification>'
+
+  test("a task's notice that took the continuation and is still on its way at the crossing, then dropped beneath the mod: the continuation goes on its own, once", async ($, on) => {
+    const seen = await session($, on)
+    const open = onItsWay($, seen, NOTICE_DROPPED, { kind: 'task-notification' })
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    expect(seen.submits).toEqual([])
+    const logged = seen.logs.length
+    open()
+    await flush($)
+    await seen.clock.advance(1)
+    await settle($, () => seen.submits.length > 0)
+    await drain(seen)
+    expect(seen.submits).toEqual([CONTINUATION])
+    expect(seen.logs.slice(logged)).toEqual([
+      'the input from task-notification that was to carry the continuation did not enter (blocked in the test); the continuation is owed again, and goes on its own.',
+    ])
+  })
+
+  test('the same when that notice fails on its way beneath the mod', async ($, on) => {
+    const seen = await session($, on)
+    let open = () => {}
+    seen.gates.set(NOTICE, new Promise<void>(resolve => (open = resolve)))
+    seen.failing.add(NOTICE)
+    let failed: Promise<unknown> = Promise.resolve()
+    seen.afterCompact = async () => {
+      failed = prompt($, { kind: 'task-notification' }, NOTICE).then(
+        () => null,
+        (error: unknown) => error,
+      )
+      await flush($)
+    }
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    open()
+    expect(await failed).toBeInstanceOf(Error)
+    await drain(seen)
+    expect(seen.submits).toEqual([CONTINUATION])
+  })
+
+  // the crossing has not sent yet, and will: the give-back sends nothing.
+  test("a task's notice dropped beneath the mod before the crossing sends: the crossing sends it, once", async ($, on) => {
+    const seen = await session($, on)
+    seen.afterCompact = async () => {
+      expect((await prompt($, { kind: 'task-notification' }, NOTICE_DROPPED)).drop).toBe('blocked in the test')
+      await seen.clock.advance(1)
+      await flush($)
+      expect(seen.submits).toEqual([])
+    }
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await drain(seen)
+    expect(seen.submits).toEqual([CONTINUATION])
+    expect(seen.logs.at(-1)).toBe('compacted 700000 → 90000 tokens; sending the continuation.')
+  })
+
   test('a prompt on its way at a crossing, refused after the session ended, says nothing in the conversation that follows', async ($, on) => {
     const seen = await session($, on)
     const open = onItsWay($, seen, TYPED_DROPPED)
