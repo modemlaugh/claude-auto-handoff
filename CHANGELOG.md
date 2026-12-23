@@ -44,6 +44,9 @@
   setting `"refreshInterval": 5`, since Claude Code does not run the command
   again when the switch flips. A status line set up before needs that field
   added; the example script is unchanged.
+- The handoff skill has Claude say, in the continuation prompt, which
+  commands it hands over without having run them in that form, so that the
+  next context checks one before it relies on it.
 - After the plugin's word to stop retrying a failed handoff, Claude tells
   you what blocks it in its next message, and posts it to no tracker.
 - Past the small-handoff cap, every later handoff of Claude's own but the
