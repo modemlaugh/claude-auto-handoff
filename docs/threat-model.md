@@ -743,7 +743,7 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-43 | A project supplies misleading status data so the terminal shows a false setting or context size. | Content that Claude reads | Tampering | medium: Session work | low | mitigated: Engine values supply the reading and the script validates session ids and JSON, displaying nothing when reads fail. | Status data validation; Engine values | none |
+| T-43 | A project supplies misleading status data so the terminal shows a false setting or context size. | Content that Claude reads | Tampering | medium: Session work | low | mitigated: Engine values supply the reading and the script validates session ids and JSON, displaying nothing when the context file cannot be read, and no dot when the setting file cannot. | Status data validation; Engine values | none |
 | T-44 | A project makes the status script display account file content through a forged path or value. | Content that Claude reads | Information disclosure | high: Account files | low | mitigated: Output is restricted to a boolean-derived dot and a numeric token size. | Status data validation | none |
 | T-51 | Another account makes a `.git` folder with a FIFO `HEAD` in a shared folder above a project folder that is not a repository, so the example's git call blocks and the status line hangs. | Another account on the machine | Denial of service | low: Session budget | low | accepted risk: Nothing bounds the example's git call; F-065 is recorded below the hardening pass's floor, as the hang needs such a folder below a shared one, with the example as the status line, and nothing is read or written. | none | F-065 |
 
@@ -1173,7 +1173,7 @@ Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci
 
 #### Status data validation
 
-Session ids use a restricted alphabet, JSON reads must succeed, setting values must be booleans and displayed token sizes must be numeric. Failed reads show no dot or size.
+Session ids use a restricted alphabet, JSON reads must succeed, setting values must be booleans and displayed token sizes must be numeric. When the context file cannot be read, neither the dot nor the size shows; when only the setting file cannot, the size shows with no dot.
 
 Where: `examples/statusline.sh` (auto-handoff block)
 Checked by: `bin/test-statusline-example.sh`

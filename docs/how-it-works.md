@@ -67,7 +67,8 @@ When the main turn that armed the handoff ends normally, the handoff
   subagents were still running, the
   header names each one in quotation marks, using up to 80 characters of
   its name or description, with control and invisible characters removed
-  and white space folded to one line. It reuses the arm's quoted names.
+  and white space folded to one line, as the arm's answer does. The names
+  are those of the subagents still running at the crossing.
 - **Clear:** the module requests `/clear`, and the cleared conversation gets
   the continuation as its first prompt, behind the same kind of header,
   which adds that nothing of the earlier conversation is in the context.

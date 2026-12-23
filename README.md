@@ -532,12 +532,12 @@ with none has no plugin running for it.
 draws the switch as a dot, green when auto-handoff is on for the project and
 red when it is off, then the context size, for example `● 123K`. It follows
 the rules above: it finds the project's folder as the recipe does, draws the
-dot only when this session's context file exists and names this session,
-and draws nothing for a file it cannot read. It needs `bash`, `jq` and `git`.
-Set it whole as your `statusLine` command, or copy the block between its two
-`auto-handoff` marker lines into a script you already have: the block reads
-the status line's JSON from `$input` and sets `$dot` and `$size`, which you
-place in your own line.
+dot and the size only when this session's context file can be read and names
+this session, and leaves the dot out when the setting file cannot be read.
+It needs `bash`, `jq` and `git`. Set it whole as your `statusLine` command,
+or copy the block between its two `auto-handoff` marker lines into a script
+you already have: the block reads the status line's JSON from `$input` and
+sets `$dot` and `$size`, which you place in your own line.
 
 Give the `statusLine` setting `"refreshInterval": 5` too. Claude Code runs the
 command again only after certain events, such as a new message, and
@@ -564,7 +564,7 @@ Claude follows these steps:
    expanded. Fetch the file with `curl`; the fallback uses `gh` with a
    GitHub sign-in if the raw fetch fails:
    `curl -fsSL -o <that folder>/statusline.example.sh https://raw.githubusercontent.com/modemlaugh/claude-auto-handoff/main/examples/statusline.sh || gh api -H 'Accept: application/vnd.github.raw+json' repos/modemlaugh/claude-auto-handoff/contents/examples/statusline.sh > <that folder>/statusline.example.sh`,
-   then `echo "ad12b85f282112e8814bb5cf09f3fc369ab2b8e88060aa757330cc90c37fcd0a  <that folder>/statusline.example.sh" | shasum -a 256 -c`,
+   then `echo "215bf285cd7bdc68e5fa78d7e2597f439a4092faac42b587c636aeba19571d8b  <that folder>/statusline.example.sh" | shasum -a 256 -c`,
    which must print `OK`; if it does not, stop and tell the operator. Then
    add the example's block to the script, the lines between its two
    `auto-handoff` marker lines as
@@ -581,7 +581,7 @@ Claude follows these steps:
    the configuration folder that step 1 read as `statusline.sh`, and check
    its SHA-256, as step 2 does (`<that folder>` written out in full):
    `curl -fsSL -o <that folder>/statusline.sh https://raw.githubusercontent.com/modemlaugh/claude-auto-handoff/main/examples/statusline.sh || gh api -H 'Accept: application/vnd.github.raw+json' repos/modemlaugh/claude-auto-handoff/contents/examples/statusline.sh > <that folder>/statusline.sh`,
-   then `echo "ad12b85f282112e8814bb5cf09f3fc369ab2b8e88060aa757330cc90c37fcd0a  <that folder>/statusline.sh" | shasum -a 256 -c`,
+   then `echo "215bf285cd7bdc68e5fa78d7e2597f439a4092faac42b587c636aeba19571d8b  <that folder>/statusline.sh" | shasum -a 256 -c`,
    which must print `OK`; if it does not, delete the file, stop and tell the
    operator. Make it executable, and set `statusLine` in that
    folder's `settings.json` to
