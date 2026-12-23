@@ -271,10 +271,9 @@ describe("the prompt pass: the mod's own copy", () => {
     await release($)
     await flush($)
     expect(state.since(at)).toEqual([
+      // the crossing's send, told that the copy was a spare, reads nothing more.
       'get owed @v1',
       'set owed null if v1 @v2',
-      // the crossing's send, told the copy did not enter, finds nothing owed.
-      'get owed @v2',
     ])
     expect(seen.logs.slice(logged)).toEqual([SPARE])
     expect(seen.submits).toEqual([])

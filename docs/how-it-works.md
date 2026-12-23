@@ -205,7 +205,8 @@ The module handles both orders:
   record of a continuation that such a prompt took notes the first main turn
   that started after the module's prompt hook passed that prompt: the engine
   can start a prompt's turn before the hooks beneath the module's return (see
-  "Who asked"), or only after. The record is kept for that turn's end also
+  "Who asked"), or only after. Where that turn failed before they returned, the
+  continuation is sent once they do. The record is kept for that turn's end also
   when the module's queued copy comes up as a spare first, and a reload of
   the module keeps the note.
 - The row of the operator's other input carries it as an added text block: a prompt the

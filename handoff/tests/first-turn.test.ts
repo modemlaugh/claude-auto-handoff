@@ -1,13 +1,37 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Plugin } from 'claude-code/testing'
 import type { PromptOrigin, SessionAppendDoor } from 'claude-code'
 import type { Seen } from './harness'
 import {
   OWN, HINT, NEXT, HEADER, BOX_LEAD, ROOT, SESSION_ID, SCOUT, session, arm, begin, end, attempt, HOLD, flush, OPERATOR, prompt,
   settle, retries, drain, EARLIER, ESC_DURING_COMPACTION, QUEUE, NO_SESSION_START, IN_FLIGHT, refuse, refusals,
-  release, use, AFTER_COMPACTION, enclosed, LONG_LIMIT, acrossReload, beside as besideText
+  release, use, AFTER_COMPACTION, enclosed, LONG_LIMIT, PRESENTATION, acrossReload, beside as besideText
 } from './harness'
 import { IMITATED_SOURCES } from '../hooks/register'
+
+// above the mod: the first of its own copies that is dropped gets its answer
+// late, once the test gives it (/answer-drop).
+const LATE_ANSWER: Plugin = {
+  name: 'late-answer',
+  tier: 'prepend',
+  register(on) {
+    let answer: (() => void) | undefined
+    on('prompt.submit', async (_$, e, next) => {
+      const result = await next(e)
+      if (e.origin.kind === 'plugin' && result.drop !== undefined && answer === undefined) await new Promise<void>(resolve => (answer = resolve))
+      return result
+    })
+    on('command.run', { command: 'answer-drop' }, () => {
+      answer?.()
+      return { text: '' }
+    })
+  },
+}
+
+async function answerDrop($: Engine) {
+  await $.command.run({ command: 'answer-drop', args: '', origin: OPERATOR, presentation: PRESENTATION })
+  await flush($)
+}
 
 // other input queued at the crossing starts the first turn after it, and the
 // continuation waits behind that turn. whoever sent that input, its turn must
@@ -735,6 +759,24 @@ describe('the first turn after the crossing', () => {
     expect(seen.logs).not.toContain(DROPPED)
   })
 
+  // the send hears of the refusal only once other input took the record that
+  // the refused copy gave back: nothing is owed, so nothing is said or sent.
+  test('a continuation whose refusal is heard after input carried it is not sent again', { plugins: [LATE_ANSWER] }, async ($, on) => {
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    seen.refuse = 1
+    await end($, turnId)
+    await settle($, () => seen.drops.length >= 1)
+    await command($)
+    expect(carried(seen)).toContain(CONTINUATION)
+    await answerDrop($)
+    await drain(seen)
+    expect(seen.logs.filter(line => line.includes('the continuation was refused'))).toEqual([])
+    expect(seen.submits).toEqual([])
+    expect(seen.drops).toHaveLength(1)
+  })
+
   test('a crossing that input carried resets the failure count', async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($)
@@ -1067,6 +1109,101 @@ describe('the first turn after the crossing', () => {
         await releases($, seen)
         expect(seen.submits).toEqual([CONTINUATION])
       })
+    }
+
+    // the engine dequeues as a turn ends, so the queued copy can come up while
+    // the failed turn's end is under way: the mod drops it as a spare, and
+    // hears of the drop once the continuation is owed again. the drop is no
+    // refusal, so nothing is said or sent for it.
+    test("the queued copy's drop is heard after the failed turn's end: it is not taken for a refusal, and the continuation follows once", { plugins: [QUEUE, LATE_ANSWER] }, async ($, on) => {
+      const seen = await session($, on)
+      await crossQueued($, seen)
+      await prompt($, TASK, NOTICE)
+      const turnId = await begin($, NOTICE)
+      await release($)
+      await flush($)
+      expect(seen.logs).not.toContain(DROPPED)
+      await end($, turnId, 'error')
+      await flush($)
+      await answerDrop($)
+      expect(seen.logs).toContain(DROPPED)
+      expect(seen.logs.filter(line => line.includes('the continuation was refused'))).toEqual([])
+      await releases($, seen)
+      expect(seen.submits).toEqual([CONTINUATION])
+    })
+
+    // a plugin's prompt hook beneath the mod can go on after the prompt
+    // entered: the turn starts, and can end, before the mod's own hook hears
+    // that the prompt entered.
+    for (const reason of ['error', 'refusal'] as const) {
+      test(`the notice's turn ends in ${reason} before the hooks beneath return: the continuation follows, once`, { plugins: [QUEUE] }, async ($, on) => {
+        const seen = await session($, on)
+        await crossQueued($, seen)
+        seen.inPrompt = async () => {
+          await end($, await begin($, NOTICE), reason)
+        }
+        await prompt($, TASK, NOTICE)
+        await flush($)
+        expect(beside(seen)).toContain(enclosed(NEXT))
+        expect(seen.logs).toContain(
+          `the turn that had the continuation beside other input ended in ${reason === 'error' ? 'an error' : 'a safety refusal'}; sending the continuation.`,
+        )
+        await releases($, seen)
+        await releases($, seen)
+        expect(seen.submits).toEqual([CONTINUATION])
+      })
+    }
+
+    // the turn starts, or ends, at any moment around those hooks' return: a
+    // turn's start and its end read the record as it was when they began.
+    for (const what of ['starts', 'ends'] as const) {
+      for (let ticks = 0; ticks <= 90; ticks += 10) {
+        test(`the notice's turn ${what} ${ticks} ticks after the hooks beneath are done, and ends in an error: the continuation follows, once`, { plugins: [QUEUE] }, async ($, on) => {
+          const seen = await session($, on)
+          await crossQueued($, seen)
+          let turn: Promise<unknown> = Promise.resolve()
+          const wait = async () => {
+            for (let i = 0; i < ticks; i++) await Promise.resolve()
+          }
+          seen.inPrompt = async () => {
+            const started = what === 'ends' ? await begin($, NOTICE) : null
+            turn = (async () => {
+              await wait()
+              await end($, started ?? (await begin($, NOTICE)), 'error')
+            })()
+          }
+          await prompt($, TASK, NOTICE)
+          await turn
+          await flush($)
+          await releases($, seen)
+          await releases($, seen)
+          expect(seen.submits).toEqual([CONTINUATION])
+        })
+      }
+    }
+
+    // two turns started before the hooks beneath returned: the first is the
+    // notice's.
+    for (const [first, second, sent] of [['answer', 'error', []], ['error', 'answer', [CONTINUATION]]] as const) {
+      for (const when of ['before', 'after'] as const) {
+        test(`the notice's turn ends in ${first} before the hooks beneath return, and the next turn in ${second} ${when} they do: the continuation is sent ${sent.length} times`, { plugins: [QUEUE] }, async ($, on) => {
+          const seen = await session($, on)
+          await crossQueued($, seen)
+          let next = ''
+          seen.inPrompt = async () => {
+            await end($, await begin($, NOTICE), first)
+            next = await begin($, TYPED)
+            if (when === 'before') await end($, next, second)
+          }
+          await prompt($, TASK, NOTICE)
+          await flush($)
+          if (when === 'after') await end($, next, second)
+          await flush($)
+          await releases($, seen)
+          await releases($, seen)
+          expect(seen.submits).toEqual([...sent])
+        })
+      }
     }
 
     // the crossing noted that the continuation had gone with other input. the
