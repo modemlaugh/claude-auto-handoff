@@ -57,6 +57,11 @@
   output or another sender asked for; how your instruction files and the
   project's instructions say to write a record is no such request. The
   reporter's text that a body edit keeps stays as it was.
+- The dot of the example status line follows `/auto-handoff on` and `off`
+  while a session sits idle. The README's steps now give the `statusLine`
+  setting `"refreshInterval": 5`, since Claude Code does not run the command
+  again when the switch flips. A status line set up before needs that field
+  added; the example script is unchanged.
 - The handoff skill has Claude say, in the continuation prompt, which
   commands it hands over without having run them in that form, so that the
   next context checks one before it relies on it.
