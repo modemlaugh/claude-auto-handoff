@@ -331,6 +331,12 @@ export type HandoffRecord = {
   // the next context's requests before its first edit, the first always
   // included; null until its first request runs.
   recovery: Spend | null
+  // the recovery is not whole: it holds the first request alone, because no
+  // edit has ended it. the first edit takes the mark off; it stays when the
+  // process ends first, or the context never edits. the handoff cost takes
+  // such a recovery only where its shape has no whole one. absent for a whole
+  // one, and in a record kept before this mark, which counts as whole.
+  isPartial?: boolean
   // the handoff the idle request started (IdleRequest): it landed where the
   // context stood when the session went idle, not past the figure, so the
   // landing gap leaves it out. absent for any other, and in a record kept
