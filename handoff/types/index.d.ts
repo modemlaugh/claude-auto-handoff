@@ -323,12 +323,9 @@ export type HandoffRecord = {
   at: number
   // how it crossed: a clear that compacted instead is a compact.
   shape: HandoffShape
-  // the figure the system-prompt line gave in the context that ended.
+  // the figure the system-prompt line gave, for the landing fact in metrics.
   figure: number
-  // the context's size at the crossing. a landing more than 100K under the
-  // figure was not led by it (an early seam, or text that told claude to
-  // hand off), so the landing gap leaves that handoff out, as it does the
-  // idle and the operator's.
+  // the context's size at the crossing, for the landing fact in metrics.
   landing: number
   // the main conversation's model requests in that context, and their tokens.
   requests: number
@@ -352,14 +349,15 @@ export type HandoffRecord = {
   isPartial?: boolean
   // the handoff the idle request started (IdleRequest): it landed where the
   // context stood when the session went idle, not past the figure, so the
-  // landing gap leaves it out. absent for any other, and in a record kept
-  // before idle handoffs were marked.
+  // landing fact in metrics leaves it out. absent for any other, and in a
+  // record kept before idle handoffs were marked.
   isIdle?: boolean
   // the operator started the handoff (PendingHandoff's `by`): it landed where
-  // the operator chose, not past the figure, so the landing gap leaves it
-  // out. absent for claude's, and in a record kept before the operator's
-  // handoffs were marked, which counts as claude's: the store cannot tell
-  // the two apart, and it leaves the last 20 as newer handoffs come.
+  // the operator chose, not past the figure, so the landing fact in metrics
+  // leaves it out. absent for claude's, and in a record kept before the
+  // operator's handoffs were marked, which counts as claude's: the store
+  // cannot tell the two apart, and it leaves the last 20 as newer handoffs
+  // come.
   isOperators?: boolean
 }
 

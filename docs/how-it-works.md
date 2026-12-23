@@ -789,33 +789,34 @@ the figure in the system-prompt line itself, per project:
   what a request costs besides reading its context. b is what the records
   paid to read context over the tokens they read: each token of context at
   its model's cache-read weight. The figure is
-  the smallest T within 2% of the cheapest, less the median gap between the
-  figure in force and where handoffs land, rounded to 1K and held to at
+  the smallest T within 2% of the cheapest, rounded to 1K and held to at
   least the latest floor plus 100K. The store keeps that figure for the
   project; 65% of the window holds it where it is used (the line, the
   context tool, status and metrics), against the window of the session
   that uses it, so a figure worked out in a session on a 200K window does
   not hold a session on a 1M window to 130K. Where the floor plus 100K is
   past 65% of the window (a 200K window and a floor over 30K), 65% of the
-  window wins. It engages at 5 records. The gap's median leaves out the
-  idle handoffs, which land where the context stood when the session went idle, and the
-  operator's own, which land where the operator chose: neither lands past
-  the figure, and one of the operator's well under it would raise the
-  figure, and the next, measured against the higher figure, raise it
-  again, toward the ceiling. It also leaves out any of Claude's own that
-  landed more than 100K under the figure in force: the figure did not lead
-  it (an early seam, or text that told Claude to hand off), and such
-  handoffs ratchet the figure the same way (with 10 of the last 20 at 150K
-  under a 400K figure, a gap over all of them takes it from 210K to 356K,
-  and with 11 to 500K, on an API key's prices). They count
-  toward everything else. With no other handoff among the last 20, no gap
-  is subtracted. A record kept
-  before idle handoffs were marked has no idle mark, and one kept before
-  the operator's were marked has no operator's mark: each counts toward the
-  gap, as Claude's own does, since the store cannot tell them apart, and
-  the last 20 leave them behind as newer handoffs come. A figure stored
-  before this change was held to the ceiling of the window that worked it
-  out; the next calculation replaces it.
+  window wins. It engages at 5 records. Handoffs land past the figure,
+  since Claude waits for a clean seam, and nothing is taken off the figure
+  for that. An earlier version took off the median distance between the
+  figure in force and where handoffs landed. That works only if a lower
+  figure makes them land lower, and it does not: over 491 handoffs that
+  Claude started, a landing moved 0.04 tokens for each token of the figure
+  (standard error 0.11). So each calculation found a larger distance, took
+  more off, and went down toward the lowest limit, the latest floor plus
+  100K. What a landing past the figure costs depends on the prices. On a
+  subscription the cost stayed within 2% of the cheapest for 250K to 310K
+  past the edge, in five projects measured, and most handoffs landed in
+  that range. At list prices, as on an API key, reading context costs more,
+  so the range ended about 120K past the edge, and a later landing costs
+  more than that 2%. `/auto-handoff metrics` gives the distance
+  under its table, as a fact that moves nothing. It leaves out the idle
+  handoffs, which land where the context stood when the session went idle,
+  and the operator's own, which land where the operator chose. A record kept
+  before either mark existed has none and counts as Claude's own, since the
+  store cannot tell them apart; the last 20 leave such records behind as
+  newer handoffs come. A figure stored before this change stands until the
+  next calculation replaces it.
 - Each context takes the project's figure when it starts: at a compaction,
   or else at its first read (after a clear, and in a new session), before
   its first request. So the figure changes only when a new context starts:
