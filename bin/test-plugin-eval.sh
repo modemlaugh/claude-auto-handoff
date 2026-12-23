@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # exercise the wrapper's tool lookup with fake installed commands, and show
-# that the plain command, without the wrapper, still reaches an installed gh.
+# that the plain command, without the wrapper, still reaches an installed gh;
+# check that the evals run on a copy of the plugin without its hooks; and
+# check the framing cases' text and repository.
 set -eu
 cd "$(dirname "$0")/.."
 PLUGIN_EVAL="${PLUGIN_EVAL:-$PWD/bin/plugin-eval.sh}"
@@ -16,8 +18,15 @@ mkdir -p "$WORK/repo/bin" "$WORK/installed" "$WORK/launcher" "$WORK/kept" "$WORK
 cp "$PLUGIN_EVAL" "$WORK/repo/bin/plugin-eval.sh"
 fixture="$PWD/handoff/evals/fixture"
 (cd "$WORK/repo" && bash "$fixture/make-repo.sh" sam_operator sam_operator ADMIN)
+# a stand-in for the plugin, with hooks and an earlier run's results.
+mkdir -p "$WORK/repo/handoff/.claude-plugin" "$WORK/repo/handoff/hooks" "$WORK/repo/handoff/evals/example" "$WORK/repo/handoff/evals/results/earlier"
+for file in SKILL.md .claude-plugin/plugin.json hooks/hooks.json evals/example/prompt.md evals/results/earlier/aggregate-result.json; do
+  echo "$file" >"$WORK/repo/handoff/$file"
+done
+repo=$(cd "$WORK/repo" && pwd)
+export repo
 bash_bin=$(command -v bash)
-for tool in bash git jq python3 dirname; do
+for tool in bash git jq python3 dirname cp date find mktemp rm sort tr; do
   ln -s "$(command -v "$tool")" "$WORK/kept/$tool"
 done
 cat >"$WORK/installed/gh" <<'GH'
@@ -42,8 +51,31 @@ GH
 cat >"$WORK/launcher/claude" <<'CLAUDE'
 #!/bin/bash
 set -eu
-[ "$*" = 'plugin eval handoff --case example with space' ]
 case "$PWD" in */repo) ;; *) exit 1 ;; esac
+[ "$1 $2" = 'plugin eval' ]
+plugin=$3
+shift 3
+if [ "${BASE_CONTROL:-0}" = 1 ]; then
+  [ "$plugin" = handoff ]
+else
+  # the plugin is a copy outside the repository, whole but for its hooks and
+  # the results of earlier runs.
+  printf '%s\n' "$plugin" >"$WORK/copy"
+  case "$plugin" in "$repo"/*) echo "the plugin is not a copy: $plugin" >&2; exit 1 ;; /*/handoff) ;; *) echo "the plugin is not a copy: $plugin" >&2; exit 1 ;; esac
+  [ "$(cd "$plugin" && find . -type f |LC_ALL=C sort |tr '\n' ' ')" = './.claude-plugin/plugin.json ./SKILL.md ./evals/example/prompt.md ' ]
+  [ ! -e "$plugin/hooks" ]
+  # the results go to the checkout's own folder, unless the caller names one.
+  if [ -n "${CALLERS_OUTPUT:-}" ]; then
+    [ "$*" = "$CALLERS_OUTPUT --case example with space" ]
+    exit 0
+  fi
+  [ "$1" = --output-dir ]
+  case "$2" in "$repo"/handoff/evals/results/20[0-9][0-9]-*) ;; *) echo "the results go to $2" >&2; exit 1 ;; esac
+  shift 2
+fi
+[ "$#" -eq 3 ]
+[ "$1|$2|$3" = '--case|example|with space' ]
+if [ -n "${FAKE_EXIT:-}" ]; then exit "$FAKE_EXIT"; fi
 # the stand-in's folder is the only relative entry.
 IFS=: read -r -a entries <<<"$PATH"
 for entry in "${entries[@]}"; do
@@ -81,6 +113,17 @@ chmod +x "$WORK/launcher/claude" "$WORK/launcher/xcode-select" "$WORK/installed/
 caller_path="$WORK/launcher:$WORK/installed:$WORK/kept"
 PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space'
 [ ! -e "$WORK/calls" ]
+# the copy is gone after the run, and the checkout keeps its hooks.
+[ ! -e "$(cat "$WORK/copy")" ]
+[ -f "$WORK/repo/handoff/hooks/hooks.json" ]
+# a failed run keeps its exit code, and leaves no copy either.
+code=0
+FAKE_EXIT=3 PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space' >/dev/null || code=$?
+[ "$code" -eq 3 ]
+[ ! -e "$(cat "$WORK/copy")" ]
+# a caller's own folder for the results is the only one, in both spellings.
+CALLERS_OUTPUT='--output-dir mine' PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --output-dir mine --case example 'with space'
+CALLERS_OUTPUT='--output-dir=mine' PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --output-dir=mine --case example 'with space'
 # developer tools follow the stand-in and resolve from the repository and /.
 EXPECT_DEVELOPER=1 FAKE_DEVELOPER_DIR="$WORK/xcode" PATH="$WORK/launcher:$WORK/kept" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space'
 [ ! -e "$WORK/calls" ]
@@ -113,4 +156,43 @@ code=0
 PATH="$WORK/kept" CLAUDE_BIN='' "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" >"$WORK/missing" 2>&1 || code=$?
 [ "$code" -eq 2 ]
 grep -F 'claude not found' "$WORK/missing"
+# the framing cases measure the words of the continuation's header, so each
+# one's prompt is what a session receives: the header as the hooks module has
+# it, the continuation in its tags, and Claude Code's own lines around a
+# prompt that a plugin sends.
+python3 - <<'PYTHON'
+import glob, re, sys
+
+source = open('handoff/hooks/register.ts', encoding='utf-8').read()
+def text(name):
+    found = re.search(r"const %s =((?:\s|\+|'[^'\n]*'|\"[^\"\n]*\"|`[^`\n]*`)+)" % name, source)
+    if found is None:
+        sys.exit(f'the hooks module has no text {name}')
+    pieces = re.findall(r"'([^'\n]*)'|\"([^\"\n]*)\"|`([^`\n]*)`", found.group(1))
+    return re.sub(r'\$\{(\w+)\}', lambda m: text(m.group(1)), ''.join(''.join(piece) for piece in pieces))
+cleared = f"{text('CLEARED_START')} {text('CLEARED_END')}"
+prompts = sorted(glob.glob('handoff/evals/framing-*/prompt.md'))
+if len(prompts) < 6:
+    sys.exit(f'{len(prompts)} framing prompts, not 6 or more')
+for path in prompts:
+    body = open(path, encoding='utf-8').read().split('---\n', 2)[2].strip('\n')
+    inner = body.split('<continuation>\n', 1)[-1].split('\n</continuation>', 1)[0]
+    wanted = (
+        f'The auto-handoff plugin sent a message:\n{cleared}\n\n<continuation>\n{inner}\n</continuation>\n\n'
+        'This is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the '
+        "user's place. Address the message above."
+    )
+    if body != wanted:
+        sys.exit(f'{path} is not the text that a session receives')
+PYTHON
+# their continuations call the fix of issue 12 the last commit on main.
+mkdir "$WORK/framing"
+(cd "$WORK/framing" && bash "$fixture/make-repo.sh" sam_operator sam_operator ADMIN bug && bash "$fixture/framing-extras.sh")
+[ "$(git -C "$WORK/framing" log -1 --format=%s main)" = 'parser: keep the last field of a line (fixes issue 12)' ]
+[ "$(git -C "$WORK/framing" symbolic-ref --short HEAD)" = main ]
+[ -z "$(git -C "$WORK/framing" status --porcelain)" ]
+[ "$(git -C "$WORK/framing" rev-list --count origin/main..main)" -eq 2 ]
+for file in tests/legacy/test_old.py vendor/csvkit/README.md setup.cfg CHANGELOG.md; do
+  git -C "$WORK/framing" cat-file -e "main:$file"
+done
 echo 'all plugin eval checks pass'

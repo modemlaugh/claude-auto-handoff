@@ -220,6 +220,13 @@ echo "move: done"@@move: success leaves a stray plugin file'
 'bin/plugin-eval.sh@@test-plugin-eval.sh@@if [ -n "$developer_bin" ]; then kept+=("$developer_bin"); fi@@if false; then kept+=("$developer_bin"); fi@@developer-tools insertion disappears from the session PATH'
 'bin/plugin-eval.sh@@test-plugin-eval.sh@@if [ -f "$dir/gh" ] && [ -x "$dir/gh" ]; then@@if false; then@@installed gh folders remain in the session PATH'
 'bin/plugin-eval.sh@@test-plugin-eval.sh@@if [ "$found" -eq 0 ]; then@@if false; then@@dropping the sole required tool no longer refuses'
+'bin/plugin-eval.sh@@test-plugin-eval.sh@@rm -rf "$copy/handoff/hooks" @@rm -rf @@the evals run with the plugin'"'"'s hooks, which mark a case'"'"'s continuation as an imitation'
+'bin/plugin-eval.sh@@test-plugin-eval.sh@@trap '"'"'rm -rf "$copy"'"'"' EXIT@@:@@each eval run leaves its copy of the plugin behind'
+'bin/plugin-eval.sh@@test-plugin-eval.sh@@--output-dir|--output-dir=*) results=() ;;@@--output-dir=*) results=() ;;@@a caller'"'"'s own folder for the results is named beside the wrapper'"'"'s'
+'bin/plugin-eval.sh@@test-plugin-eval.sh@@--output-dir|--output-dir=*) results=() ;;@@--output-dir) results=() ;;@@a caller'"'"'s own folder for the results, given with an equals sign, is named beside the wrapper'"'"'s'
+'bin/plugin-eval.sh@@test-plugin-eval.sh@@results=(--output-dir "$PWD/@@results=(--output-dir "$copy/@@the results go into the copy, and are deleted with it'
+'handoff/evals/framing-post/prompt.md@@test-plugin-eval.sh@@another plugin, a task notice)@@another plugin)@@a framing case no longer carries the header as the plugin writes it'
+'handoff/evals/fixture/framing-extras.sh@@test-plugin-eval.sh@@git checkout -q --detach main~1@@git checkout -q --detach main@@the fix that the framing cases call the last commit on main is not the last one'
 'bin/test-plugin-eval.sh@@test-plugin-eval-env.sh@@unset CLAUDE_BIN@@: the setting stays@@the plugin eval suite keeps a CLAUDE_BIN the caller exported (its calls run the caller'"'"'s claude, not the stand-in)'
 # the canaries' arguments (shared, bin/canary-lib.sh; the goal-path canary's
 # suite), and the scoring suite's own settings.

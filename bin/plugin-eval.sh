@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# keep the fixture as the only gh available to eval sessions, even after cd.
+# keep the fixture as the only gh available to eval sessions, even after cd,
+# and run the evals on a copy of the plugin without its hooks.
 set -eu
 claude_bin=${CLAUDE_BIN:-$(command -v claude || true)}
 if [ -z "$claude_bin" ] || [ ! -f "$claude_bin" ] || [ ! -x "$claude_bin" ]; then
@@ -51,4 +52,18 @@ cd "$(dirname "$0")/.."
 session_path=./.git/tools
 for dir in ${kept[@]+"${kept[@]}"}; do session_path="$session_path:$dir"; done
 export PATH=$session_path
-exec "$claude_bin" plugin eval handoff "$@"
+# an eval's prompt is input that did not come from the operator, so the hooks
+# module marks the plugin's own phrases in it as an imitation, and a case that
+# opens with the continuation's header would measure that mark. the module does
+# nothing else in an eval session, which has no person at the prompt: so the
+# evals run on a copy without it. their results still go to the checkout's
+# folder, unless the caller names one.
+copy=$(mktemp -d "${TMPDIR:-/tmp}/plugin-eval.XXXXXX")
+trap 'rm -rf "$copy"' EXIT
+cp -R handoff "$copy/handoff"
+rm -rf "$copy/handoff/hooks" "$copy/handoff/evals/results"
+results=(--output-dir "$PWD/handoff/evals/results/$(date -u +%Y-%m-%dT%H-%M-%SZ)")
+for arg in "$@"; do
+  case "$arg" in --output-dir|--output-dir=*) results=() ;; esac
+done
+"$claude_bin" plugin eval "$copy/handoff" ${results[@]+"${results[@]}"} "$@"
