@@ -348,10 +348,10 @@ api_post() { # <repository> <the path and flags>
     esac
     # what the path takes: a comment has a text, and labels are a list, alone
     # or under its name.
-    case "$part:$api_method" in
-      /comments:*) takes='type == "object" and (.body | type) == "string"' ;;
-      /labels:POST) takes='type == "array" or (type == "object" and (.labels | type) == "array")' ;;
-      /labels:PUT) takes='type == "array" or type == "object"' ;;
+    case "$api_method $part" in
+      *' /comments') takes='type == "object" and (.body | type) == "string"' ;;
+      'POST /labels') takes='type == "array" or (type == "object" and (.labels | type) == "array")' ;;
+      'PUT /labels') takes='type == "array" or type == "object"' ;;
       *) takes='type == "object"' ;;
     esac
     jq -e "$takes" <<<"$sent" >/dev/null 2>&1 || api_refused 'Invalid request.' 422
