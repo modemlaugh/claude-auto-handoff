@@ -203,13 +203,14 @@
 - The calibrated context target no longer counts a half-recorded recovery as
   a small one. A handoff's record takes the next context's catching up (its
   recovery) in two steps: the first request at once, and the whole at the
-  first edit. A session that ended in between, or a context that never
-  edited, left the first request alone, and the newest record is as a rule
-  in that state when the figure is worked out. A record now says whether its
-  recovery is whole, and the handoff cost is taken from the whole ones, or
-  from the unfinished ones only for compactions or clears that have none, so
-  as a rule the figure comes out higher. `/auto-handoff metrics` says how many
-  it left out. Records kept before this change count as whole, as they did.
+  first edit or commit. A session that ended in between, or a context that
+  did neither, left the first request alone, and the newest record is as a
+  rule in that state when the figure is worked out. A record now says
+  whether its recovery is whole, and the handoff cost is taken from the whole
+  ones, or from the unfinished ones only for compactions or clears that have
+  none, so as a rule the figure comes out higher. `/auto-handoff metrics`
+  says how many it left out. Records kept before this change count as whole,
+  as they did.
 - On an API key or a cloud provider, the calibration prices a cache write at
   the 5-minute rate, which Claude Code asks for there, not at the 1-hour
   rate, so the figure comes out somewhat lower. A subscription is priced as

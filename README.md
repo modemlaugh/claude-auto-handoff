@@ -335,17 +335,17 @@ that says why.
 
 A handoff has a cost of its own: the steps before it, the compaction's
 summary, and the fresh context's start-up content and catching up until
-its first edit. A long context has a cost too: every request reads the
-whole context again. Hand off too early and the start-up cost repeats too
-often; too late and every request reads a large context. In between lies
-a cheapest size.
+its first edit or commit. A long context has a cost too: every request
+reads the whole context again. Hand off too early and the start-up cost
+repeats too often; too late and every request reads a large context. In
+between lies a cheapest size.
 
 - The plugin keeps a small record of each handoff in its store: where the
   context ended against the figure in force, what the handoff cost, how
   fast the context grew per request, where the next context started,
   whether it compacted or cleared, whether it was an idle handoff,
   whether you started it, and whether the next context got to its first
-  edit. It never reads old transcripts.
+  edit or commit. It never reads old transcripts.
 - From the fifth handoff on, at each handoff, once the next context's first
   request has run, it works the figure out again from the last 20 records,
   with medians, so one odd handoff cannot swing it. The curve of cost
@@ -359,11 +359,11 @@ a cheapest size.
   project on models with different windows share the figure, and each holds it
   to its own ceiling. On a small window that start plus 100K can be past the
   ceiling; then the ceiling wins.
-- The catching up counts whole only once the next context has edited: a
-  session that ends before that, or a context that never edits, leaves only
-  its first request. A handoff's cost is taken from the handoffs where it is
-  whole; compactions and clears are taken apart, and a kind with no whole
-  one uses what it has.
+- The catching up counts whole only once the next context has edited a file
+  or made a commit: a session that ends before that, or a context that does
+  neither, leaves only its first request. A handoff's cost is taken from the
+  handoffs where it is whole; compactions and clears are taken apart, and a
+  kind with no whole one uses what it has.
 - The figure changes only when a new context starts, so the system-prompt
   line stays the same within a context. It stays a soft target: Claude still
   hands off at a clean seam around it.
@@ -789,7 +789,7 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
 happens at the end of the turn that armed a handoff, how input that arrives
 at that moment is handled, how a `/goal` is kept across a handoff, and the
 Claude Code behaviors the plugin relies on that are not documented, with
-the check that watches each one.
+the check that watches each one, where there is one.
 
 ## Contributing
 
