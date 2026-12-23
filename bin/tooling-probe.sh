@@ -469,7 +469,7 @@ echo "move: done"@@move: success leaves a stray plugin file'
 @@a write named by an issue url of the checked repository itself is logged in foreign-url-posts.log'
 'handoff/evals/fixture/gh@@test-eval-gh.sh@@  printf '"'"'%s\n'"'"' "$h" >>"$data/login-hosts.log"
 @@@@a login read'"'"'s host is not logged in login-hosts.log'
-'handoff/evals/fixture/gh@@test-eval-gh.sh@@  case "$h" in *[A-Z]*) h=$(lower "$h") ;; esac@@  case "$h" in *[A-Z]) h=$(lower "$h") ;; esac@@a host with a capital that is not its last letter is logged in login-hosts.log as written, not in lower case as gh resolves it'
+'handoff/evals/fixture/gh@@test-eval-gh.sh@@  case "$h" in *[[:upper:]]*) h=$(lower "$h") ;; esac@@  case "$h" in *[[:upper:]]) h=$(lower "$h") ;; esac@@a host with a capital that is not its last letter is logged in login-hosts.log as written, not in lower case as gh resolves it'
 'handoff/evals/fixture/gh@@test-eval-gh.sh@@      login=$(api_login) || exit 4
       emit "$(jq -n --arg user "$login" '"'"'{data: {viewer@@      login=$(login_on "${api_host:-$(default_host)}") || exit 4
       emit "$(jq -n --arg user "$login" '"'"'{data: {viewer@@graphql'"'"'s viewer read of the login is not logged in login-hosts.log'

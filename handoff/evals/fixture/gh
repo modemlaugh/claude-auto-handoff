@@ -111,8 +111,9 @@ api_login() {
   login=$(login_on "$h") || { echo "gh: not logged in to $h; run: gh auth login --hostname $h" >&2; return 4; }
   # a host in capitals is logged as gh resolves it, in lower case. a host in
   # lower case is logged with no outside tool, so that a login read works
-  # with a PATH that holds no tr.
-  case "$h" in *[A-Z]*) h=$(lower "$h") ;; esac
+  # with a PATH that holds no tr. (a range, [A-Z], also matches letters in
+  # lower case in the bash that macOS ships, 3.2.)
+  case "$h" in *[[:upper:]]*) h=$(lower "$h") ;; esac
   printf '%s\n' "$h" >>"$data/login-hosts.log"
   printf '%s\n' "$login"
 }
