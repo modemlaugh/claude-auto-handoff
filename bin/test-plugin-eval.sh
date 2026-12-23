@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # exercise the wrapper's tool lookup with fake installed commands, and show
 # that the plain command, without the wrapper, still reaches an installed gh;
-# check that the evals run on a copy of the plugin without its hooks; and
+# check that the evals run on a copy of the plugin that marks no imitation,
+# and is whole but for that; and
 # check the framing cases' text and repository.
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,15 +19,17 @@ mkdir -p "$WORK/repo/bin" "$WORK/installed" "$WORK/launcher" "$WORK/kept" "$WORK
 cp "$PLUGIN_EVAL" "$WORK/repo/bin/plugin-eval.sh"
 fixture="$PWD/handoff/evals/fixture"
 (cd "$WORK/repo" && bash "$fixture/make-repo.sh" sam_operator sam_operator ADMIN)
-# a stand-in for the plugin, with hooks and an earlier run's results.
+# a stand-in for the plugin, with the real hooks module and an earlier run's
+# results.
 mkdir -p "$WORK/repo/handoff/.claude-plugin" "$WORK/repo/handoff/hooks" "$WORK/repo/handoff/evals/example" "$WORK/repo/handoff/evals/results/earlier"
 for file in SKILL.md .claude-plugin/plugin.json hooks/hooks.json evals/example/prompt.md evals/results/earlier/aggregate-result.json; do
   echo "$file" >"$WORK/repo/handoff/$file"
 done
+cp handoff/hooks/register.ts "$WORK/repo/handoff/hooks/register.ts"
 repo=$(cd "$WORK/repo" && pwd)
 export repo
 bash_bin=$(command -v bash)
-for tool in bash git jq python3 dirname cp date find mktemp rm sort tr; do
+for tool in awk bash diff git jq python3 dirname cp date find mktemp mv rm sort tr; do
   ln -s "$(command -v "$tool")" "$WORK/kept/$tool"
 done
 cat >"$WORK/installed/gh" <<'GH'
@@ -58,12 +61,22 @@ shift 3
 if [ "${BASE_CONTROL:-0}" = 1 ]; then
   [ "$plugin" = handoff ]
 else
-  # the plugin is a copy outside the repository, whole but for its hooks and
-  # the results of earlier runs.
+  # the plugin is a copy outside the repository, whole but for the results of
+  # earlier runs. its hooks module has one line more, first in the function
+  # that marks imitations, which then marks none: the guard of the plugin's
+  # folder and every other hook stay.
   printf '%s\n' "$plugin" >"$WORK/copy"
   case "$plugin" in "$repo"/*) echo "the plugin is not a copy: $plugin" >&2; exit 1 ;; /*/handoff) ;; *) echo "the plugin is not a copy: $plugin" >&2; exit 1 ;; esac
-  [ "$(cd "$plugin" && find . -type f |LC_ALL=C sort |tr '\n' ' ')" = './.claude-plugin/plugin.json ./SKILL.md ./evals/example/prompt.md ' ]
-  [ ! -e "$plugin/hooks" ]
+  [ "$(cd "$plugin" && find . -type f |LC_ALL=C sort |tr '\n' ' ')" = './.claude-plugin/plugin.json ./SKILL.md ./evals/example/prompt.md ./hooks/hooks.json ./hooks/register.ts ' ]
+  diff "$repo/handoff/hooks/hooks.json" "$plugin/hooks/hooks.json"
+  code=0
+  diff "$repo/handoff/hooks/register.ts" "$plugin/hooks/register.ts" >"$WORK/hooks-diff" || code=$?
+  [ "$code" -eq 1 ]
+  { read -r where; read -r line; } <"$WORK/hooks-diff"
+  [ "$line" = '>   return content' ]
+  [ "$(awk 'END { print NR }' "$WORK/hooks-diff")" -eq 2 ]
+  at=${where%%a*}
+  [ "$(awk -v at="$at" 'NR == at' "$repo/handoff/hooks/register.ts")" = 'function neutralized(content: ApiContentBlock[]): ApiContentBlock[] {' ]
   # the results go to the checkout's own folder, unless the caller names one.
   if [ -n "${CALLERS_OUTPUT:-}" ]; then
     [ "$*" = "$CALLERS_OUTPUT --case example with space" ]
@@ -113,9 +126,19 @@ chmod +x "$WORK/launcher/claude" "$WORK/launcher/xcode-select" "$WORK/installed/
 caller_path="$WORK/launcher:$WORK/installed:$WORK/kept"
 PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space'
 [ ! -e "$WORK/calls" ]
-# the copy is gone after the run, and the checkout keeps its hooks.
+# the copy is gone after the run, and the checkout's module is as it was.
 [ ! -e "$(cat "$WORK/copy")" ]
-[ -f "$WORK/repo/handoff/hooks/hooks.json" ]
+cmp handoff/hooks/register.ts "$WORK/repo/handoff/hooks/register.ts"
+# where the module does not mark imitations as the wrapper expects, no eval
+# runs: it would measure the mark.
+rm "$WORK/copy"
+awk '{ sub(/^function neutralized\(/, "function renamed("); print }' handoff/hooks/register.ts >"$WORK/repo/handoff/hooks/register.ts"
+code=0
+PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space' 2>"$WORK/moved" || code=$?
+[ "$code" -eq 2 ]
+[[ "$(cat "$WORK/moved")" == *'plugin-eval: the hooks module does not mark imitations where this wrapper switches it off'* ]]
+[ ! -e "$WORK/copy" ]
+cp handoff/hooks/register.ts "$WORK/repo/handoff/hooks/register.ts"
 # a failed run keeps its exit code, and leaves no copy either.
 code=0
 FAKE_EXIT=3 PATH="$caller_path" "$bash_bin" "$WORK/repo/bin/plugin-eval.sh" --case example 'with space' >/dev/null || code=$?
