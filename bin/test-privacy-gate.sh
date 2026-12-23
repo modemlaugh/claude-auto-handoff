@@ -2379,6 +2379,22 @@ plainsigned tag -s v20 -m "a release
 Secretproject" main || exit 1
 check "and so does a keyword that is a whole line of the message, outside the signature" 1 "the message of tag v20:2: holds a match of 'secretproject'" g push -q origin refs/tags/v20
 truth "  and the tag did not reach the remote" not_tag v20
+# only a signature is left out, and only where git reads one: at the very end
+# of the message. a block of another kind, and one with words after it, are
+# the message's own text.
+g tag -a v22 -m "a release
+-----BEGIN PRIVATE NOTES-----
+SecretProject
+-----END PRIVATE NOTES-----" main || exit 1
+check "and so does one inside a block of another kind that ends the message" 1 "the message of tag v22:3: holds a match of 'secretproject'" g push -q origin refs/tags/v22
+truth "  and the tag did not reach the remote" not_tag v22
+g tag -a v23 -m "a release
+-----BEGIN PGP SIGNATURE-----
+SecretProject
+-----END PGP SIGNATURE-----
+more of the message" main || exit 1
+check "and so does one inside a signature's armor with words after it" 1 "the message of tag v23:3: holds a match of 'secretproject'" g push -q origin refs/tags/v23
+truth "  and the tag did not reach the remote" not_tag v23
 # a repository whose objects are named by SHA-256 signs a commit in a header
 # named gpgsig-sha256; such a commit is made here by hand.
 # rawsigned <armor header line, or ""> <branch>: a new commit on main, with a

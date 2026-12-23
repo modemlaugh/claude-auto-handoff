@@ -536,9 +536,10 @@ def other_headers(commit):
             if name not in ('tree', 'parent', 'author', 'committer')]
 
 
-# the first line of an armored signature (OpenPGP, SSH, X.509), and a line of
-# its encoded payload: base64, or the checksum line that ends it.
-ARMOR = re.compile(r'-----BEGIN ([A-Z0-9 ]+)-----')
+# the first line of an armored signature, with the names git takes for one
+# (OpenPGP's two, X.509's and SSH's), and a line of its encoded payload:
+# base64, or the checksum line that ends it.
+ARMOR = re.compile(r'-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----')
 PAYLOAD = re.compile(r'[A-Za-z0-9+/]+={0,2}|=[A-Za-z0-9+/]{4}')
 
 
@@ -547,7 +548,9 @@ def unsigned(lines):
     end with blanked: each line between that signature's BEGIN line (the
     last one, as git finds a tag's signature) and its END line that holds
     base64 alone, or is its checksum. Every other line is kept: the armor
-    lines, an armor header (a comment), and all before the signature."""
+    lines, an armor header (a comment), and all before the signature. With
+    words after the END line, or a block of another kind, the lines end with
+    no signature, and all are kept."""
     begins = [i for i, line in enumerate(lines) if ARMOR.fullmatch(line)]
     if not begins:
         return lines
@@ -556,6 +559,8 @@ def unsigned(lines):
     if end not in lines[begin + 1:]:
         return lines
     stop = lines.index(end, begin + 1)
+    if any(line.strip() for line in lines[stop + 1:]):
+        return lines
     return ['' if begin < i < stop and PAYLOAD.fullmatch(line) else line for i, line in enumerate(lines)]
 
 

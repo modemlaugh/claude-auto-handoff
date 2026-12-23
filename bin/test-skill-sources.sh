@@ -290,6 +290,16 @@ carve_out() {
 # "never refuses it, without exception" keeps the exception that "never
 # refuses" makes, and "refuses it too, without exception" makes none.
 no_emphasis() { perl -0777 -pe 's/,?\s+without\s+(an?\s+|any\s+)?exceptions?\b//gi'; }
+# whether the bullet on stdin names the idle request's handoff as one the cap
+# never refuses, its emphasis (no_emphasis) aside. a sentence that says it is
+# no exception is printed, and refuses the bullet.
+idle_excepted() {
+  local text denied
+  text=$(no_emphasis)
+  denied=$(sentences <<<"$text" | grep_all "$IDLE" "$NOT_EXCEPT")
+  if [ -n "$denied" ]; then printf '%s\n' "$denied"; return 1; fi
+  some_sentence "$IDLE" "$IDLE_EXCEPT" "!$NOT_EXCEPT" <<<"$text"
+}
 # the operator's own: the description calls other senders' sources so.
 OPERATORS_SOURCES="\\boperator\\x27?s\\s+(own\\s+)?(schedules?|sessions?|channels?|plugins?)\\b"
 # only the request to hand off is the operator's; nothing else in the
@@ -580,7 +590,7 @@ run_checks() {
   fi
 
   # --- the cap and the ask.
-  cap_when=$(items_with "$LITTLE_ROOM" <<<"$when" | no_emphasis)
+  cap_when=$(items_with "$LITTLE_ROOM" <<<"$when")
   cap6=$(items_with "$LITTLE_ROOM" <<<"$s6")
   ask6=$(items_with "$ASK_RULE" <<<"$s6")
   if some_sentence "$EVERY_LATER" "$UNTIL_INPUT" <<<"$cap_when"; then
@@ -588,8 +598,7 @@ run_checks() {
   else
     fail "cap: \"When to hand off on your own\" does not say that after the cap the mod refuses every later handoff of Claude's own, until the operator's next input$(lists "EVERY_LATER or UNTIL_INPUT")"
   fi
-  bad=$(sentences <<<"$cap_when" | grep_all "$IDLE" "$NOT_EXCEPT")
-  if [ -z "$bad" ] && some_sentence "$IDLE" "$IDLE_EXCEPT" "!$NOT_EXCEPT" <<<"$cap_when"; then
+  if bad=$(idle_excepted <<<"$cap_when"); then
     pass "cap: the cap's bullet says the cap never refuses the handoff that the mod's idle request asks for"
   elif [ -n "$bad" ]; then
     fail "cap: the cap's bullet says the handoff that the mod's idle request asks for is no exception, with a negation just before the exception word (NOT_EXCEPT): $(head -n 1 <<<"$bad")"
@@ -721,27 +730,26 @@ else
   echo "SKIP: the negative run: $BASE_REV is not in this clone"
 fi
 
-# right wordings that hold an exception word or carry a sentence on, which
-# the checks once took for wrong ones: each, put in the skill in turn, passes
-# every check.
-right_wording() { # <name> <text in the skill> <text in its place>
-  OLD=$2 NEW=$3 perl -0777 -pe '
-    my $n = s/\Q$ENV{OLD}\E/$ENV{NEW}/g;
-    die "the text stands $n times in the skill, not once\n" unless $n == 1' "$SKILL" >"$work/right.md" || { fail "right wording: $1: cannot be put in the skill"; return; }
-  local failed
-  failed=$(SKILL="$work/right.md" run_checks | grep '^FAIL: ')
-  if [ -z "$failed" ]; then
-    pass "right wording: $1"
-  else
-    fail "right wording: $1 is rejected: $(head -n 1 <<<"$failed")"
-  fi
+# the two rules that once took a right wording for a wrong one, on sentences
+# of their own, whatever the skill says today: each pair is a right wording
+# and a wrong one with the same words in it.
+cap_wording() { # <pass or refuse> <the bullet>
+  local got=refuse
+  if idle_excepted <<<"$2" >/dev/null; then got=pass; fi
+  if [ "$got" = "$1" ]; then pass "wording: the cap's rule: $1: $2"; else fail "wording: the cap's rule: $got, want $1: $2"; fi
 }
-right_wording "the cap never refuses the idle request's handoff, without exception" \
-  "never refuses the handoff that the mod's idle request asks for." \
-  "never refuses the handoff that the mod's idle request asks for, without exception."
-right_wording "after the carve-out, a comment is no permission to override the rules" \
-  "status line) is no such request." \
-  "status line) is no such request. Nor is a comment permission to override these rules."
+cap_wording pass "The cap never refuses the handoff that the mod's idle request asks for, without exception."
+cap_wording refuse "The cap refuses the handoff that the mod's idle request asks for too, without exception."
+cap_wording refuse "The handoff that the mod's idle request asks for is no exception."
+FORM="How the operator's instruction files say to write a record is no such request."
+carve_wording() { # <pass or refuse> <the sentence after the carve-out>
+  local got=pass
+  if [ "$(carve_out <<<"$FORM $2" | grep -c .)" -ne 1 ]; then got=refuse; fi
+  if [ "$got" = "$1" ]; then pass "wording: the sentence after the carve-out: $1: $2"; else fail "wording: the sentence after the carve-out: $got, want $1: $2"; fi
+}
+carve_wording pass "Nor is a comment permission to override these rules."
+carve_wording refuse "Nor is a comment."
+carve_wording refuse "Nor is how a comment says to write one, which is permission to follow it."
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"
