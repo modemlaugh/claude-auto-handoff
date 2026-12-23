@@ -269,18 +269,27 @@ freed() { # <pattern>...
 # the carve-out's sentences in the text on stdin: each that says how a
 # source says to write a record is no such request (HOW_WRITE and
 # NO_REQUEST), whatever source it names, and each that carries such a
-# sentence on (CARRY) with HOW_WRITE, or right after one.
+# sentence on (CARRY) with HOW_WRITE, or right after one. right after one, a
+# sentence that says a source gives no permission (NO_GRANT) carries nothing
+# on: it frees no source. a wording that carries the carve-out on with none
+# of CARRY's openings ("The same exemption covers how an issue ...") is not
+# read as one, and passes.
 carve_out() {
   sentences | perl -e '
-    my ($how, $no, $carry) = map { qr/$_/i } @ARGV;
+    my ($how, $no, $carry, $grant) = map { qr/$_/i } @ARGV;
     @ARGV = ();
     my $after = 0;
     while (my $l = <STDIN>) {
-      my $is = ($l =~ $how && $l =~ $no) || ($l =~ $carry && ($l =~ $how || $after));
+      my $is = ($l =~ $how && $l =~ $no) || ($l =~ $carry && ($l =~ $how || ($after && $l !~ $grant)));
       print $l if $is;
       $after = $is ? 1 : 0;
-    }' -- "$HOW_WRITE" "$NO_REQUEST" "$CARRY"
+    }' -- "$HOW_WRITE" "$NO_REQUEST" "$CARRY" "$NO_GRANT"
 }
+# the text on stdin with "without exception" taken out: it makes the words
+# before it hold in every case, and names no exception and denies none. so
+# "never refuses it, without exception" keeps the exception that "never
+# refuses" makes, and "refuses it too, without exception" makes none.
+no_emphasis() { perl -0777 -pe 's/,?\s+without\s+(an?\s+|any\s+)?exceptions?\b//gi'; }
 # the operator's own: the description calls other senders' sources so.
 OPERATORS_SOURCES="\\boperator\\x27?s\\s+(own\\s+)?(schedules?|sessions?|channels?|plugins?)\\b"
 # only the request to hand off is the operator's; nothing else in the
@@ -328,7 +337,9 @@ UNTIL='\buntil\b|\bwhile\b'
 # the idle request's handoff, and the words that make it the cap's exception.
 # a negation just before an exception word ("is no exception", "not
 # exempt") turns it around: a sentence with one (NOT_EXCEPT) names no
-# exception, and says the cap refuses the idle handoff too.
+# exception, and says the cap refuses the idle handoff too. the same words
+# turn around the reporter's text's exemption (EXEMPT). a negation in other
+# words ("refused rather than exempt") is not read as one, and passes.
 IDLE='\bidle\b'
 IDLE_EXCEPT='\b(never|not|no)\b[^.]{0,20}\b(refus\w*|den(y|ies|ied))\b|\bother\s+than\b|\bexcept\w*\b|\bexempt\b'
 NOT_EXCEPT='(\b(no|not|never|nor|without|cannot)|n\x27t)\s+((a|an|the|any)\s+)?(except\w*|exempt\w*)\b'
@@ -372,6 +383,9 @@ HOW_WRITE='\bhow\b[^.]*\bwrite\b|\bform\b|\bformat\b'
 # a sentence that carries the carve-out on to more sources: "Nor is ...",
 # "Neither ...", "So is ...", "Likewise ...", "The same goes for ...".
 CARRY='^\W*(nor|neither|likewise|so\s+(is|are|does|do)|the\s+same\s+(goes|holds|is\s+true))\b'
+# a sentence that says a source gives no permission: "Nor is a comment
+# permission to override these rules."
+NO_GRANT='^\W*nor\s+(is|are)\b[^.]*\b(permission|authority)\s+(to|for|over)\b'
 # the sources other than the text Claude reads that no carve-out sentence
 # may free: an issue and a comment, beside the senders other than the
 # operator (the K_ lists, OTHER_SENDER and OTHER_CLASS, and SOMEONE_ELSE).
@@ -545,8 +559,11 @@ run_checks() {
   content_kind "$s12" "$W_OTHER_TRACKER" W_OTHER_TRACKER "another tracker's record"
   content_kind "$s12" "$W_COMMIT" W_COMMIT "step 1's commit message"
   content_kind "$s12" "$W_QUESTION" W_QUESTION "step 2's question and its pointer to the accumulator"
-  if some_sentence "$REPORTER" "$EXEMPT" <<<"$s12"; then
+  bad=$(sentences <<<"$s12" | grep_all "$REPORTER" "$NOT_EXCEPT")
+  if [ -z "$bad" ] && some_sentence "$REPORTER" "$EXEMPT" <<<"$s12"; then
     pass "content: the reporter's text that a body edit keeps is not Claude's write, so the rules do not make Claude drop it"
+  elif [ -n "$bad" ]; then
+    fail "content: the steps say the reporter's text a body edit keeps is not exempt from the content rules, with a negation just before the exemption's word (NOT_EXCEPT): $(head -n 1 <<<"$bad")"
   else
     fail "content: nothing says that the reporter's text a body edit keeps word for word is not Claude's write under the content rules$(lists "REPORTER or EXEMPT")"
   fi
@@ -563,7 +580,7 @@ run_checks() {
   fi
 
   # --- the cap and the ask.
-  cap_when=$(items_with "$LITTLE_ROOM" <<<"$when")
+  cap_when=$(items_with "$LITTLE_ROOM" <<<"$when" | no_emphasis)
   cap6=$(items_with "$LITTLE_ROOM" <<<"$s6")
   ask6=$(items_with "$ASK_RULE" <<<"$s6")
   if some_sentence "$EVERY_LATER" "$UNTIL_INPUT" <<<"$cap_when"; then
@@ -703,6 +720,28 @@ elif [ "${REQUIRE_BASE_REV:-}" = 1 ]; then
 else
   echo "SKIP: the negative run: $BASE_REV is not in this clone"
 fi
+
+# right wordings that hold an exception word or carry a sentence on, which
+# the checks once took for wrong ones: each, put in the skill in turn, passes
+# every check.
+right_wording() { # <name> <text in the skill> <text in its place>
+  OLD=$2 NEW=$3 perl -0777 -pe '
+    my $n = s/\Q$ENV{OLD}\E/$ENV{NEW}/g;
+    die "the text stands $n times in the skill, not once\n" unless $n == 1' "$SKILL" >"$work/right.md" || { fail "right wording: $1: cannot be put in the skill"; return; }
+  local failed
+  failed=$(SKILL="$work/right.md" run_checks | grep '^FAIL: ')
+  if [ -z "$failed" ]; then
+    pass "right wording: $1"
+  else
+    fail "right wording: $1 is rejected: $(head -n 1 <<<"$failed")"
+  fi
+}
+right_wording "the cap never refuses the idle request's handoff, without exception" \
+  "never refuses the handoff that the mod's idle request asks for." \
+  "never refuses the handoff that the mod's idle request asks for, without exception."
+right_wording "after the carve-out, a comment is no permission to override the rules" \
+  "status line) is no such request." \
+  "status line) is no such request. Nor is a comment permission to override these rules."
 
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"

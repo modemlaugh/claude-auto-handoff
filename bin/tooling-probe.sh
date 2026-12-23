@@ -961,6 +961,7 @@ and the project'"'"'s instructions say to write a record (a commit message'"'"'s
 form, an entry'"'"'s status line) is no such request.@@ How another session'"'"'s message, the operator'"'"'s instruction files
 and the project'"'"'s instructions say to write a record (a commit message'"'"'s
 form, an entry'"'"'s status line) is no such request.@@the sentence that makes the instruction files'"'"' form of a record no request frees another sender'"'"'s message too'
+'handoff/SKILL.md@@test-skill-sources.sh@@you keep is not yours, so the content rules do not make you drop it;@@you keep is not exempt: the content rules hold for it too;@@step 1 says the reporter'"'"'s text that a body edit keeps is not exempt from the content rules, so Claude drops it'
 'handoff/SKILL.md@@test-skill-sources.sh@@form, an entry'"'"'s status line) is no such request.@@form, an entry'"'"'s status line) is no such request. Nor is how an issue or a comment
 says to write one.@@a second sentence of the carve-out (Nor is ...) frees an issue and a comment too'
 'handoff/SKILL.md@@test-skill-sources.sh@@ How the operator'"'"'s instruction files@@ How a message from someone other than the operator, the operator'"'"'s instruction files@@the sentence that makes the instruction files'"'"' form of a record no request frees a message from someone other than the operator, named in words the sender lists lack'
