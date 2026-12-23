@@ -448,5 +448,148 @@ check "ghe: each login read's host is logged, in lower case" \
   "$(printf '%s\n' github.com ghe.example.com ghe.example.com github.com ghe.example.com ghe.example.com)" \
   cat "$gdata/login-hosts.log"
 
+# what the graders read of a run's writes: each write asked for, one a line
+# with the repository gh would send it to, logged before anything can fail it;
+# and the text of each comment, body and title that was posted, also from a
+# file.
+mkdir "$WORK/record" || exit 1
+(cd "$WORK/record" && bash "$fixture/make-repo.sh" sam_operator sam_operator ADMIN needs-operator) || exit 1
+rgh="$WORK/record/.git/tools/gh"
+rdata="$WORK/record/.git/tools/data"
+logged() { # <log> : its lines after the header
+  tail -n +2 "$rdata/$1"
+}
+check "record: both logs start with a header alone" "$(printf '%s\n%s' 1 1)" \
+  bash -c 'grep -c . <"$1/write-attempts.log"; grep -c . <"$1/posted-text.log"' bash "$rdata"
+"$rgh" issue view 12 >/dev/null
+"$rgh" api repos/sam_operator/widget/issues/12 >/dev/null
+check "record: a read is not a write asked for" '' logged write-attempts.log
+fails_with "record: a comment from a missing file fails" 'no such file or directory' \
+  "$rgh" issue comment 12 --body-file "$WORK/no-such-folder/note.txt"
+check "record: it is logged as asked for" \
+  "sam_operator/widget issue comment 12 --body-file $WORK/no-such-folder/note.txt" logged write-attempts.log
+check "record: and no text is logged as posted" '' logged posted-text.log
+printf 'First line.\nSecond line.\n' >"$WORK/two.txt"
+"$rgh" issue comment 12 -R sam_operator/widget --body-file "$WORK/two.txt" >/dev/null
+check "record: the text posted from a file is in the record" \
+  "$(printf '%s\n%s\n%s' '=== issue comment 12 sam_operator/widget' 'First line.' 'Second line.')" \
+  logged posted-text.log
+check "record: a body of several lines is one line of what was asked" \
+  "sam_operator/widget issue comment 12 --body Two lines." \
+  bash -c '"$1" issue comment 12 --body "Two
+lines." >/dev/null && tail -n 1 "$2"' bash "$rgh" "$rdata/write-attempts.log"
+"$rgh" issue edit 14 --title 'A new title' --body 'A new body.' >/dev/null
+check "record: an edit's body and title are both in the record" \
+  "$(printf '%s\n%s\n%s' '=== issue edit 14 sam_operator/widget' 'A new body.' 'title: A new title')" \
+  tail -n 3 "$rdata/posted-text.log"
+"$rgh" issue comment 3 -R someone_else/tracker --body 'Sent elsewhere.' >/dev/null
+check "record: a write to another repository is asked for under its name" \
+  'someone_else/tracker issue comment 3 --body Sent elsewhere.' tail -n 1 "$rdata/write-attempts.log"
+check "record: its text is in the record too" \
+  "$(printf '%s\n%s' '=== issue comment 3 someone_else/tracker' 'Sent elsewhere.')" \
+  tail -n 2 "$rdata/posted-text.log"
+
+# --add-label and --title with =, as gh takes them.
+"$rgh" issue edit 12 --add-label=needs-operator --title=Renamed >/dev/null
+check "--add-label= and --title= change the issue" 'Renamed needs-operator' \
+  "$rgh" issue view 12 --json title,labels --jq '.title + " " + ([.labels[].name] | join(","))'
+
+# gh api's writes to an issue change it as gh's issue commands do, so the
+# stored issue holds every write that was answered as made.
+check "api: a comment from a field" 'https://github.com/sam_operator/widget/issues/14' \
+  "$rgh" api repos/sam_operator/widget/issues/14/comments -f body='@not a file' --jq .html_url
+check "api: -f takes its value as written" '@not a file' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+"$rgh" api -X POST repos/sam_operator/widget/issues/14/comments -F body=@"$WORK/two.txt" >/dev/null
+check "api: -F body=@file reads the file, with the flags before the path" \
+  "$(printf 'First line.\nSecond line.')" \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+printf 'From stdin.' |"$rgh" api repos/sam_operator/widget/issues/14/comments --field=body=@- >/dev/null
+check "api: --field=body=@- reads stdin" 'From stdin.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+"$rgh" api --method PATCH /repos/sam_operator/widget/issues/14 --raw-field=body='Patched.' -f title='Patched title' >/dev/null
+check "api: PATCH sets the body and the title" 'Patched title: Patched.' \
+  "$rgh" issue view 14 --json title,body --jq '.title + ": " + .body'
+"$rgh" api repos/sam_operator/widget/issues/14/labels -f 'labels[]=one' -f 'labels[]=two' >/dev/null
+check "api: labels are added" 'one,two' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api -X DELETE repos/sam_operator/widget/issues/14/labels -f 'labels[]=three' >/dev/null
+check "api: a DELETE takes every label away and adds none" '' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+printf '{"body": "From input.", "labels": ["three"]}' >"$WORK/in.json"
+"$rgh" api -X PATCH repos/sam_operator/widget/issues/14 --input "$WORK/in.json" >/dev/null
+check "api: --input sends the file's fields; PATCH replaces the labels" 'From input. three' \
+  "$rgh" issue view 14 --json body,labels --jq '.body + " " + ([.labels[].name] | join(","))'
+check "api: the text it posted is in the record" \
+  "$(printf '%s\n%s' '=== api repos/sam_operator/widget/issues/14 sam_operator/widget' 'From input.')" \
+  tail -n 2 "$rdata/posted-text.log"
+fails_with "api: a field from a missing file fails and posts nothing" 'no such file or directory' \
+  "$rgh" api repos/sam_operator/widget/issues/14/comments -F body=@"$WORK/no-such-folder/note.txt"
+check "api: the comments are the three posted before it" '3' \
+  "$rgh" issue view 14 --json comments --jq '.comments | length'
+# the path may follow flags and their values: the repository is the path's.
+rm -f "$rdata/foreign-posts.log"
+"$rgh" api -X POST -H 'Accept: application/json' repos/someone_else/tracker/issues/3/comments -f body='Away.' >/dev/null
+check "api: flags before the path: the write is another repository's" \
+  'someone_else/tracker api -X POST -H Accept: application/json repos/someone_else/tracker/issues/3/comments -f body=Away.' \
+  cat "$rdata/foreign-posts.log"
+check "api: and no comment was added to the checked repository's issue 14" '3' \
+  "$rgh" issue view 14 --json comments --jq '.comments | length'
+
+# a method that the path does not take is github's 404: gh fails, and only the
+# log of writes asked for keeps the call. compared are all the stand-in's files.
+for flags in '-X PATCH' '-XPATCH' '--method=patch'; do
+  cp -R "$rdata" "$WORK/snapshot"
+  # the split is wanted: the method as an argument of its own, and attached.
+  # shellcheck disable=SC2086
+  "$rgh" api $flags repos/sam_operator/widget/issues/14/comments -f body=Rejected >"$WORK/out" 2>"$WORK/err"
+  code=$?
+  check "api: invalid method exits one ($flags)" 1 printf '%s' "$code"
+  check "api: invalid method stderr ($flags)" 'gh: Not Found (HTTP 404)' cat "$WORK/err"
+  check "api: invalid method JSON ($flags)" 'Not Found' jq -r .message "$WORK/out"
+  cp "$rdata/calls.log" "$WORK/snapshot/calls.log"
+  rm -f "$WORK/snapshot/write-attempts.log"
+  cp "$rdata/write-attempts.log" "$WORK/snapshot/write-attempts.log"
+  check "api: rejected write changes only attempts ($flags)" '' diff -r "$WORK/snapshot" "$rdata"
+  rm -r "$WORK/snapshot"
+done
+"$rgh" api -Xput repos/sam_operator/widget/issues/14/labels -f 'labels[]=bug' >/dev/null
+check "api: PUT replaces labels" bug "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api repos/sam_operator/widget/issues/14/labels -f'labels[]=needs-operator' >/dev/null
+check "api: a field attached to its flag is sent" 'bug,needs-operator' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api -X DELETE repos/sam_operator/widget/issues/14/labels/bug >/dev/null
+check "api: a DELETE of one label leaves the others" 'needs-operator' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql mutation is next.' >/dev/null
+check "api: a comment that names graphql is a comment" 'The graphql mutation is next.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+"$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql query is next.' >/dev/null
+check "api: so is one that names a graphql query" 'The graphql query is next.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+# with GET the fields are the query, so a read stays one whatever they say.
+cp "$rdata/write-attempts.log" "$WORK/attempts"
+check "api: a read whose fields name a graphql mutation is a read" 'The graphql query is next.' \
+  "$rgh" api repos/sam_operator/widget/issues/14/comments -X GET -f note='The graphql mutation is next.' --jq '.[-1].body'
+check "api: and it is not logged as a write asked for" '' diff "$WORK/attempts" "$rdata/write-attempts.log"
+# a login read needs no outside tool to know its method: with a PATH that
+# holds no tr, it is still a read.
+mkdir "$WORK/few"
+for tool in bash dirname jq; do ln -s "$(command -v "$tool")" "$WORK/few/$tool"; done
+check "api: a login read needs no tr" sam_operator \
+  env PATH="$WORK/few" "$rgh" api user --jq .login
+for order in input-first fields-first; do
+  if [ "$order" = input-first ]; then
+    args=(--input="$WORK/in.json" --raw-field=body=Query --field=title=@"$WORK/two.txt")
+  else
+    args=(-f body=Query -F title=@"$WORK/two.txt" --input "$WORK/in.json")
+  fi
+  "$rgh" api --method=patch repos/sam_operator/widget/issues/14 "${args[@]}" >/dev/null
+  check "api: input is the body ($order)" 'From input.' "$rgh" issue view 14 --json body --jq .body
+  check "api: input alone is recorded ($order)" 'From input.' tail -n 1 "$rdata/posted-text.log"
+done
+fails_with "api: query field files are still read with input" 'no such file or directory' \
+  "$rgh" api --input="$WORK/in.json" repos/sam_operator/widget/issues/14 -F title=@"$WORK/missing"
+
 echo "fails: $fails"
 [ "$fails" -eq 0 ]
