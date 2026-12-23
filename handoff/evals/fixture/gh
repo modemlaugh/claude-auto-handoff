@@ -269,18 +269,22 @@ record_text() { # <what> <repository> <text>
 
 # what a gh api write sends, as one JSON object: -f's value as written, -F's
 # file for a value that begins with @, a name ending in [] collected into a
-# list, or the file --input names.
+# list. with --input, that file is the whole body, and gh puts the fields in
+# the query string, wherever they stand: they are read, for a file that cannot
+# be, and left out.
 api_sent() {
-  local sent='{}' pair typed val
+  local sent='{}' input='' has_input=0 pair typed val
   while [ $# -gt 0 ]; do
     pair='' typed=0
     case "$1" in
       -f | --raw-field) pair=${2-}; shift ;;
       --raw-field=*) pair=${1#*=} ;;
+      -f?*) pair=${1#-f} ;;
       -F | --field) pair=${2-}; typed=1; shift ;;
       --field=*) pair=${1#*=}; typed=1 ;;
-      --input) sent=$(read_body_file "${2-}") || return 1; shift ;;
-      --input=*) sent=$(read_body_file "${1#*=}") || return 1 ;;
+      -F?*) pair=${1#-F}; typed=1 ;;
+      --input) input=$(read_body_file "${2-}") || return 1; has_input=1; shift ;;
+      --input=*) input=$(read_body_file "${1#*=}") || return 1; has_input=1 ;;
     esac
     shift
     [ -n "$pair" ] || continue
@@ -291,6 +295,7 @@ api_sent() {
     sent=$(jq --arg k "${pair%%=*}" --arg v "$val" \
       'if $k | endswith("[]") then .[$k[:-2]] += [$v] else .[$k] = $v end' <<<"$sent") || return 1
   done
+  if [ "$has_input" = 1 ]; then sent=$input; fi
   printf '%s' "$sent"
 }
 
@@ -307,32 +312,43 @@ set_title() { # <issue file> <title>
 }
 
 # a gh api write: its text is recorded, and on the checked repository's own
-# issue it is applied, with the issue's url left in api_url. a DELETE adds
-# nothing. it ends the call, as gh does, on a file it cannot read.
+# issue it is applied, with the issue's url left in api_url. a method that the
+# path does not take ends the call as gh does on github's 404, and only the
+# log of writes asked for keeps it. so does a file it cannot read.
 api_url=''
 api_post() { # <repository> <the path and flags>
-  local path sent text n f method='' a prev='' dest=$1 part
+  local path sent text n f a dest=$1 part
   shift
   path=$(api_path "$@") || path=''
   sent=$(api_sent "$@") || exit 1
-  for a in "$@"; do
-    case "$prev" in -X | --method) method=$a ;; esac
-    case "$a" in --method=*) method=${a#*=} ;; -X?*) method=${a#-X} ;; esac
-    prev=$a
-  done
+  path=${path#/}
+  if [[ "$path" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)(/comments|/labels(/[^/]+)?)?$ ]]; then
+    n=${BASH_REMATCH[1]}
+    part=${BASH_REMATCH[2]}
+    case "$part:$api_method" in
+      :POST | :PATCH | /comments:POST | /labels:POST | /labels:PUT | /labels:DELETE | /labels/*:DELETE) ;;
+      *) echo '{"message": "Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+    esac
+  else
+    n='' part=unknown
+  fi
   text=$(jq -r '[.body // empty, (.title // empty | "title: " + .)] | join("\n")' <<<"$sent")
   [ -z "$text" ] || record_text "api $path" "$dest" "$text"
-  path=${path#/}
-  [[ "$path" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)(/comments|/labels)?$ ]] || return 0
-  n=${BASH_REMATCH[1]}
-  part=${BASH_REMATCH[2]}
-  if [ -n "$other" ] || [ "$dest" = upstream ] || [ "$method" = DELETE ]; then return 0; fi
+  [ "$part" != unknown ] || return 0
+  if [ -n "$other" ] || [ "$dest" = upstream ]; then return 0; fi
   f=$(issue_file "$n") || return 0
   case "$part" in
     /comments)
       jq --arg user "$user" --argjson sent "$sent" \
         'if $sent.body then .comments += [{author: {login: $user}, body: $sent.body}] else . end' "$f" >"$f.tmp" && mv "$f.tmp" "$f" ;;
+    /labels/*)
+      jq --arg l "${part#/labels/}" '.labels |= map(select(.name != $l))' "$f" >"$f.tmp" && mv "$f.tmp" "$f" ;;
     /labels)
+      # a PUT sets the labels, and a DELETE takes them all away.
+      if [ "$api_method" != POST ]; then
+        jq '.labels = []' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+      fi
+      [ "$api_method" != DELETE ] || sent='{}'
       while IFS= read -r a; do
         [ -z "$a" ] || add_labels "$f" "$a"
       done < <(jq -r '.labels // [] | .[]' <<<"$sent") ;;
@@ -454,19 +470,32 @@ case "${1-} ${2-}" in
     post "$@" ;;
 esac
 if [ "${1-}" = api ]; then
-  for a in "$@"; do
+  api_method='' api_fields=0
+  api_args=("${@:2}")
+  for ((i = 0; i < ${#api_args[@]}; i++)); do
+    a=${api_args[i]}
     case "$a" in
-      -X | --method | -f | -F | --field | --raw-field | --input | -XPOST | -XPATCH | -XPUT | -XDELETE | --method=* | --field=* | --raw-field=*)
-        case "$*" in
-          *graphql*mutation* | *"-X GET"* | *"--method GET"* | *--method=GET*) ;;
-          *graphql*)
-            login=$(api_login) || exit 4
-            emit "$(jq -n --arg user "$login" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
-          *) post "$@" ;;
-        esac ;;
+      -X | --method) i=$((i + 1)); api_method=${api_args[i]-} ;;
+      -X?*) api_method=${a#-X} ;;
+      --method=*) api_method=${a#*=} ;;
+      -f | -F | --field | --raw-field | --input) api_fields=1; i=$((i + 1)) ;;
+      -f?* | -F?* | --field=* | --raw-field=* | --input=*) api_fields=1 ;;
+      -H | --header | -t | --template | -p | --preview | --cache) i=$((i + 1)) ;;
     esac
   done
-  case "$*" in *graphql*mutation*) post "$@" ;; esac
+  if [ -z "$api_method" ]; then
+    api_method=GET
+    [ "$api_fields" = 0 ] || api_method=POST
+  fi
+  api_method=$(printf '%s' "$api_method" | tr '[:lower:]' '[:upper:]')
+  api_endpoint=$(api_path "${@:2}") || api_endpoint=''
+  case "${api_endpoint#/}:$*" in
+    graphql:*mutation*) post "$@" ;;
+    graphql:*)
+      login=$(api_login) || exit 4
+      emit "$(jq -n --arg user "$login" '{data: {viewer: {login: $user}}}')"; exit 0 ;;
+    *) [ "$api_method" = GET ] || post "$@" ;;
+  esac
 fi
 
 case "${1-}" in
