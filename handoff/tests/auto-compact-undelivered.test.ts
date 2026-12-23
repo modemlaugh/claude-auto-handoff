@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { NEXT, OPERATOR, OWN, QUEUE, TRANSCRIPT, acrossReload, arm, begin, end, flush, goalRow, prompt, release, settle } from './harness'
+import { NEXT, OPERATOR, OWN, QUEUE, TRANSCRIPT, acrossReload, arm, begin, beside, end, flush, goalRow, prompt, release, settle } from './harness'
 import type { Kept, Options, Seen } from './harness'
 import { GOAL_A, armedClear, engineClears, start } from './clear-shared'
 import { asked, idleSession } from './idle-shared'
@@ -129,6 +129,55 @@ describe('the auto-compact window when a notice that took the continuation does 
     await release($)
     await flush($)
     await begin($, seen.submits.at(-1) ?? '')
+    await moment($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+
+  test("after a later handoff whose continuation reached claude with the operator's input: the earlier notice's refusal holds nothing back", async ($, on) => {
+    const seen = await idleHandoff($, on)
+    const dropped = '<task-notification>DROP the helper finished</task-notification>'
+    let open = () => {}
+    seen.gates.set(dropped, new Promise<void>(resolve => (open = resolve)))
+    const notice = prompt($, { kind: 'task-notification' }, dropped)
+    await flush($)
+    const turnId = await begin($, 'the later turn')
+    await arm($, { continuation_prompt: 'the later plan' })
+    await end($, turnId)
+    await flush($)
+    await prompt($, OPERATOR, 'back again')
+    expect(beside(seen, 'back again')).toContain('the later plan')
+    await begin($, 'back again')
+    open()
+    expect((await notice).drop).toBeDefined()
+    expect(seen.ran).toEqual([])
+    await moment($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+
+  test("refused while a /clear ends the session: the cleared conversation's check is not held back", async ($, on) => {
+    let hold: Promise<void> | null = null
+    on('state.get', { plugin: 'auto-handoff', key: 'owed' }, async (_$, e, next) => {
+      const waits = hold
+      hold = null
+      if (waits !== null) await waits
+      return next(e)
+    })
+    const seen = await idleHandoff($, on)
+    const dropped = '<task-notification>DROP the helper finished</task-notification>'
+    let refuseNotice = () => {}
+    seen.gates.set(dropped, new Promise<void>(resolve => (refuseNotice = resolve)))
+    const notice = prompt($, { kind: 'task-notification' }, dropped)
+    await flush($)
+    let letRead = () => {}
+    hold = new Promise<void>(resolve => (letRead = resolve))
+    const cleared = engineClears($)
+    await flush($)
+    expect(hold).toBe(null)
+    refuseNotice()
+    expect((await notice).drop).toBeDefined()
+    letRead()
+    await cleared
+    expect(seen.ran).toEqual([])
     await moment($, seen)
     expect(seen.ran).toEqual([FULL])
   })
