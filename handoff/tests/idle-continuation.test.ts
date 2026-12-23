@@ -6,7 +6,9 @@
 // awake and the operator is still away, so the plugin sends the continuation
 // as a prompt of its own, as a crossing does. with no input at all, nothing is
 // sent. whatever the order of input and send, the continuation reaches claude
-// once.
+// once. the one exception: where input that is not the operator's had it
+// beside it, and the turn it started ended in an error or a refusal, it is
+// sent once more.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 import type { On, PromptOrigin } from 'claude-code'
@@ -240,6 +242,55 @@ describe('after an idle handoff, the end of a turn that other input started', ()
       expect(deliveries(seen)).toBe(1)
     })
   }
+
+  // the notice's turn had the continuation beside it, and failed: nobody is
+  // there to start the next one.
+  for (const reason of ['error', 'refusal'] as const) {
+    test(`after an idle handoff, a notice's turn that took the continuation and ends in ${reason} is followed by it`, async ($, on) => {
+      const seen = await idleHandoff($, on)
+      await prompt($, TASK, NOTICE)
+      const turnId = await begin($, NOTICE)
+      expect(ownPrompts(seen)).toEqual([])
+      await end($, turnId, reason)
+      await flush($)
+      await drain(seen)
+      expect(ownPrompts(seen)).toEqual([CONTINUATION])
+      expect(seen.rows.at(-1)).toBe(CONTINUATION)
+    })
+  }
+
+  for (const reason of ['answer', 'aborted'] as const) {
+    test(`after an idle handoff, a notice's turn that took the continuation and ends as ${reason} is followed by nothing`, async ($, on) => {
+      const seen = await idleHandoff($, on)
+      await prompt($, TASK, NOTICE)
+      await end($, await begin($, NOTICE), reason)
+      await flush($)
+      await end($, await otherTurn($, seen, TASK, SECOND), 'error')
+      await flush($)
+      await drain(seen)
+      expect(ownPrompts(seen)).toEqual([])
+    })
+  }
+
+  test("after an idle handoff, the failed turn's send is the only one: a turn that starts ahead of it, and its own failed turn, send no other copy", { plugins: [COPIES] }, async ($, on) => {
+    const seen = await idleHandoff($, on)
+    await prompt($, TASK, NOTICE)
+    const turnId = await begin($, NOTICE)
+    await copies($, 'hold')
+    await end($, turnId, 'error')
+    await flush($)
+    expect(sent(seen)).toBe(1)
+    // the copy waits in the queue; a second notice's turn starts first.
+    await end($, await otherTurn($, seen, TASK, SECOND))
+    await flush($)
+    await copies($, 'release')
+    await flush($)
+    await end($, await begin($, CONTINUATION), 'error')
+    await flush($)
+    await drain(seen)
+    expect(sent(seen)).toBe(1)
+    expect(ownPrompts(seen)).toEqual([CONTINUATION])
+  })
 
   // the decision makes no exception for how that turn ended: an answer, an
   // error, a refusal, or the operator's Esc.

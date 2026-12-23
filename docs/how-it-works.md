@@ -192,6 +192,23 @@ The module handles both orders:
   2.1.312 to 2.1.355 where such input came first: each time the prompt hook
   ran after the compaction had begun, and what it added stood beside that
   input.
+- A turn that had the continuation beside input other than the operator's can
+  end in an API error or a safety refusal. Nothing would follow it, and a
+  session with nobody at the keyboard would stop there, so the module then
+  sends the continuation on its own, as after an idle handoff's turn that ran
+  without it (from the turn-end hook; with a prompt on its way, left to that
+  prompt), after an ordinary handoff or an idle one. A turn that ended with an
+  answer, or that the operator stopped, sends nothing, and so does a turn that
+  armed a handoff of its own, which crosses or asks for a rewrite as any armed
+  turn does. It is once for each handoff: the record keeps that it was sent
+  again, so a second failed turn gets nothing more. To know the turn, the
+  record of a continuation that such a prompt took notes the first main turn
+  that started after the module's prompt hook passed that prompt: the engine
+  can start a prompt's turn before the hooks beneath the module's return (see
+  "Who asked"), or only after. Where that turn failed before they returned, the
+  continuation is sent once they do. The record is kept for that turn's end also
+  when the module's queued copy comes up as a spare first, and a reload of
+  the module keeps the note.
 - The row of the operator's other input carries it as an added text block: a prompt the
   prompt hook saw before the compaction was done, a prompt typed over a
   running turn that waits in the queue until that turn ends, or a prompt
@@ -232,13 +249,14 @@ The module handles both orders:
   reached that path: by Claude Code's declarations, an input row's store
   resolves once the row is kept, so the path is there for a failure of the
   engine's own store, which they do not describe.
-- The continuation reaches Claude once, whatever the order of the module's
-  own copy and other input. The copy holds the continuation from the point
-  past which the module can no longer drop it: a copy sent from inside a
-  hook (the crossing's, the clear's, the idle handoff's later send) from
-  the module's prompt hook on, before the hooks beneath, where a slow
-  settings hook can keep it; a copy sent from a timer or after a hook
-  returned, which skips the module's own prompt hook, from its submit on,
+- But for that second send after a failed turn, the continuation reaches
+  Claude once, whatever the order of the module's own copy and other input.
+  The copy holds the continuation from the point past which the module can
+  no longer drop it: a copy sent from inside a hook (the crossing's, the
+  clear's, the send at a turn's end) from the module's prompt hook on, before
+  the hooks beneath, where a slow settings hook can keep it; a copy sent from
+  a timer or after a hook returned, which skips the module's own prompt hook,
+  from its submit on,
   while it may wait in the queue behind a running turn. A prompt or a row
   that comes meanwhile carries nothing. A copy that does not enter gives
   the continuation back, and the resends go on; the turn the copy starts
@@ -407,8 +425,10 @@ turn ends, however it ended (an answer, an error, a refusal, or the
 operator's Esc), the module sends the
 continuation as a crossing does, from the turn-end hook, as a prompt of its
 own; with a prompt on its way it leaves it to that prompt, as the crossing
-does. A turn that armed a handoff of its own crosses instead. Where input
-that is not the operator's holds the continuation at such a turn's end and
+does. A turn that armed a handoff of its own crosses instead. The same send
+follows a turn that had the continuation beside input that is not the
+operator's and then failed (see "Input that arrives at the crossing"). Where
+input that is not the operator's holds the continuation at such a turn's end and
 then does not enter (a hook beneath refuses it, or it fails on its way), the
 module sends the continuation then, from a timer. Input that did not enter
 starts nothing by itself: with no such turn's end, the continuation waits

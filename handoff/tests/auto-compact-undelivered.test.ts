@@ -183,6 +183,22 @@ describe('the auto-compact window when a notice that took the continuation does 
   })
 })
 
+// the continuation is owed again once the turn that took it failed, so it has
+// not reached claude: no correction runs ahead of its new turn.
+describe('the auto-compact window when the turn that took the continuation fails', () => {
+  test("after an idle handoff, a notice's turn that ends in an error: nothing runs until the continuation's own turn", async ($, on) => {
+    const seen = await idleHandoff($, on)
+    await prompt($, { kind: 'task-notification' }, NOTICE)
+    await end($, await noticed($), 'error')
+    await soon($, seen)
+    await moment($, seen)
+    expect(seen.ran).toEqual([])
+    await begin($, seen.submits.at(-1) ?? '')
+    await moment($, seen)
+    expect(seen.ran).toEqual([FULL])
+  })
+})
+
 // a handoff clears under a /goal, and the mod set the goal again: the cleared
 // conversation has its continuation beside it, and no turn has started. gives
 // back what the clear's start hands the model.
