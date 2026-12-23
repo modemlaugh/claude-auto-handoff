@@ -1180,7 +1180,9 @@ watch_run() {
 # and B (the backup folder this run made, or empty). closed_stdout=1: the
 # script's stdout is closed, so it cannot write there. a /bin/sh writes its
 # process id to fd 9 (the pipe to watch_run), then becomes the script, which
-# holds fd 9 open until it ends.
+# holds fd 9 open until it ends. that shell closes the stdout, after env: the
+# env of Ubuntu 26.04 (uutils, written in Rust) opens /dev/null in place of a
+# closed stdout as it starts, and the script would then write there unseen.
 run_switch() {
   local envs=() args=() t0 t1 d name stamp made=0 st
   pending_check
@@ -1199,7 +1201,7 @@ run_switch() {
   if [ "$closed_stdout" = 1 ]; then
     : >"$C/stdout.$n"
     env -u CLAUDE_CONFIG_DIR LC_ALL="$ORDER_LOCALE" LANG="$ORDER_LOCALE" LC_COLLATE="$ORDER_LOCALE" HOME="$H" STUB_STATE="$S" STUB_CP="$REAL_CP" STUB_JQ="$REAL_JQ" PATH="$WORK/stub:$PATH" \
-      ${envs[@]+"${envs[@]}"} /bin/sh -c 'echo "$$" >&9 && exec "$@"' sh "$ENGINE" "$SWITCH" ${args[@]+"${args[@]}"} 9>&1 >&- 2>"$C/stderr.$n" | watch_run
+      ${envs[@]+"${envs[@]}"} /bin/sh -c 'echo "$$" >&9 && exec "$@" >&-' sh "$ENGINE" "$SWITCH" ${args[@]+"${args[@]}"} 9>&1 2>"$C/stderr.$n" | watch_run
     st=("${PIPESTATUS[@]}")
   else
     env -u CLAUDE_CONFIG_DIR LC_ALL="$ORDER_LOCALE" LANG="$ORDER_LOCALE" LC_COLLATE="$ORDER_LOCALE" HOME="$H" STUB_STATE="$S" STUB_CP="$REAL_CP" STUB_JQ="$REAL_JQ" PATH="$WORK/stub:$PATH" \

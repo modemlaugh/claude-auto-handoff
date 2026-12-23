@@ -285,7 +285,7 @@ describe('the prices auto uses', () => {
   test('a dated snapshot ships with the mod: auto prices with no fetch', async ($, on) => {
     const seen = await session($, on, { store: seeded(SEEDED) })
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     expect(seen.fetches).toEqual([])
     expect(await metrics($)).toContain('Prices: list prices from the snapshot the mod ships, dated 2026-12-21.')
   })
@@ -372,7 +372,7 @@ describe('the prices auto uses', () => {
     expect(notes[0]?.startsWith(`could not refresh the model prices: ${UNREACHABLE}`)).toBe(true)
     expect(notes[0]?.endsWith('. /auto-handoff metrics says which prices the mod keeps.')).toBe(true)
     await liveHandoff($, seen)
-    expect(stored(seen).figure).toBe(200_000)
+    expect(stored(seen).figure).toBe(245_000)
     // a refresh that works clears the failure.
     seen.page = { status: 200, text: PAGE }
     await metrics($, 'metrics refresh')
@@ -737,13 +737,13 @@ describe('the prices auto uses', () => {
     const kept = seen.store.get('prices') as { models: unknown; source: string; at: number }
     expect([kept.models, kept.source, kept.at]).toEqual([{ 'claude-opus-5-5': PAGE_OPUS }, 'page', PAGE_AT])
     await liveHandoff($, seen)
-    // a cache read at 0.1 of an input token: the 2% edge lands at 220K, under
-    // the floor's limit, so the figure is 196K (the snapshot's prices give 200K).
-    expect(stored(seen).figure).toBe(196_000)
+    // a cache read at 0.1 of an input token puts the edge at 220K;
+    // the snapshot's prices give 245K.
+    expect(stored(seen).figure).toBe(220_000)
     const text = await metrics($)
     expect(text).toContain("Prices: list prices from Anthropic's pricing page, read 2026-12-24.")
     expect(text).toContain('claude-opus-5-5: output 5, cache write 1.25 (the 5-minute rate), cache read 0.1')
-    expect(text).toContain('    220K    175K   +2.00%      154  <- the 2% edge')
+    expect(text).toContain('    220K   +2.00%      154  <- the 2% edge')
   })
 
   test('the 30 days count from the last read of the page, not from the snapshot', async ($, on) => {

@@ -2366,6 +2366,35 @@ on wordtagside && put handoff/wts.txt "fine" && commit "a side change" && signed
 check "and so does a keyword that is a whole line of that tag's message, outside its signature" 1 "holds a match of 'secretproject'" push
 truth "  as a hit in that header" grep -qF "the mergetag header of commit" "$WORK/out"
 truth "  and the push did not reach the remote" not_on_remote wordmerge
+# a signed tag that is itself pushed carries its signature at the end of its
+# message, and the same holds there: the scan leaves out the payload alone.
+plainsigned tag -s v21 -m "a release" main && rm -f "$WORK/reader-last" || exit 1
+check "a pushed tag whose signature's payload holds a keyword's letters passes" 0 "" g push -q origin refs/tags/v21
+truth "  and it reached the remote" git -C "$remote" cat-file -e refs/tags/v21
+truth "  and the reader read the signature whole" grep -qF "vZc1SecretProjectQ8mWb" "$WORK/reader-last"
+SIGN_COMMENT="for secretproject" signed tag -s v19 -m "a release" main || exit 1
+check "but a keyword in the comment line of a pushed tag's signature refuses the push" 1 "the message of tag v19:3: holds a match of 'secretproject'" g push -q origin refs/tags/v19
+truth "  and the tag did not reach the remote" not_tag v19
+plainsigned tag -s v20 -m "a release
+Secretproject" main || exit 1
+check "and so does a keyword that is a whole line of the message, outside the signature" 1 "the message of tag v20:2: holds a match of 'secretproject'" g push -q origin refs/tags/v20
+truth "  and the tag did not reach the remote" not_tag v20
+# only a signature is left out, and only where git reads one: at the very end
+# of the message. a block of another kind, and one with words after it, are
+# the message's own text.
+g tag -a v22 -m "a release
+-----BEGIN PRIVATE NOTES-----
+SecretProject
+-----END PRIVATE NOTES-----" main || exit 1
+check "and so does one inside a block of another kind that ends the message" 1 "the message of tag v22:3: holds a match of 'secretproject'" g push -q origin refs/tags/v22
+truth "  and the tag did not reach the remote" not_tag v22
+g tag -a v23 -m "a release
+-----BEGIN PGP SIGNATURE-----
+SecretProject
+-----END PGP SIGNATURE-----
+more of the message" main || exit 1
+check "and so does one inside a signature's armor with words after it" 1 "the message of tag v23:3: holds a match of 'secretproject'" g push -q origin refs/tags/v23
+truth "  and the tag did not reach the remote" not_tag v23
 # a repository whose objects are named by SHA-256 signs a commit in a header
 # named gpgsig-sha256; such a commit is made here by hand.
 # rawsigned <armor header line, or ""> <branch>: a new commit on main, with a

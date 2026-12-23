@@ -204,9 +204,7 @@ jobs:
   check:
     needs: which
     if: needs.which.outputs.action == 'check'
-    # the move script suite has a known closed-stdout failure on Ubuntu 26.04;
-    # use the same image as the tooling probe until that failure is fixed.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       step: ${{ steps.failed-step.outputs.step }}

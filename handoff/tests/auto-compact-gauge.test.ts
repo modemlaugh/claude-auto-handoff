@@ -64,9 +64,10 @@ async function says($: Engine, args: string): Promise<string> {
   return String((await command($, args)).text)
 }
 
-// the five recorded handoffs from which the calibration works out 343K where
-// no ceiling clips it: four of them landed 100K under their figure.
-const CALIBRATED = seeded([...SEEDED, liveRecord(500_000)].map((one, i) => (i < 4 ? { ...one, figure: one.landing + 100_000 } : one)))
+// five recorded handoffs from which the calibration works out 313K where no
+// ceiling clips it: their growth is doubled, so that both smaller sizes'
+// ceilings (260K and 195K) are under it.
+const CALIBRATED = seeded([...SEEDED, liveRecord(500_000)].map(one => ({ ...one, growth: (one.growth ?? 0) * 2 })))
 
 // each text: what it says at 400K, at 300K and at the full window, and how a
 // session shows it.
@@ -147,9 +148,9 @@ const TEXTS: Text[] = [
   },
   {
     what: 'the metrics, whose figure the ceiling clips',
-    small: 'The 2% edge less the gap comes to 343K, past the ceiling, 65% of the window (260K), so the figure is 260K.',
-    smaller: 'The 2% edge less the gap comes to 343K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
-    full: 'Auto sets the figure at the 2% edge less the gap: 343K.',
+    small: 'The 2% edge comes to 313K, past the ceiling, 65% of the window (260K), so the figure is 260K.',
+    smaller: 'The 2% edge comes to 313K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
+    full: 'Auto sets the figure at the 2% edge: 313K.',
     options: { store: CALIBRATED },
     read: $ => says($, 'metrics'),
   },
@@ -193,14 +194,11 @@ describe('the size the context is counted against', () => {
   })
 
   // the handoff's own calculation, from its record and four before it, comes
-  // to 205K: past 195K, the ceiling of 300K, and under 650K, the window's. the
+  // to 245K: past 195K, the ceiling of 300K, and under 650K, the window's. the
   // figure before it was 250K, past that ceiling too, so the figure here has
   // not changed, and the status names no time of a change.
   test("a figure that a handoff works out: the smaller size's ceiling clips it, before and after", async ($, on) => {
-    // the four ran under a 410K figure: with 400K the edge less the gap would
-    // be 195K, the ceiling itself, and nothing would be clipped.
-    const records = SEEDED.map(one => ({ ...one, figure: 410_000 }))
-    const seen = await opened($, on, { raw: 300_000, source: 'env' }, { store: { [CALIBRATION]: { records, figure: 250_000, changedAt: null } } })
+    const seen = await opened($, on, { raw: 300_000, source: 'env' }, { store: { [CALIBRATION]: { records: SEEDED, figure: 250_000, changedAt: null } } })
     await soon($, seen)
     await liveHandoff($, seen)
     expect(stored(seen).records).toHaveLength(5)
@@ -208,7 +206,7 @@ describe('the size the context is counted against', () => {
     expect(status).toContain("The context target is auto: 195K tokens, calibrated from this project's handoffs.")
     expect(status).not.toContain('It last changed on')
     expect(await says($, 'metrics')).toContain(
-      'The 2% edge less the gap comes to 205K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
+      'The 2% edge comes to 245K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
     )
   })
 })

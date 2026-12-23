@@ -71,14 +71,11 @@ jobs:
           if os.environ["FULL"] == "true":
               modes.append("full-suite")
           # the tooling probe: how many shards each mode splits its cases
-          # into, and the runner (ubuntu-24.04, or macos-latest).
+          # into, and the runner (ubuntu-latest, or macos-latest).
           probe_counts = {"everyday": 4, "full-suite": 24}
           if os.environ["PROBE_EVENT"] != "pull_request":
               probe_counts["everyday"] = probe_counts["full-suite"]
-          # on Ubuntu 26.04 the move script does not stop when its standard
-          # output is closed, so its suite fails one case. keep the probe on
-          # Ubuntu 24.04 until that is fixed.
-          probe_runner = "ubuntu-24.04"
+          probe_runner = "ubuntu-latest"
           probe_matrix = [
               {"mode": mode, "shard": shard, "of": probe_counts[mode],
                "minutes": 350 if mode == "full-suite" or os.environ["PROBE_EVENT"] != "pull_request" else 60}

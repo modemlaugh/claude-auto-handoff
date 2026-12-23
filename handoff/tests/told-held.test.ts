@@ -50,9 +50,18 @@ const UNTIL_INPUT = /\buntil\b[^.]{0,60}\boperator\b/i
 // cap): a sentence that names it with none of them says the cap refuses it too. a negation just
 // before an exception word ("is no exception", "not exempt") turns it
 // around, so a sentence with one (NOT_EXCEPT) names no exception either.
+// "without exception" makes the words before it hold in every case, and
+// neither names an exception nor denies one, so it is taken out first
+// (EMPHASIS). a negation in other words ("refused rather than exempt") is
+// not read as one, and passes.
 const IDLE = /\bidle\b/i
 const IDLE_EXCEPT = /\b(never|not|no)\b[^.]{0,20}\b(refus\w*|den(y|ies|ied))\b|\bother\s+than\b|\bexcept\w*\b|\bexempt\b/i
 const NOT_EXCEPT = /(\b(no|not|never|nor|without|cannot)|n\x27t)\s+((a|an|the|any)\s+)?(except\w*|exempt\w*)\b/i
+const EMPHASIS = /,?\s+without\s+(an?\s+|any\s+)?exceptions?\b/gi
+function exceptsIdle(sentence: string): boolean {
+  const said = sentence.replace(EMPHASIS, '')
+  return IDLE.test(said) && IDLE_EXCEPT.test(said) && !NOT_EXCEPT.test(said)
+}
 
 // a plugin beneath the permission system's query that denies the handoff
 // tool, as a settings rule on it does; the context tool stays allowed. its
@@ -109,6 +118,17 @@ describe("the context tool under a permission rule that asks", () => {
 })
 
 describe("the cap's texts and the idle request's handoff", () => {
+  test("the check on them reads which sentences make the idle request's handoff an exception", () => {
+    const said = {
+      'It refuses each handoff, other than one its idle request asks for, until the operator speaks.': true,
+      'It never refuses the handoff that its idle request asks for, without exception.': true,
+      'It refuses each handoff, and the one its idle request asks for is no exception.': false,
+      'It refuses each handoff, the one its idle request asks for not exempt.': false,
+      'It refuses each handoff, the one its idle request asks for too, without any exception.': false,
+    }
+    expect(Object.fromEntries(Object.keys(said).map(one => [one, exceptsIdle(one)]))).toEqual(said)
+  })
+
   test("past the cap, the line, the note, the refusal and the context tool name the idle request's handoff, which the cap never refuses, where they say the cap refuses claude's own", { timeoutMs: LONG_LIMIT }, async ($, on) => {
     const seen = await session($, on)
     for (let round = 0; round < 3; round++) await compactRound($, seen)
@@ -121,7 +141,7 @@ describe("the cap's texts and the idle request's handoff", () => {
     for (const [where, text] of [['the line', line], ['the context tool', answer], ['the refusal', refusal], ['the note', first]] as const) {
       const said = sentences(text).filter(one => CAP_REFUSES.test(one) && UNTIL_INPUT.test(one))
       expect({ where, said: said.length > 0 }).toEqual({ where, said: true })
-      expect({ where, without: said.filter(one => !(IDLE.test(one) && IDLE_EXCEPT.test(one) && !NOT_EXCEPT.test(one))) }).toEqual({ where, without: [] })
+      expect({ where, without: said.filter(one => !exceptsIdle(one)) }).toEqual({ where, without: [] })
     }
   })
 })

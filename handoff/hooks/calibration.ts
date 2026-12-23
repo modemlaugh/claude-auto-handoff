@@ -22,14 +22,14 @@ import {
 // a + b·(floor + landing)/2 + cost·growth/(landing − floor), cheapest at
 // floor + √(2·cost·growth/b). the figure is the left edge of the curve's flat
 // bottom (the smallest landing within 2% of the cheapest: a smaller context
-// there costs nothing the model can measure) less the median gap between the
-// figure in force and where handoffs land, so that handoffs land there (an
-// idle handoff, and the operator's own, are left out of the gap: the figure
-// did not lead them). it
-// engages at 5 records, uses the last 20 with medians so that one odd handoff
-// cannot swing it, and moves only at a context's start, so the line keeps
-// the prompt cache. a handoff's cost is taken from whole recoveries, those a
-// first edit ended: one still unfinished is only a part of one. tokens
+// there costs nothing the model can measure). handoffs land past the figure,
+// and nothing is taken off it for that: over 491 handoffs that claude
+// started, a lower figure did not make them land lower, so a figure that
+// took the distance off went down each time toward its lowest limit. it
+// engages at 5 records, uses the last 20 with medians so that one odd
+// handoff cannot swing it, and moves only at a context's start, so the line
+// keeps the prompt cache. a handoff's cost is taken from whole recoveries,
+// those a first edit ended: one still unfinished is only a part of one. tokens
 // are weighed per model against one input token of that model: list prices,
 // a cache write at the lifetime Claude Code asks for (weightsOf), and on a
 // subscription a cache read at the plan's own weight. quality is not in the
@@ -44,11 +44,6 @@ const TOLERANCE = 0.02
 // 10,000 requests of work make.
 const TABLE_STEP = 50_000
 const PER_REQUESTS = 10_000
-// why the landing gap leaves an idle handoff out, and the operator's own,
-// as metrics says it.
-const IDLE_WHY = 'an idle handoff lands where the context stood when the session went idle'
-const OPERATOR_WHY = "the operator's own /handoff lands where the operator chose"
-const FAR_WHY = 'a handoff that landed more than 100K under the figure in force was not led by it'
 // why the handoff cost leaves a record out, as metrics says it.
 const UNFINISHED_WHY = 'a recovery is whole at the first edit or commit'
 // the prices, in the plugin's store for every project, and the page they
@@ -604,12 +599,6 @@ function leftEdge(model: CostModel, x: number): number {
   return model.floor + (k - Math.sqrt(k * k - 2 * model.b * model.cost * model.growth)) / model.b
 }
 
-// claude's own handoff that landed more than the floor margin under the
-// figure in force: the figure did not lead it (calibrate).
-function isFarUnder(one: HandoffRecord): boolean {
-  return !one.isIdle && !one.isOperators && one.landing < one.figure - FLOOR_MARGIN
-}
-
 function median(values: number[]): number | null {
   const sorted = [...values].sort((x, y) => x - y)
   if (sorted.length === 0) return null
@@ -620,15 +609,10 @@ function median(values: number[]): number | null {
 
 type Calibrated = {
   model: CostModel
-  gap: number
-  // how many of the last 20 the gap is taken over: those neither idle nor
-  // the operator's, nor landed more than 100K under the figure.
-  led: number
   // how many records' unfinished recoveries the handoff cost leaves out.
   unfinished: number
   best: number
   edge: number
-  raw: number
   // the figure on this window: `kept` held to its ceiling.
   figure: number
   // the figure the store keeps, held to the floor limit alone: the ceiling
@@ -644,11 +628,11 @@ type Calibrated = {
 // records, or inputs that give no cheapest point. per shape, the floor of
 // its latest handoff and the median of what its handoffs with a whole
 // recovery cost (of the unfinished ones where it has none), the two
-// mixed by how often the project uses each; growth, the landing gap and the
-// base cost per request as medians; the carrying price from the tokens of
-// context the records read. the figure is the 2% edge less the gap,
-// rounded to 1K, then held to the limits: never under the latest floor plus
-// 100K (so never under 100K either), never past the ceiling. on a small
+// mixed by how often the project uses each; growth and the base cost per
+// request as medians; the carrying price from the tokens of context the
+// records read. the figure is the 2% edge, rounded to 1K, then held to the
+// limits: never under the latest floor plus 100K (so never under 100K
+// either), never past the ceiling. on a small
 // window the floor limit can be past the ceiling: the ceiling wins. the
 // store keeps the figure before the ceiling (`kept`), which is the window's.
 export function calibrate(
@@ -704,31 +688,14 @@ export function calibrate(
   // floor itself; a damaged store's growth can make the edge no number.
   const edge = leftEdge(model, TOLERANCE)
   if (!(model.cost > 0) || !(growth > 0) || !Number.isFinite(edge)) return { held: 'the records give no cheapest point' }
-  // the gap is taken over the handoffs the figure led to: an idle handoff
-  // lands where the context stood when the session went idle, and the
-  // operator's own where the operator chose. one of the operator's that
-  // landed under the figure would raise it, and the next, measured against
-  // the higher figure, raise it again, toward the ceiling. claude's own can
-  // do the same, at an early seam or told to by text it read: one that
-  // landed more than 100K under the figure was not led by it (the floor
-  // margin, so a handoff near the figure still counts). with 10 such of the
-  // last 20 at 150K under a 400K figure, a gap over all of them takes the
-  // figure to 356K, and with 11 to 500K, where 210K is right (an API key's
-  // prices). with none led among the last 20, no gap is subtracted.
-  const led = last.filter(one => !one.isIdle && !one.isOperators && !isFarUnder(one))
-  const gap = median(led.map(one => one.landing - one.figure)) ?? 0
-  const raw = edge - gap
   const lower = (last.filter(one => one.floor !== null).at(-1)?.floor ?? 0) + FLOOR_MARGIN
   const upper = ceilingTokens(window)
-  const kept = Math.max(lower, Math.round(raw / 1000) * 1000)
+  const kept = Math.max(lower, Math.round(edge / 1000) * 1000)
   return {
     model,
-    gap,
-    led: led.length,
     unfinished: shapes.reduce((sum, one) => sum + one.left, 0),
     best: cheapest(model),
     edge,
-    raw,
     figure: Math.min(upper, kept),
     kept,
     lower,
@@ -824,17 +791,23 @@ export async function metricsText($: EngineInterface): Promise<string> {
 // the inputs, the table from the floor to the window with the 2% edge and
 // the cheapest marked, and the figure auto sets.
 function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
-  const { model, gap } = result
-  // the handoffs the gap leaves out, each kind with its count and why.
+  const { model } = result
+  // where claude's own handoffs landed against the figure in force: a fact
+  // that moves nothing. an idle handoff lands where the context stood when
+  // the session went idle, and the operator's where the operator chose, so
+  // both are left out, each kind with its count.
   const idle = last.filter(one => one.isIdle).length
   const operators = last.filter(one => !one.isIdle && one.isOperators).length
-  const far = last.filter(isFarUnder).length
-  const whys = [...(idle > 0 ? [IDLE_WHY] : []), ...(operators > 0 ? [OPERATOR_WHY] : []), ...(far > 0 ? [FAR_WHY] : [])]
+  const own = last.filter(one => !one.isIdle && !one.isOperators)
+  const gap = median(own.map(one => one.landing - one.figure)) ?? 0
   const leftOut = [
-    ...(idle > 0 ? [`${idle} idle: ${IDLE_WHY}`] : []),
-    ...(operators > 0 ? [`${operators} of the operator's: ${OPERATOR_WHY}`] : []),
-    ...(far > 0 ? [`${far} that landed far under it: ${FAR_WHY}`] : []),
+    ...(idle > 0 ? [`${idle} idle`] : []),
+    ...(operators > 0 ? [`${operators} of the operator's`] : []),
   ]
+  const landingFact = (own.length === 0
+    ? `landing none: none of the ${last.length} handoffs was Claude's own`
+    : `landing ${gap >= 0 ? '+' : ''}${kilo(gap)}: the median of how far past the figure in force Claude's own handoffs landed, over ${own.length} of the ${last.length} handoffs`) +
+    `${leftOut.length > 0 ? ` (${leftOut.join(' and ')} left out)` : ''}; it does not move the figure`
   const tally = (['compact', 'clear'] as const)
     .map(shape => [shape, last.filter(one => one.shape === shape).length] as const)
     .filter(([, n]) => n > 0)
@@ -842,7 +815,7 @@ function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
     .join(', ')
   const best = costAt(model, result.best)
   const row = (landing: number, mark: string) =>
-    `${kilo(landing).padStart(8)}${kilo(landing - gap).padStart(8)}` +
+    `${kilo(landing).padStart(8)}` +
     `${`+${(Math.max(0, costAt(model, landing) / best - 1) * 100).toFixed(2)}%`.padStart(9)}` +
     `${String(Math.round((PER_REQUESTS * model.growth) / (landing - model.floor))).padStart(9)}${mark}`
   const rows: [number, string][] = [
@@ -850,34 +823,30 @@ function costTable(result: Calibrated, last: HandoffRecord[]): string[] {
     [result.best, '  <- the cheapest'],
   ]
   for (let landing = (Math.floor(model.floor / TABLE_STEP) + 1) * TABLE_STEP; landing <= result.window; landing += TABLE_STEP) rows.push([landing, ''])
-  const rounded = Math.round(result.raw / 1000) * 1000
+  const rounded = Math.round(result.edge / 1000) * 1000
   return [
     `Handoffs recorded: ${last.length} (${tally}); the figure uses the last ${CALIBRATE_LAST}.`,
     'Inputs (sizes in tokens; costs in weighted tokens, at the weights below):',
     `floor ${kilo(model.floor)}: the latest floor of each shape, mixed by count (${result.shapes.map(one => `${one.shape} ${kilo(one.floor)}`).join(', ')})`,
-    result.led === 0
-      ? `landing gap none: none of the ${last.length} handoffs was led by the figure (${whys.join('; ')}), so no gap is subtracted`
-      : `landing gap ${gap >= 0 ? '+' : ''}${kilo(gap)}: the median of how far past the figure in force a handoff landed, ` +
-        `over ${result.led} of the ${last.length} handoffs` +
-        `${leftOut.length > 0 ? `, leaving out ${leftOut.join(', and ')}, not past the figure` : ''}`,
     `handoff cost ${amount(model.cost)}: the median of prep, summary and recovery, mixed by count` +
       `${result.unfinished > 0 ? `, leaving out ${result.unfinished} unfinished: ${UNFINISHED_WHY}` : ''}`,
     `growth ${amount(model.growth)} tokens per request: the median`,
     `carrying price ${model.b.toFixed(3)}: what reading one token of context costs, per request`,
     `base cost ${amount(model.a)} per request: the median of what a request costs besides reading its context`,
     'Cost per request by where a handoff lands, against the cheapest:',
-    `${'lands'.padStart(8)}${'figure'.padStart(8)}${'cost'.padStart(9)} handoffs per 10,000 requests`,
+    `${'lands'.padStart(8)}${'cost'.padStart(9)} handoffs per 10,000 requests`,
     ...rows.sort((x, y) => x[0] - y[0]).map(([landing, mark]) => row(landing, mark)),
     result.figure > rounded
-      ? `The ${TOLERANCE * 100}% edge less the gap comes to ${kilo(result.raw)}, under the latest floor plus ${kilo(FLOOR_MARGIN)} ` +
+      ? `The ${TOLERANCE * 100}% edge comes to ${kilo(result.edge)}, under the latest floor plus ${kilo(FLOOR_MARGIN)} ` +
         `(${kilo(result.lower)})` +
         // a floor limit past the ceiling: the ceiling sets the figure.
         `${result.figure < result.lower ? `, which is past the ceiling, ${CEILING_PERCENT}% of the window (${kilo(result.upper)})` : ''}` +
         `, so the figure is ${kilo(result.figure)}.`
       : result.figure < rounded
-        ? `The ${TOLERANCE * 100}% edge less the gap comes to ${kilo(result.raw)}, past the ceiling, ${CEILING_PERCENT}% of the window ` +
+        ? `The ${TOLERANCE * 100}% edge comes to ${kilo(result.edge)}, past the ceiling, ${CEILING_PERCENT}% of the window ` +
           `(${kilo(result.upper)}), so the figure is ${kilo(result.figure)}.`
-        : `Auto sets the figure at the ${TOLERANCE * 100}% edge less the gap: ${kilo(result.figure)}.`,
+        : `Auto sets the figure at the ${TOLERANCE * 100}% edge: ${kilo(result.figure)}.`,
     `Each shape's cheapest landing: ${result.shapes.map(one => `${one.shape} ${kilo(one.best)}`).join(', ')}.`,
+    landingFact,
   ]
 }
