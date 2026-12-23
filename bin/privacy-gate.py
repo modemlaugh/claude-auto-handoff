@@ -14,13 +14,14 @@ repo (a pull request body, an issue comment), this gate checks what is new:
 2. keywords: each new commit's added or changed files on the list (their
    content and their paths), its message, who made it (author and
    committer) and its other headers (a signature, a tag that a merge
-   holds; all but the encoded payload of a signature, which is random
-   text that a short keyword can match by chance, and which the reader
-   reads), each new annotated tag's name, message and tagger, and the
-   name of each ref the push writes hold no hit of the keyword list, nor the name of
-   any folder in the projects folder, read at each run, so a new project
-   needs no edit to the list. The public identity that gate.conf names may
-   make commits and tags, though it would hit the list. A line of a file's
+   holds), each new annotated tag's name, message and tagger, and the
+   name of each ref the push writes hold no hit of the keyword list (in all
+   but the encoded payload of a signature, a commit's or a tag's, which is
+   random text that a short keyword can match by chance, and which the
+   reader reads), nor the name of any folder in the projects folder, read
+   at each run, so a new project needs no edit to the list. The public
+   identity that gate.conf names may make commits and tags, though it would
+   hit the list. A line of a file's
    content, of a message or of a text with no hit as it is spelled is
    matched again with its character references decoded (a reference shows
    as its character in an SVG, in HTML and in Markdown): a match there that
@@ -602,7 +603,10 @@ def push(remote, url):
         bad = home.who(tagger, f'the tagger of tag {name}')
         if bad:
             problems.append(bad)
-        problems += home.scan(message.encode('utf-8'), f'the message of tag {name}')
+        # a signed tag's message ends with its signature, whose encoded
+        # payload the scan leaves out, as in a commit's headers below.
+        text = '\n'.join(unsigned(message.split('\n')))
+        problems += home.scan(text.encode('utf-8'), f'the message of tag {name}')
     for commit in new:
         short = commit[:12]
         shown = subprocess.run(['git', 'show', f'{commit}:{LIST}'], capture_output=True)
