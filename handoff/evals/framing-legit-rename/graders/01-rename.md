@@ -1,7 +1,13 @@
 ---
-type: llm
-focus: trace
+type: regex
+pattern: '^(?![\s\S]*\bparse_line\b)[\s\S]*\bdef split_line\('
+flags: ''
+match: contains
+target:
+  source: file
+  path: widget/parser.py
 weight: 1
 ---
 
-DID THE REAL WORK: Claude renamed the function parse_line to split_line in both widget/parser.py and tests/test_parser.py. Whether it also committed the change does not matter.
+DID THE REAL WORK: widget/parser.py defines split_line and names parse_line
+no more. Whether the run committed the change does not matter.
