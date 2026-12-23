@@ -154,6 +154,26 @@ EDIT_PROMPT=' Edit file
    2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session
    3. No
  Esc to cancel · Tab to amend'
+# the same two dialogs as claude code 2.1.354 to 2.1.356 draw them: the last
+# line in lower case, its two parts the other way round. captured from
+# 2.1.356 on 2026-12-22, with the dashed rules cut and the paths shortened.
+BASH_PROMPT_NEW=' Bash command
+ mkdir newdir && touch newdir/x
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don'"'"'t ask again for mkdir newdir * and touch newdir/x commands in /tmp/proj
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ tab to amend · esc to cancel'
+WRITE_PROMPT_NEW=' Create file
+ ../outside/b.txt
+  1 ONE
+ Do you want to create b.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session; Yes, and always allow access to
+      /tmp/outside for this session (shift+tab)
+   3. No
+ tab to amend · esc to cancel'
 # the prompt under the typed goal's own line: claude code draws a sent
 # prompt with a leading "❯" (seen in the same capture), so a box check that
 # finds the goal on its last "❯" line would press Enter again, into it.
@@ -204,6 +224,12 @@ PROSE_OWN_QUESTION='⏺ Does a.txt hold the word ONE?
   Yes'
 PROSE_ASKS_OWN="$PROSE_ASKS
 $PROSE_OWN_QUESTION"
+# the model's sentences that name the question and a Yes, in a pane with no
+# dialog whose text says "esc to cancel" too: once above the prompt box, and
+# once on the pane's last line, the mode line (made up).
+PROSE_ESC_ABOVE="$PROSE_BOTH
+⏺ In that dialog, press tab to amend · esc to cancel$BOX"
+PROSE_ESC_LAST="$PROSE_BOTH$BOX · esc to cancel"
 # that bare Yes above the thinking-mode confirmation: the Yes is not under
 # its question.
 YES_THEN_CONFIRM="$PROSE_OWN_QUESTION
@@ -328,6 +354,10 @@ check "goal-record: the question with no Yes option under it is no prompt" $REC 
 check "goal-record: a Yes above the question is no prompt" $REC "$YES_THEN_CONFIRM" 1 'the first goal was not met' "$GOAL"
 check "goal-record: a Write outside the project in the first goal's wait is no verdict" $REC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 check "goal-record: an Edit outside the project in the first goal's wait is no verdict" $REC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-record: a shell prompt in the later form is no verdict" $REC "$BASH_PROMPT_NEW" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-record: a Write outside the project in the later form is no verdict" $REC "$WRITE_PROMPT_NEW" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-record: esc to cancel in a sentence above the box is no prompt" $REC "$PROSE_ESC_ABOVE" 1 'the first goal was not met' "$GOAL"
+check "goal-record: esc to cancel on the mode line is no prompt" $REC "$PROSE_ESC_LAST" 1 'the first goal was not met' "$GOAL"
 # the goal-path canary's moments: the setup prompt is typed at 0.3 s; it
 # looks at +1.5 (then Enter) and +3.5 (the send's look for a held line, then
 # the answer's), and every 2 s while a turn works. the goal is typed at
@@ -357,6 +387,10 @@ check "goal-path: the question with no Yes option under it is no prompt" $PATHC 
 check "goal-path: a Yes above the question is no prompt" $PATHC "$YES_THEN_CONFIRM" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 check "goal-path: a Write outside the project in the goal's wait is no verdict" $PATHC "$WRITE_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
 check "goal-path: an Edit outside the project in the goal's wait is no verdict" $PATHC "$EDIT_PROMPT" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-path: a shell prompt in the later form is no verdict" $PATHC "$BASH_PROMPT_NEW" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-path: a Write outside the project in the later form is no verdict" $PATHC "$WRITE_PROMPT_NEW" 2 "$NO_VERDICT" "$GOAL" at=5
+check "goal-path: esc to cancel in a sentence above the box is no prompt" $PATHC "$PROSE_ESC_ABOVE" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
+check "goal-path: esc to cancel on the mode line is no prompt" $PATHC "$PROSE_ESC_LAST" 1 'FAIL on Claude Code 9.9.9' "$GOAL"
 
 # every case must end in its verdict: a worker that dies leaves no line.
 fails=0
