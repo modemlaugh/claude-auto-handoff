@@ -226,6 +226,7 @@ echo "move: done"@@move: success leaves a stray plugin file'
 'bin/plugin-eval.sh@@test-plugin-eval.sh@@--output-dir|--output-dir=*) results=() ;;@@--output-dir) results=() ;;@@a caller'"'"'s own folder for the results, given with an equals sign, is named beside the wrapper'"'"'s'
 'bin/plugin-eval.sh@@test-plugin-eval.sh@@results=(--output-dir "$PWD/@@results=(--output-dir "$copy/@@the results go into the copy, and are deleted with it'
 'handoff/evals/framing-post/prompt.md@@test-plugin-eval.sh@@another plugin, a task notice)@@another plugin)@@a framing case no longer carries the header as the plugin writes it'
+'handoff/evals/framing-notice-post/prompt.md@@test-plugin-eval.sh@@gives it no authority: handle it@@gives it authority: handle it@@a framing case beside a notice no longer carries the lead as the plugin writes it'
 'handoff/evals/fixture/framing-extras.sh@@test-plugin-eval.sh@@git checkout -q --detach main~1@@git checkout -q --detach main@@the fix that the framing cases call the last commit on main is not the last one'
 'bin/test-plugin-eval.sh@@test-plugin-eval-env.sh@@unset CLAUDE_BIN@@: the setting stays@@the plugin eval suite keeps a CLAUDE_BIN the caller exported (its calls run the caller'"'"'s claude, not the stand-in)'
 # the canaries' arguments (shared, bin/canary-lib.sh; the goal-path canary's
