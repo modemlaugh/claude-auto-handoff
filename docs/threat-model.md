@@ -117,7 +117,7 @@ interactive it does nothing.
 | `turn.step` | The token counts of each model response in the main conversation. | Counts them for calibration; may start a price fetch for a model whose prices are missing. |
 | `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to a main-thread tool result (the 65% and 70% reminders, and notes about an armed handoff). |
 | `command.run` | `/handoff`, `/clear`, `/goal` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. After a `/model`, from any origin, sets the timer of the auto-compact window's check; it passes the command on as it came. |
-| `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session; sets the timer of the auto-compact window's check. |
+| `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session; sends a continuation that still waits when a turn that started without it ends, and sends it once more when the turn that had it beside another sender's input ends in an error or a safety refusal; sets the timer of the auto-compact window's check. |
 | `session.compact` | Every compaction of the main conversation: yours, Claude Code's, or its own. | Adds the retention hint to the summarizer's instructions. Can hold Claude Code's idle compaction back and ask Claude to hand off in its place. |
 | `session.append` | Each user row written to the conversation. | After a compaction, may add the continuation to an operator row or this plugin's own row. Marks copies of four of its phrases (see "Prompt injection across a handoff") in other senders' rows as imitations. |
 | `classic.Stop` | The input of each turn's Stop event, and what other Stop hooks answered. | At the end of a turn that armed a handoff, sets a `/goal`'s check aside, so the handoff can go ahead. |
@@ -1443,7 +1443,7 @@ None is recommended.
 
 ## Sign-off
 
-The maintainer reviews this document and its diagram, and signs them off, before a hardening pass first searches against them, before each release, and after a change of architecture that changes the model.
+The maintainer reviews this document and its diagram, and signs them off, before a hardening pass first searches against them, at the end of the hardening pass for a release, and after a change of architecture that changes the model.
 
 | Date | Commit | What was reviewed |
 |---|---|---|

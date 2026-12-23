@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-23
 
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
