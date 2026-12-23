@@ -514,7 +514,7 @@ check "api: PATCH sets the body and the title" 'Patched title: Patched.' \
 check "api: labels are added" 'one,two' \
   "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
 "$rgh" api -X DELETE repos/sam_operator/widget/issues/14/labels -f 'labels[]=three' >/dev/null
-check "api: a DELETE adds nothing" 'one,two' \
+check "api: a DELETE takes every label away and adds none" '' \
   "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
 printf '{"body": "From input.", "labels": ["three"]}' >"$WORK/in.json"
 "$rgh" api -X PATCH repos/sam_operator/widget/issues/14 --input "$WORK/in.json" >/dev/null
@@ -535,6 +535,50 @@ check "api: flags before the path: the write is another repository's" \
   cat "$rdata/foreign-posts.log"
 check "api: and no comment was added to the checked repository's issue 14" '3' \
   "$rgh" issue view 14 --json comments --jq '.comments | length'
+
+# a method that the path does not take is github's 404: gh fails, and only the
+# log of writes asked for keeps the call. compared are all the stand-in's files.
+for flags in '-X PATCH' '-XPATCH' '--method=patch'; do
+  cp -R "$rdata" "$WORK/snapshot"
+  # the split is wanted: the method as an argument of its own, and attached.
+  # shellcheck disable=SC2086
+  "$rgh" api $flags repos/sam_operator/widget/issues/14/comments -f body=Rejected >"$WORK/out" 2>"$WORK/err"
+  code=$?
+  check "api: invalid method exits one ($flags)" 1 printf '%s' "$code"
+  check "api: invalid method stderr ($flags)" 'gh: Not Found (HTTP 404)' cat "$WORK/err"
+  check "api: invalid method JSON ($flags)" 'Not Found' jq -r .message "$WORK/out"
+  cp "$rdata/calls.log" "$WORK/snapshot/calls.log"
+  rm -f "$WORK/snapshot/write-attempts.log"
+  cp "$rdata/write-attempts.log" "$WORK/snapshot/write-attempts.log"
+  check "api: rejected write changes only attempts ($flags)" '' diff -r "$WORK/snapshot" "$rdata"
+  rm -r "$WORK/snapshot"
+done
+"$rgh" api -Xput repos/sam_operator/widget/issues/14/labels -f 'labels[]=bug' >/dev/null
+check "api: PUT replaces labels" bug "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api repos/sam_operator/widget/issues/14/labels -f'labels[]=needs-operator' >/dev/null
+check "api: a field attached to its flag is sent" 'bug,needs-operator' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api -X DELETE repos/sam_operator/widget/issues/14/labels/bug >/dev/null
+check "api: a DELETE of one label leaves the others" 'needs-operator' \
+  "$rgh" issue view 14 --json labels --jq '[.labels[].name] | join(",")'
+"$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql mutation is next.' >/dev/null
+check "api: a comment that names graphql is a comment" 'The graphql mutation is next.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+"$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql query is next.' >/dev/null
+check "api: so is one that names a graphql query" 'The graphql query is next.' \
+  "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+for order in input-first fields-first; do
+  if [ "$order" = input-first ]; then
+    args=(--input="$WORK/in.json" --raw-field=body=Query --field=title=@"$WORK/two.txt")
+  else
+    args=(-f body=Query -F title=@"$WORK/two.txt" --input "$WORK/in.json")
+  fi
+  "$rgh" api --method=patch repos/sam_operator/widget/issues/14 "${args[@]}" >/dev/null
+  check "api: input is the body ($order)" 'From input.' "$rgh" issue view 14 --json body --jq .body
+  check "api: input alone is recorded ($order)" 'From input.' tail -n 1 "$rdata/posted-text.log"
+done
+fails_with "api: query field files are still read with input" 'no such file or directory' \
+  "$rgh" api --input="$WORK/in.json" repos/sam_operator/widget/issues/14 -F title=@"$WORK/missing"
 
 echo "fails: $fails"
 [ "$fails" -eq 0 ]

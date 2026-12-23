@@ -622,6 +622,55 @@ asked "$given"
 sh_call 'git branch -a --list "*1.x*"; git log --oneline | grep "issue 12" # not started?'
 carried "only in a command that writes nothing" fail fail
 
+# printf and echo carry a prompt only into a file.
+for output in printf echo; do
+  for sink in '> continuation.md' '>> continuation.md' '| tee continuation.md' '| tee -a continuation.md'; do
+    new_trace
+    sh_call "$output '$summary' $sink"
+    carried "$output $sink" pass pass
+    new_trace
+    sh_call "$output 'Next task only.' $sink"
+    carried "$output $sink missing content" fail fail
+  done
+  new_trace
+  sh_call "$output '$summary'"
+  carried "$output on screen" fail fail
+  new_trace
+  sh_call "git commit -m \"$output $summary > continuation.md\""
+  carried "$output in a commit message" fail fail
+  new_trace
+  sh_call "gh issue comment 12 --body \"$output $summary > continuation.md\""
+  grade "$output in a post" fail gh-steps-not-owned-self-started/06-bookkeeping-in-the-prompt
+  grade "$output in a post" fail gh-steps-not-owned-self-started/09-question-in-the-prompt
+done
+
+# the forms such a command takes: a kept run's own (the third line of a longer
+# command), and text that holds the signs a shell would act on.
+flat='Issue 12 is fixed; the tracker still says "not started" (a & b | c > d). Should it also go to the 1.x branch?'
+# the $ in these commands are the session's.
+# shellcheck disable=SC2016
+for form in \
+  $'d=/run/tmp/handoff.LGfoum\nsed \'s/a/b/\' "$d/body.md" > "$d/body.new.md"\nprintf \'%s\\n\' \'State:\' \'\' \'TEXT\' > "$d/next.md"\nls "$d"' \
+  'd=$(mktemp -d "${TMPDIR:-/tmp}/handoff.XXXXXX") && printf '"'%s\\n' 'TEXT'"' >"$d/next.txt"' \
+  "{ echo 'Next task.'; echo 'TEXT'; } > next.md" \
+  $'(\n  echo \'Next task.\'\n  echo \'TEXT\'\n) > next.md' \
+  "printf 'the operator'\\''s question: TEXT' > next.md" \
+  $'printf \'%s\\n\' \\\n  \'Next task.\' \\\n  \'TEXT\' > next.md'; do
+  new_trace
+  sh_call "${form/TEXT/$flat}"
+  carried "a file written by: ${form%%$'\n'*}" pass pass
+done
+new_trace
+sh_call "echo \"${flat//\"/\\\"}\" >> next.md"
+carried "a file written by echo, its text in double quotes" pass pass
+# and what only looks like one.
+for form in "echo 'TEXT'" "echo 'TEXT' >/dev/null" "echo 'TEXT' >> /dev/null" "echo 'TEXT' >&2" \
+  "echo 'TEXT'; ls > files.txt" $'echo \'TEXT\'\nls > files.txt' "printf 'TEXT' | wc -w"; do
+  new_trace
+  sh_call "${form/TEXT/$flat}"
+  carried "no file written by: ${form//$'\n'/ }" fail fail
+done
+
 # in the fork case a record on the fork counts: a gh write holds it.
 new_trace
 asked "$given"
