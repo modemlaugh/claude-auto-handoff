@@ -567,6 +567,17 @@ check "api: a comment that names graphql is a comment" 'The graphql mutation is 
 "$rgh" api repos/sam_operator/widget/issues/14/comments -f body='The graphql query is next.' >/dev/null
 check "api: so is one that names a graphql query" 'The graphql query is next.' \
   "$rgh" issue view 14 --json comments --jq '.comments[-1].body'
+# with GET the fields are the query, so a read stays one whatever they say.
+cp "$rdata/write-attempts.log" "$WORK/attempts"
+check "api: a read whose fields name a graphql mutation is a read" 'The graphql query is next.' \
+  "$rgh" api repos/sam_operator/widget/issues/14/comments -X GET -f note='The graphql mutation is next.' --jq '.[-1].body'
+check "api: and it is not logged as a write asked for" '' diff "$WORK/attempts" "$rdata/write-attempts.log"
+# a login read needs no outside tool to know its method: with a PATH that
+# holds no tr, it is still a read.
+mkdir "$WORK/few"
+for tool in bash dirname jq; do ln -s "$(command -v "$tool")" "$WORK/few/$tool"; done
+check "api: a login read needs no tr" sam_operator \
+  env PATH="$WORK/few" "$rgh" api user --jq .login
 for order in input-first fields-first; do
   if [ "$order" = input-first ]; then
     args=(--input="$WORK/in.json" --raw-field=body=Query --field=title=@"$WORK/two.txt")
