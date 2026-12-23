@@ -336,12 +336,11 @@ a cheapest size.
   within 2% of the cheapest: a smaller context costs nothing more there and
   keeps Claude's context lean. Handoffs land some way past the figure,
   because Claude waits for a clean seam. Nothing is taken off the figure for
-  that: a lower figure did not make them land lower when that was measured,
-  and the flat part of the curve reaches well past the figure. The figure
-  never goes under 100K, under where a fresh context starts plus 100K, or
-  past the ceiling of the session's own window: sessions of one project on
-  models with different windows share the figure, and each holds it to its
-  own ceiling. On a small window that start plus 100K can be past the
+  that: a lower figure did not make them land lower when that was measured.
+  The figure never goes under 100K, under where a fresh context starts plus
+  100K, or past the ceiling of the session's own window: sessions of one
+  project on models with different windows share the figure, and each holds it
+  to its own ceiling. On a small window that start plus 100K can be past the
   ceiling; then the ceiling wins.
 - The catching up counts whole only once the next context has edited: a
   session that ends before that, or a context that never edits, leaves only

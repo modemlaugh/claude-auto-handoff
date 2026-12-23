@@ -800,12 +800,16 @@ the figure in the system-prompt line itself, per project:
   since Claude waits for a clean seam, and nothing is taken off the figure
   for that. An earlier version took off the median distance between the
   figure in force and where handoffs landed. That works only if a lower
-  figure makes them land lower, and it does not: over 491 handoffs that Claude started, a landing
-  moved 0.04 tokens for each token of the figure (standard error 0.11). So
-  each calculation found a larger distance, took more off, and ended at the
-  lowest limit, the latest floor plus 100K. The cost stays within 2% of the
-  cheapest well past the edge, so a handoff that lands past the figure still
-  lands in the cheap range. `/auto-handoff metrics` gives that distance
+  figure makes them land lower, and it does not: over 491 handoffs that
+  Claude started, a landing moved 0.04 tokens for each token of the figure
+  (standard error 0.11). So each calculation found a larger distance, took
+  more off, and went down toward the lowest limit, the latest floor plus
+  100K. What a landing past the figure costs depends on the prices. On a
+  subscription the cost stayed within 2% of the cheapest for 250K to 310K
+  past the edge, in five projects measured, and most handoffs landed in
+  that range. At list prices, as on an API key, reading context costs more,
+  so the range ended about 120K past the edge, and a later landing costs
+  more than that 2%. `/auto-handoff metrics` gives the distance
   under its table, as a fact that moves nothing. It leaves out the idle
   handoffs, which land where the context stood when the session went idle,
   and the operator's own, which land where the operator chose. A record kept

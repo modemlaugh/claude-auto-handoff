@@ -6,10 +6,12 @@
   taken off it. The plugin used to subtract how far past the figure
   handoffs landed, so that they would land on that size. But a lower figure
   does not make them land lower, so each calculation took more off, until
-  the figure sat at its lowest limit. The figure comes out higher now,
-  nearer to where handoffs land. `/auto-handoff metrics` still says how far
-  past the figure Claude's own handoffs landed, as a fact that does not move
-  it, and its table no longer has a "figure" column.
+  the figure sat at or near its lowest limit. The figure comes out higher
+  now, nearer to where handoffs land. After the update, the next handoff
+  works it out, and the context after the one that follows is the first to
+  use it. `/auto-handoff metrics` still says how far past the figure
+  Claude's own handoffs landed, as a fact that does not move it, and its
+  table no longer has a "figure" column.
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
   starts the first turn after a handoff. That turn ran without it, on the

@@ -931,11 +931,11 @@ metrics takes any word|/auto-handoff metrics > a word after metrics other than r
 metrics forgets the account it saw|/auto-handoff metrics > with no reading of the account yet, it takes the one the last calculation saw|s/: now\.isPlan === true/: false/
 no clip sentence for the floor|/auto-handoff metrics > it says when a limit clipped the figure: the latest floor plus 100K|s/    result\.figure > rounded\n/    false\n/
 no clip sentence for the ceiling|/auto-handoff metrics > it says when a limit clipped the figure: the ceiling|s/      : result\.figure < rounded\n/      : false\n/
-no edge mark|/auto-handoff metrics > it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked|s/    \[result\.edge, `  <- the \$\{TOLERANCE \* 100\}% edge`\],\n//
-no cheapest mark|/auto-handoff metrics > it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked|s/    \[result\.best, '  <- the cheapest'\],\n//
-table starts below the floor|/auto-handoff metrics > it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked|s/\(Math\.floor\(model\.floor \/ TABLE_STEP\) \+ 1\) \* TABLE_STEP/TABLE_STEP/
-table stops short of the window|/auto-handoff metrics > it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked|s/landing <= result\.window;/landing < result.window;/
-rows out of order|/auto-handoff metrics > it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked|s/\.\.\.rows\.sort\(\(x, y\) => x\[0\] - y\[0\]\)\.map/...rows.map/
+no edge mark|/auto-handoff metrics > it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked|s/    \[result\.edge, `  <- the \$\{TOLERANCE \* 100\}% edge`\],\n//
+no cheapest mark|/auto-handoff metrics > it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked|s/    \[result\.best, '  <- the cheapest'\],\n//
+table starts below the floor|/auto-handoff metrics > it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked|s/\(Math\.floor\(model\.floor \/ TABLE_STEP\) \+ 1\) \* TABLE_STEP/TABLE_STEP/
+table stops short of the window|/auto-handoff metrics > it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked|s/landing <= result\.window;/landing < result.window;/
+rows out of order|/auto-handoff metrics > it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked|s/\.\.\.rows\.sort\(\(x, y\) => x\[0\] - y\[0\]\)\.map/...rows.map/
 shape floors not shown|/auto-handoff metrics > it prints the inputs, and each shape's cheapest landing|s/\(\$\{result\.shapes\.map\(one => `\$\{one\.shape\} \$\{kilo\(one\.floor\)\}`\)\.join\(', '\)\}\)/()/
 shape's cheapest from the mix|/auto-handoff metrics > it prints the inputs, and each shape's cheapest landing|s/best: cheapest\(\{ \.\.\.model, floor: one\.floor, cost: one\.cost \}\)/best: cheapest(model)/
 weights not per model|/auto-handoff metrics > it names each weight's source and date|s/lines\.push\(`\$\{model\}: output/lines.push(`any: output/
@@ -1741,6 +1741,7 @@ landing subtracted from the edge|/auto-handoff metrics > landings far past or un
 landing fact omitted|/auto-handoff metrics > landing is a fact after the table, without a figure column|s#    landingFact,##
 figure column restored|/auto-handoff metrics > landing is a fact after the table, without a figure column|s#\$\{'lands'\.padStart\(8\)\}\$\{'cost'\.padStart\(9\)\}#\${'lands'.padStart(8)}\${'figure'.padStart(8)}\${'cost'.padStart(9)}#
 idle landing included|/auto-handoff metrics > it names the landing count and excluded idle handoffs|s#const own = last\.filter\(one => !one\.isIdle \&\& !one\.isOperators\)#const own = last.filter(one => !one.isOperators)#
+far landings left out|/auto-handoff metrics > claude's own handoffs far under the figure count in the landing fact|s#const own = last\.filter\(one => !one\.isIdle \&\& !one\.isOperators\)#const own = last.filter(one => !one.isIdle \&\& !one.isOperators \&\& one.landing >= one.figure - FLOOR_MARGIN)#
 operator landing included|/auto-handoff metrics > it names excluded operator handoffs|s#const own = last\.filter\(one => !one\.isIdle \&\& !one\.isOperators\)#const own = last.filter(one => !one.isIdle)#
 landing count includes all|/auto-handoff metrics > landing is a fact after the table, without a figure column|s#over \$\{own\.length\} of the#over \${last.length + 1} of the#
 no own landing never printed|/auto-handoff metrics > with only idle handoffs it reports no own landing|s#own\.length === 0#false#

@@ -25,12 +25,11 @@ import {
 // there costs nothing the model can measure). handoffs land past the figure,
 // and nothing is taken off it for that: over 491 handoffs that claude
 // started, a lower figure did not make them land lower, so a figure that
-// took the distance off fell each time to its lowest limit, and the cheap
-// range reaches well past the edge. it engages at 5 records, uses the last
-// 20 with medians so that one odd handoff cannot swing it, and moves only at
-// a context's start, so the line keeps the prompt cache. a handoff's cost is
-// taken from whole recoveries, those a first edit ended: one still
-// unfinished is only a part of one. tokens
+// took the distance off went down each time toward its lowest limit. it
+// engages at 5 records, uses the last 20 with medians so that one odd
+// handoff cannot swing it, and moves only at a context's start, so the line
+// keeps the prompt cache. a handoff's cost is taken from whole recoveries,
+// those a first edit ended: one still unfinished is only a part of one. tokens
 // are weighed per model against one input token of that model: list prices,
 // a cache write at the lifetime Claude Code asks for (weightsOf), and on a
 // subscription a cache read at the plan's own weight. quality is not in the

@@ -72,7 +72,7 @@ describe('/auto-handoff metrics', () => {
     expect(text).not.toContain('Weights')
   })
 
-  test('it prints the cost table: where a handoff lands and the figure to set, the 2% edge and the cheapest marked', async ($, on) => {
+  test('it prints the cost table: where a handoff lands, the 2% edge and the cheapest marked', async ($, on) => {
     await session($, on, { store: seeded(FIVE) })
     const lines = (await metrics($)).split('\n')
     expect(lines).toContain('   lands     cost handoffs per 10,000 requests')
@@ -201,6 +201,15 @@ describe('/auto-handoff metrics', () => {
       'landing +40K: the median of how far past the figure in force Claude\'s own handoffs landed, over 10 of the 20 handoffs (10 idle left out); it does not move the figure',
     )
     expect(lines).toContain('Auto sets the figure at the 2% edge: 250K.')
+  })
+
+  // three of the five landed 150K under the figure, which did not lead them
+  // there: the fact is about where handoffs land, so they count.
+  test("claude's own handoffs far under the figure count in the landing fact", async ($, on) => {
+    await session($, on, { store: seeded(FIVE.map((one, i) => (i < 3 ? { ...one, landing: one.figure - 150_000 } : one))) })
+    expect((await metrics($)).split('\n')).toContain(
+      "landing -150K: the median of how far past the figure in force Claude's own handoffs landed, over 5 of the 5 handoffs; it does not move the figure",
+    )
   })
 
   test('one own handoff supplies the landing fact', async ($, on) => {
