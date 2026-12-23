@@ -31,6 +31,7 @@ export type Rec = {
   recovery: Spend | null
   isIdle?: boolean
   isOperators?: boolean
+  isPartial?: boolean
 }
 
 function rec(
@@ -75,7 +76,13 @@ function sum(rows: [number, number, number][]): Spend {
 // the compaction's own request: it reads the old context and writes the summary.
 export const SUMMARY: ModelUsage = { input_tokens: 0, output_tokens: 30_000, cache_read_input_tokens: 445_000, cache_creation_input_tokens: 0 }
 
-// the record the live handoff leaves, once the next context's first request ran.
+// a record as the store holds it until the next context's first edit.
+export function unfinished(one: Rec): Rec {
+  return { ...one, isPartial: true }
+}
+
+// the record the live handoff leaves once its recovery is whole. after the
+// next context's first request alone, it is that record, unfinished.
 export function liveRecord(at: number): Rec {
   return {
     at,

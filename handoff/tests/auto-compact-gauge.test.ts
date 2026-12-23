@@ -64,7 +64,7 @@ async function says($: Engine, args: string): Promise<string> {
   return String((await command($, args)).text)
 }
 
-// the five recorded handoffs from which the calibration works out 353K where
+// the five recorded handoffs from which the calibration works out 343K where
 // no ceiling clips it: four of them landed 100K under their figure.
 const CALIBRATED = seeded([...SEEDED, liveRecord(500_000)].map((one, i) => (i < 4 ? { ...one, figure: one.landing + 100_000 } : one)))
 
@@ -135,21 +135,21 @@ const TEXTS: Text[] = [
     what: 'the calibrated context target in the status, which the ceiling clips',
     small: "auto: 400K tokens, or half the window if that is smaller, in this context; from the next handoff on, 260K, calibrated from this project's handoffs.",
     smaller: "auto: 400K tokens, or half the window if that is smaller, in this context; from the next handoff on, 195K, calibrated from this project's handoffs.",
-    full: "auto: 400K tokens, or half the window if that is smaller, in this context; from the next handoff on, 353K, calibrated from this project's handoffs.",
+    full: "auto: 400K tokens, or half the window if that is smaller, in this context; from the next handoff on, 343K, calibrated from this project's handoffs.",
     options: { store: CALIBRATED },
     read: async ($, seen) => {
       // the context took up its figure, none, at its first read; the project's
-      // next calculation left one of 353K.
+      // next calculation left one of 343K.
       await switchLine($)
-      seen.store.set(CALIBRATION, { ...stored(seen), figure: 353_000 })
+      seen.store.set(CALIBRATION, { ...stored(seen), figure: 343_000 })
       return says($, 'status')
     },
   },
   {
     what: 'the metrics, whose figure the ceiling clips',
-    small: 'The 2% edge less the gap comes to 353K, past the ceiling, 65% of the window (260K), so the figure is 260K.',
-    smaller: 'The 2% edge less the gap comes to 353K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
-    full: 'Auto sets the figure at the 2% edge less the gap: 353K.',
+    small: 'The 2% edge less the gap comes to 343K, past the ceiling, 65% of the window (260K), so the figure is 260K.',
+    smaller: 'The 2% edge less the gap comes to 343K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
+    full: 'Auto sets the figure at the 2% edge less the gap: 343K.',
     options: { store: CALIBRATED },
     read: $ => says($, 'metrics'),
   },
@@ -193,11 +193,14 @@ describe('the size the context is counted against', () => {
   })
 
   // the handoff's own calculation, from its record and four before it, comes
-  // to 203K: past 195K, the ceiling of 300K, and under 650K, the window's. the
+  // to 205K: past 195K, the ceiling of 300K, and under 650K, the window's. the
   // figure before it was 250K, past that ceiling too, so the figure here has
   // not changed, and the status names no time of a change.
   test("a figure that a handoff works out: the smaller size's ceiling clips it, before and after", async ($, on) => {
-    const seen = await opened($, on, { raw: 300_000, source: 'env' }, { store: { [CALIBRATION]: { records: SEEDED, figure: 250_000, changedAt: null } } })
+    // the four ran under a 410K figure: with 400K the edge less the gap would
+    // be 195K, the ceiling itself, and nothing would be clipped.
+    const records = SEEDED.map(one => ({ ...one, figure: 410_000 }))
+    const seen = await opened($, on, { raw: 300_000, source: 'env' }, { store: { [CALIBRATION]: { records, figure: 250_000, changedAt: null } } })
     await soon($, seen)
     await liveHandoff($, seen)
     expect(stored(seen).records).toHaveLength(5)
@@ -205,7 +208,7 @@ describe('the size the context is counted against', () => {
     expect(status).toContain("The context target is auto: 195K tokens, calibrated from this project's handoffs.")
     expect(status).not.toContain('It last changed on')
     expect(await says($, 'metrics')).toContain(
-      'The 2% edge less the gap comes to 203K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
+      'The 2% edge less the gap comes to 205K, past the ceiling, 65% of the window (195K), so the figure is 195K.',
     )
   })
 })
