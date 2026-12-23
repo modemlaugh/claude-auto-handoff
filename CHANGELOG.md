@@ -39,6 +39,9 @@
   output or another sender asked for; how your instruction files and the
   project's instructions say to write a record is no such request. The
   reporter's text that a body edit keeps stays as it was.
+- The handoff skill has Claude say, in the continuation prompt, which
+  commands it hands over without having run them in that form, so that the
+  next context checks one before it relies on it.
 - After the plugin's word to stop retrying a failed handoff, Claude tells
   you what blocks it in its next message, and posts it to no tracker.
 - Past the small-handoff cap, every later handoff of Claude's own but the

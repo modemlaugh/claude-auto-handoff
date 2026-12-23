@@ -277,6 +277,7 @@ wrong in it, and each open question for the operator.
    write that the operator approved a step unless the operator said so.
 4. Write the continuation prompt. It reaches the next turn. It names the
    work, the first action, what not to do again, and the traps to watch.
+   Where you give a command that you have not run in this form, say so.
    Where steps 1 and 2 left records unsynced, it carries their bookkeeping.
    Name the work that is still running: subagents, background shell
    commands and monitors. Say what to do with each result when it arrives.
