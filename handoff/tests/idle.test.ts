@@ -11,7 +11,7 @@ import {
 import { ASK, IDLE_AFTER, asked, asks, idleCompact, idleSession } from './idle-shared'
 
 // what the arm in the asked turn says (register.ts IDLE_ARMED).
-const IDLE_ARMED = "This idle handoff compacts. Your continuation prompt goes with the next input: the operator's, or on its own after a turn that other input started ends."
+const IDLE_ARMED = "This idle handoff compacts. Your continuation prompt goes with the next input: the operator's, or other input that wakes you."
 
 const IDLE_OFF = "Idle handoff is OFF: Claude Code's idle compaction runs on its own, with its own summary."
 const ON = 'Auto-handoff is ON: Claude may hand off on its own at a clean seam.'
@@ -289,9 +289,8 @@ describe('the idle handoff', () => {
   test('the asked turn hands off by a compaction with the hint, and the continuation waits for the next input', async ($, on) => {
     const seen = await idleSession($, on)
     const turnId = await asked($, seen)
-    // the request says when the continuation runs: with the operator's next
-    // input, or on its own after a turn that other input started ends, so
-    // with the operator away.
+    // the request says when the continuation runs: with the next input, the
+    // operator's or other input that wakes claude, so with the operator away.
     expect(asks(seen)[0]).not.toContain("waits for the operator's next input")
     expect(asks(seen)[0]).toContain('may run with the operator still away')
     // claude asks for a clear; the idle handoff compacts.
@@ -316,7 +315,7 @@ describe('the idle handoff', () => {
   })
 
   for (const origin of [{ kind: 'peer' }, { kind: 'channel', server: 'slack' }, { kind: 'scheduled-trigger' }, { kind: 'plugin', name: 'other' }] as PromptOrigin[]) {
-    test(`after an idle handoff, input from ${origin.kind} does not carry the continuation: the operator's next input does`, async ($, on) => {
+    test(`after an idle handoff, input from ${origin.kind} has the continuation beside it, and the operator's next input has nothing more`, async ($, on) => {
       const seen = await idleSession($, on)
       const turnId = await asked($, seen)
       await arm($)
@@ -324,10 +323,10 @@ describe('the idle handoff', () => {
       await flush($)
       await prompt($, origin, 'hello')
       expect(seen.rows.at(-1)).toBe('hello')
-      expect(seen.contexts.at(-1)?.join('\n') ?? '').not.toContain(NEXT)
+      expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
       await prompt($, OPERATOR, 'back again')
       expect(seen.rows.find(row => row.startsWith('back again'))).toBe('back again')
-      expect(seen.contexts.at(-1)?.join('\n')).toContain(NEXT)
+      expect(seen.contexts.at(-1)?.join('\n') ?? '').not.toContain(NEXT)
     })
   }
 

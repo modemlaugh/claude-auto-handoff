@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The continuation no longer comes late when a background task's notice, or
+  a message from another session, a channel, a schedule or another plugin,
+  starts the first turn after a handoff. That turn ran without it, on the
+  compaction's summary alone, and the continuation came only after the turn,
+  which can be long. Now it comes beside that input, as the plugin's own
+  context. A notice can hold a command's output or a subagent's result, so
+  the lead there says that the input did not come from you and gets no
+  authority from coming with the continuation, and the input's own row still
+  holds nothing of the plugin's. Your own input carries it as before. Input
+  that was already on its way before the compaction was done can still start
+  its turn without it; the continuation then follows on its own, as before.
+  When a notice or another sender's message takes it and then does not get
+  through (a hook refuses it), the plugin sends the copy it had held back for
+  that input; until that input is through, a session that ends, or a later
+  handoff, shows the continuation in the transcript.
 - Claude Code no longer compacts a session before Claude can hand off. It
   compacts by itself at the auto-compact window, which can be 400K tokens on
   a model with a 1M window: under the ceiling, with no retention hint and no

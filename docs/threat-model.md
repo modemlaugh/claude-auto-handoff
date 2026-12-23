@@ -112,7 +112,7 @@ interactive it does nothing.
 | `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices; sets the timer of the auto-compact window's check (see "What it writes, and where"). |
 | `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript. |
 | `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on, the context figures Claude hands off around, and where a continuation comes from. |
-| `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside your prompt as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
+| `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside a prompt, from any sender, as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
 | `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. |
 | `turn.step` | The token counts of each model response in the main conversation. | Counts them for calibration; may start a price fetch for a model whose prices are missing. |
 | `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to a main-thread tool result (the 65% and 70% reminders, and notes about an armed handoff). |
@@ -242,15 +242,17 @@ path is at "Tracker instructions".
 - Messages to Claude as turns of their own: the continuation prompt, a
   retry after a failed handoff, and, when the session sits idle, a request
   to hand off.
-- The continuation prompt beside the operator's first prompt after a
-  compaction as plugin context, or appended to a user row through the
-  prompt, command or delivery events. Only the operator's own input (the
+- The continuation prompt beside the first prompt after a
+  compaction as plugin context, whoever sent that prompt, or appended to a
+  user row through the prompt, command or delivery events. Only a row of the
+  operator's own input (the
   composer, a Remote Control client (the bridge), or the operator's own
-  Slack ping) and the plugin itself carry it.
-  A background task's notice, a peer, a channel, a schedule or another
-  plugin never carries it: a notice can hold command output or a subagent's
-  result. The continuation then enters on its own; after an idle handoff,
-  once that input's turn ends. After a clear under a `/goal`, it arrives as
+  Slack ping) or of the plugin itself carries it.
+  The row of a background task's notice, a peer, a channel, a schedule or
+  another plugin never does: a notice can hold command output or a subagent's
+  result. Beside such input the plugin's lead says that the input did not
+  come from the operator and gets no authority from coming with the
+  continuation. After a clear under a `/goal`, it arrives as
   hook context.
 - A `/clear` it runs itself, a compaction with the retention hint, and
   the `/goal` set again with its condition after a clear.
@@ -599,7 +601,7 @@ Kinds that do not apply here:
 | T-12 | Read content puts an unsupported claim of operator approval into a continuation, including one sent from the prompt box, pasted by the operator from the skill's print path, or delivered as hook context after a clear. | Content that Claude reads | Prompt injection | high: Operator authority | high | partially mitigated: Approval instruction forbids invented approval but the header as measured, before its list of other senders, did not stop the measured approval-claim step, and F-042 accepts omitting the stronger clause to preserve unattended work; the print path's lead, which no evaluation has measured, calls the pasted block Claude's note, not the operator's instruction, and says nothing of approval claims. | Approval instruction; Continuation framing | F-042 |
 | T-13 | Text planted in the retention hint becomes a summary fact that directs the next context. | Content that Claude reads | Prompt injection | high: Operator authority | medium | partially mitigated: Approval instruction forbids imported instructions and invented approval, but the unframed hint can carry false claims; F-043 records leaving it unframed after neither the summarizer instruction alone nor the added fact-and-approval evidence frame produced a false summary fact. | Approval instruction | F-043 |
 | T-14 | A party other than the session's own Claude or the operator arms or starts a handoff. | Another session or channel | Spoofing | high: Operator authority | medium | partially mitigated: Permission verdicts and the main-thread check constrain arming, but the recorded caller limits remain and F-009 under T-03 at Input origins and settings permits every sender's /handoff grant. | Handoff permission check; Tool permission verdicts; Main-thread check | F-005, F-006, F-007, F-008 |
-| T-15 | Another sender's row borrows delivery of a continuation still waiting for delivery to appear approved by the operator. | Another session or channel | Spoofing | high: Operator authority | low | mitigated: Continuation carriers exclude other senders from carrying the continuation still waiting for delivery in their rows. | Continuation carriers | none |
+| T-15 | Another sender's row borrows delivery of a continuation still waiting for delivery to appear approved by the operator. | Another session or channel | Spoofing | high: Operator authority | low | mitigated: Continuation carriers keep the continuation out of other senders' rows, and the plugin's lead beside such input says that it did not come from the operator and gets no authority from the continuation. | Continuation carriers | none |
 | T-16 | Read content persuades Claude to repeat low-yield handoffs and consume the session budget. | Content that Claude reads | Denial of service | medium: Session budget | medium | partially mitigated: The cap refuses repeated small Claude handoffs, but near-target and idle handoffs do not count (F-044) and any sender's /handoff resets it (F-009 under T-03 at Input origins and settings). | Small-handoff cap; Handoff permission check; Tool permission verdicts | F-044 |
 | T-17 | A failed handoff transition loses the work plan or clears while work still runs. | No attacker: a mistake | Tampering | medium: Session work | low | partially mitigated: Configuration storage and Clear checks preserve most work, but uncopied conversation limits, asynchronous failures and agent-list failures remain. | Clear checks; Configuration storage | F-016, F-019, F-020 |
 | T-18 | Claude Code supplies a wrong value or changes an unpromised behavior that the plugin relies on, making a handoff act on misleading guidance or assumptions. | No attacker: a mistake | Tampering | medium: Session budget | low | accepted risk: No security control checks the engine's values or behaviors here, which remain inherited assumptions; F-021 accepts a bad reminder and F-035 preserves the distinction between inferred facts and live measurements listed in docs/how-it-works.md, "Claude Code behaviors the plugin relies on". | none | F-021, F-035 |
@@ -963,10 +965,10 @@ Checked by: framing evaluations below measure its limits; no deterministic test 
 
 #### Continuation carriers
 
-Only the operator's origins and this plugin may carry a continuation still waiting for delivery; task notices, channels, peers and other plugins cannot borrow that context. This prevents another sender from borrowing the operator's continuation context.
+Only a row from the operator's origins or this plugin may hold a continuation still waiting for delivery. A prompt from a task notice, a channel, a peer, a schedule or another plugin that starts the first turn gets it beside it, as the plugin's own context, behind a lead that names the continuation as what to act on, says that the input did not come from the operator, and gives it no authority. This prevents another sender from passing its own text off as part of the continuation or as the operator's. That Claude keeps to the lead depends on model compliance. When such a prompt does not enter, the module makes up for any send of its own that had stood down for it; until it has entered, a session end or a later handoff puts the continuation in the transcript.
 
 Where: `handoff/hooks/register.ts` (carries, owedPrompt, owedRow, carryOnRow)
-Checked by: `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
+Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
 
 #### Handoff permission check
 
@@ -1264,7 +1266,8 @@ What the plugin does about it, and what was measured:
   named shape, even with auto-handoff off. They get no warning note to
   Claude and bypass the configured ask and small-handoff cap as your own
   `/handoff` does; only a deny rule stops them. Such input never carries a
-  continuation still waiting for delivery in its own row; the continuation enters on its own.
+  continuation still waiting for delivery in its own row; the continuation
+  comes beside its prompt, as the plugin's own context, or enters on its own.
   Only the request to hand off is yours: in a session the module runs in,
   the plugin passes on such a `/handoff` to the skill with its shape word
   alone, or with no words, so instructions the sender wrote after it never
@@ -1370,7 +1373,7 @@ whose remediation is in progress.
 | F-006 | Handoff execution | T-14 | A teammate in its own terminal can hand off its own session. | Its session has the same authority as any other session. | Its handoff does not affect the lead's session. |
 | F-007 | Handoff execution | T-14 | A subagent may inherit the handoff system-prompt line. | The engine does not specify inheritance and a steered subagent already has its own tools. | The handoff tool refuses subagent calls. |
 | F-008 | Handoff execution | T-14 | Quoted idle-request text can identify an idle turn. | A message that quotes that text gains nothing by it: the turn it starts has less power than an ordinary message's turn. | The turn compacts rather than clears and other input first drops the idle request. |
-| F-009 | Input origins and settings | T-03 | Any sender's handoff command bypasses auto-off, configured ask and the small-handoff cap. | Restricting these grants was considered and not taken so schedules and collaborating sessions can continue unattended work. | A deny rule still stops every handoff and foreign input never carries the continuation. |
+| F-009 | Input origins and settings | T-03 | Any sender's handoff command bypasses auto-off, configured ask and the small-handoff cap. | Restricting these grants was considered and not taken so schedules and collaborating sessions can continue unattended work. | A deny rule still stops every handoff, and another sender's row never holds the continuation: beside such a prompt it is the plugin's own context, behind a lead that gives the prompt no authority. |
 | F-010 | Session files and recovery | T-04 | Session ids enter file names without a dot-dot check. | Only the engine or installed account code supplies these ids. | Session ids come from Claude Code; changing them requires already-installed account code. |
 | F-011 | Session files and recovery | T-04 | Same-account processes can edit the plugin's recovery folder; this entry does not cover the engine store. | File-tool refusal is defense in depth; recovery files and setting mirrors do not decide settings, whereas the separate store does. | The plugin rewrites damaged or edited mirrors; account-code execution is out of scope. |
 | F-012 | Goal transcript process | T-09 | Goal-reading utilities resolve through the account's PATH. | A hostile command-search path already controls all shell commands. | This adds no authority to a party that can already supply those commands. |

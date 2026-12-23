@@ -11,7 +11,7 @@ A handoff ends this context and carries the work into a fresh one. When the
 transition yourself. You arm the handoff with the tool and end your turn.
 The mod then clears the session, or compacts it with your retention hint,
 and your continuation prompt reaches the next turn: it starts that turn, or
-it rides on the operator's input that starts it.
+it comes with the input that starts it, whoever sent that input.
 You never run `/compact` or `/clear` yourself.
 
 ## Who starts a handoff

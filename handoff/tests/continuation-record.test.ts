@@ -17,7 +17,7 @@ import {
   TRANSCRIPT, acrossReload, arm, attempt, begin, beside, drain, end, enclosed, flush, goalRow, handoffCommand, handoffPrompt, handoffTurnText,
   prompt, refuse, refusals, release, session, settle, stop,
 } from './harness'
-import { CLEARED, CLEARED_ID, NEW_ID_AT_CLEAR, armedClear, start } from './clear-shared'
+import { CLEARED, CLEARED_ID, NEW_ID_AT_CLEAR, armedClear, engineClears, start } from './clear-shared'
 import { asked, idleSession } from './idle-shared'
 
 // the continuation as the mod sends it after a compaction, with no subagent
@@ -57,6 +57,9 @@ const OWED_AGAIN = "the continuation is owed again: the next input carries it, u
 // claim, so no send is on its way, and the record is owed again. the
 // continuation follows in the transcript.
 const HANDED_BACK = 'the continuation is owed again, and the next input carries it. Nothing sends it before that, so it is here.'
+// what it says when the input that took the continuation is not the
+// operator's, and the mod sends it in that input's place.
+const GOES_ALONE = 'the continuation is owed again, and goes on its own.'
 const GIVEN_AS_CONTEXT = 'the continuation came with the first input after the handoff (door prompt, as context, from composer).'
 const TYPED = 'typed after the compaction'
 const TYPED_DROPPED = 'DROP: typed after the compaction'
@@ -173,6 +176,7 @@ function commandRow($: Engine) {
 function claimAcrossHold($: Engine, on: On) {
   let left: number | null = null
   let typing = TYPED_DROPPED
+  let sender: PromptOrigin = OPERATOR
   let typed: ReturnType<typeof prompt> | null = null
   let landed = () => {}
   const hasLanded = new Promise<void>(resolve => (landed = resolve))
@@ -187,7 +191,7 @@ function claimAcrossHold($: Engine, on: On) {
       if (left > 0) left -= 1
       else {
         left = null
-        typed = prompt($, OPERATOR, typing)
+        typed = prompt($, sender, typing)
         await hasLanded
       }
     }
@@ -195,9 +199,10 @@ function claimAcrossHold($: Engine, on: On) {
   })
   return {
     // arms it, for a prompt with `text`; the returned call opens its gate.
-    arm: (seen: Seen, pass = 0, text = TYPED_DROPPED): (() => void) => {
+    arm: (seen: Seen, pass = 0, text = TYPED_DROPPED, origin: PromptOrigin = OPERATOR): (() => void) => {
       left = pass
       typing = text
+      sender = origin
       let open = () => {}
       seen.gates.set(text, new Promise<void>(resolve => (open = resolve)))
       return () => open()
@@ -1297,15 +1302,28 @@ describe("the crossing's record", () => {
 })
 
 describe("the send at the end of a turn that other input started, after an idle handoff", () => {
-  // the idle crossing, then a notice's turn, which carries nothing.
-  async function idleThenNotice($: Engine, on: On, keys: string[]) {
+  // a notice's row alone: its prompt passed the mod's prompt hook before the
+  // compaction was done, so the turn it starts carries nothing.
+  function noticeRow($: Engine) {
+    return $.session.append({
+      message: { type: 'user', content: [{ type: 'text', text: NOTICE }] },
+      door: 'prompt',
+      origin: TASK,
+      uuid: 'row-notice',
+    } as Parameters<Engine['session']['append']>[0])
+  }
+
+  // the idle crossing, then a notice's turn, which carries nothing. `before`:
+  // what a test sets before the crossing.
+  async function idleThenNotice($: Engine, on: On, keys: string[], before?: (seen: Seen) => void) {
     const state = stateCalls(on, keys)
     const seen = await idleSession($, on)
     const asking = await asked($, seen)
     await arm($)
+    before?.(seen)
     await end($, asking)
     await flush($)
-    await prompt($, TASK, NOTICE)
+    await noticeRow($)
     const turnId = await begin($, NOTICE)
     return { state, seen, turnId }
   }
@@ -1333,11 +1351,16 @@ describe("the send at the end of a turn that other input started, after an idle 
   })
 
   test("the end of a notice's turn with a second notice on its way leaves the continuation to it, and once that notice entered carrying nothing, the continuation goes on its own", async ($, on) => {
-    const { state, seen, turnId } = await idleThenNotice($, on, ['owed', 'carrying'])
     let open = () => {}
-    seen.gates.set(SECOND, new Promise<void>(resolve => (open = resolve)))
-    const second = prompt($, TASK, SECOND)
-    await flush($)
+    let second: Promise<unknown> = Promise.resolve()
+    // held in the hooks beneath the mod since before the compaction was done.
+    const { state, seen, turnId } = await idleThenNotice($, on, ['owed', 'carrying'], seen => {
+      seen.gates.set(SECOND, new Promise<void>(resolve => (open = resolve)))
+      seen.during = async () => {
+        second = prompt($, TASK, SECOND)
+        await flush($)
+      }
+    })
     const at = state.count()
     const logged = seen.logs.length
     await end($, turnId)
@@ -1373,7 +1396,7 @@ describe("the send at the end of a turn that other input started, after an idle 
     await end($, asking)
     await flush($)
     state.refuse(() => false)
-    await prompt($, TASK, NOTICE)
+    await noticeRow($)
     const turnId = await begin($, NOTICE)
     const at = state.count()
     const logged = seen.logs.length
@@ -1582,4 +1605,356 @@ describe('a reload of the mod: the session start that follows', () => {
       expect(seen.submits).toEqual([C])
     },
   )
+})
+
+// input that is not the operator's takes the continuation too, and nobody is
+// there to send it again when it does not enter: a send that stood down for
+// its claim, or was left to it, is made again, from a timer, once.
+describe("the prompt pass: a claim by input that is not the operator's, given back", () => {
+  const NOTICE_DROPPED = '<task-notification>DROP the helper finished</task-notification>'
+  const notEntered = `the input from task-notification that was to carry the continuation did not enter (blocked in the test); ${GOES_ALONE}`
+
+  // each prompt that entered with the continuation, as itself or beside it.
+  const deliveries = (seen: Seen, text = C) =>
+    seen.entered.filter(one => one.text === text || one.context.some(each => each.includes(text))).map(one => one.text)
+
+  // a prompt claims and waits in a slow hook beneath the mod, until `open`.
+  async function held($: Engine, seen: Seen, text = NOTICE_DROPPED, origin: PromptOrigin = TASK) {
+    let open = () => {}
+    seen.gates.set(text, new Promise<void>(resolve => (open = resolve)))
+    const sent = prompt($, origin, text)
+    await flush($)
+    return { sent, open: () => open() }
+  }
+
+  // the copy the mod sends from its timer waits in the queue above it too.
+  async function releaseSent($: Engine, seen: Seen) {
+    await seen.clock.advance(1)
+    await flush($)
+    await release($)
+    await flush($)
+  }
+
+  // once every wait is past, the continuation reached claude once, alone.
+  async function wentAloneOnce(seen: Seen, text = C) {
+    await drain(seen)
+    expect(deliveries(seen, text)).toEqual([text])
+  }
+
+  test('the queued copy is dropped while a notice holds the claim, then that notice is dropped beneath the mod: the continuation goes on its own, once, and the next prompt carries nothing', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    const notice = await held($, seen)
+    await release($)
+    await flush($)
+    expect(seen.logs.at(-1)).toBe(LEFT_TO_CLAIM)
+    const logged = seen.logs.length
+    notice.open()
+    expect((await notice.sent).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged)).toEqual([notEntered])
+    await releaseSent($, seen)
+    await wentAloneOnce(seen)
+    await prompt($, OPERATOR, TYPED)
+    expect(beside(seen, TYPED)).not.toContain(NEXT)
+    expect(deliveries(seen)).toEqual([C])
+  })
+
+  test('the same when the notice fails on its way beneath the mod', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    seen.failing.add(NOTICE)
+    const notice = await held($, seen, NOTICE)
+    const failed = failure(notice.sent)
+    await release($)
+    await flush($)
+    expect(seen.logs.at(-1)).toBe(LEFT_TO_CLAIM)
+    const logged = seen.logs.length
+    notice.open()
+    const why = await failed
+    expect(seen.logs.slice(logged)).toEqual([`the input from task-notification that was to carry the continuation failed: ${why}; ${GOES_ALONE}`])
+    await releaseSent($, seen)
+    await wentAloneOnce(seen)
+  })
+
+  // the prompt of another plugin that names the command: the grant's mark is
+  // the mod's own step before the hooks beneath.
+  test("the same when the mod's own work before the hooks beneath fails: the input goes on without it, and the continuation goes on its own, once", { plugins: [QUEUE] }, async ($, on) => {
+    on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => {
+      if ((e.value as { isEntering?: boolean } | null)?.isEntering !== true) return next(e)
+      await release($)
+      await flush($)
+      return { deny: REFUSED } as never
+    })
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    await handoffCommand($, OPERATOR)
+    const text = '/handoff sent by another plugin'
+    await handoffPrompt($, { kind: 'plugin', name: 'other' }, '', 'handoff', { text })
+    expect(seen.logs).toContain(LEFT_TO_CLAIM)
+    expect(beside(seen, text)).not.toContain(NEXT)
+    await releaseSent($, seen)
+    await wentAloneOnce(seen)
+  })
+
+  // after a clear no summary holds the work, so a continuation that is not
+  // sent leaves claude with nothing.
+  const HOLD_CLEARED: Plugin = {
+    name: 'hold-cleared',
+    tier: 'prepend',
+    register(on) {
+      const waiting: (() => void)[] = []
+      on('prompt.submit', async (_$, e, next) => {
+        const isCopy =
+          e.origin.kind === 'plugin' &&
+          e.origin.name === 'auto-handoff' &&
+          e.text.startsWith('You are on the other side of a handoff: this session was just cleared.')
+        if (isCopy) await new Promise<void>(resolve => waiting.push(resolve))
+        return next(e)
+      })
+      on('command.run', { command: 'let-go' }, () => {
+        for (const resolve of waiting.splice(0)) resolve()
+        return { text: '' }
+      })
+    },
+  }
+  test("after a clear, the queued copy is dropped while another session's message holds the claim, then that message is dropped beneath the mod: the continuation goes on its own, once", { plugins: [NEW_ID_AT_CLEAR, HOLD_CLEARED] }, async ($, on) => {
+    const seen = await start($, on)
+    await armedClear($)
+    await flush($)
+    await engineClears($)
+    const peer = await held($, seen, 'DROP a message from another session', { kind: 'peer' })
+    const letGo = () => $.command.run({ command: 'let-go', args: '', origin: OPERATOR, presentation: { isFullscreen: false, columns: 80 } })
+    await letGo()
+    await flush($)
+    const logged = seen.logs.length
+    peer.open()
+    expect((await peer.sent).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged)).toEqual([
+      `the input from peer that was to carry the continuation did not enter (blocked in the test); ${GOES_ALONE}`,
+    ])
+    await seen.clock.advance(1)
+    await flush($)
+    await letGo()
+    await flush($)
+    await wentAloneOnce(seen, CL)
+  })
+
+  test("a resend at once whose hold misses for a notice's claim, then that notice dropped beneath the mod: the continuation goes on its own, once", async ($, on) => {
+    const across = claimAcrossHold($, on)
+    const seen = await session($, on)
+    const turnId = await begin($)
+    await arm($)
+    seen.refuse = 1
+    const open = across.arm(seen, 1, NOTICE_DROPPED, TASK)
+    await end($, turnId)
+    await flush($)
+    const notice = across.typed()
+    expect(notice).not.toBe(null)
+    const logged = seen.logs.length
+    open()
+    expect((await notice)?.drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged)).toEqual([notEntered])
+    await wentAloneOnce(seen)
+  })
+
+  test("the hold timer's crossing whose hold misses for a notice's claim, then that notice dropped beneath the mod: the continuation goes on its own, once", { plugins: [IN_FLIGHT] }, async ($, on) => {
+    const across = claimAcrossHold($, on)
+    const seen = await session($, on)
+    await refuse($)
+    const turnId = await begin($)
+    await arm($)
+    await end($, turnId)
+    await flush($)
+    const open = across.arm(seen, 0, NOTICE_DROPPED, TASK)
+    await seen.clock.advance(HOLD)
+    await settle($, () => seen.logs.some(line => line.startsWith('compacted ')))
+    const notice = across.typed()
+    expect(notice).not.toBe(null)
+    const logged = seen.logs.length
+    open()
+    expect((await notice)?.drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged)).toEqual([notEntered])
+    await wentAloneOnce(seen)
+  })
+
+  // the copy is still in the queue: it is on its way, and nothing more is sent.
+  test('a notice dropped beneath the mod while the copy still waits in the queue: nothing more is sent, and that copy enters, once', { plugins: [QUEUE] }, async ($, on) => {
+    const state = stateCalls(on, ['resend'])
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    const at = state.count()
+    const logged = seen.logs.length
+    expect((await prompt($, TASK, NOTICE_DROPPED)).drop).toBe('blocked in the test')
+    await seen.clock.advance(1)
+    await flush($)
+    expect(seen.logs.slice(logged)).toEqual([
+      `the input from task-notification that was to carry the continuation did not enter (blocked in the test); ${OWED_AGAIN}`,
+    ])
+    expect(state.since(at)).toEqual([])
+    await release($)
+    await flush($)
+    await wentAloneOnce(seen)
+    expect(seen.logs.slice(logged + 1)).toEqual([])
+  })
+})
+
+// the session's end, and a later handoff's crossing, take a claim by input
+// that is not the operator's for what it is: nothing has reached claude.
+describe("a claim by input that is not the operator's, before that input has entered", () => {
+  const NOTICE_DROPPED = '<task-notification>DROP the helper finished</task-notification>'
+  const ENDED = 'the session had ended, with the continuation in its transcript.'
+
+  async function held($: Engine, seen: Seen, text = NOTICE_DROPPED) {
+    let open = () => {}
+    seen.gates.set(text, new Promise<void>(resolve => (open = resolve)))
+    const sent = prompt($, TASK, text)
+    await flush($)
+    return { sent, open: () => open() }
+  }
+
+  test("the session ends while a notice that took the continuation is still on its way: the continuation goes in the transcript, and the notice's refusal says the session had ended", { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    const notice = await held($, seen)
+    const logged = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    const shownAtEnd = seen.logs.slice(logged)
+    expect(shownAtEnd[0]).toBe('the session ended (prompt_input_exit) before the continuation prompt reached Claude.')
+    handedBack(shownAtEnd.slice(1))
+    notice.open()
+    expect((await notice.sent).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged + shownAtEnd.length)).toEqual([
+      `the input from task-notification that was to carry the continuation did not enter (blocked in the test); ${ENDED}`,
+    ])
+    await release($)
+    await flush($)
+  })
+
+  test('once that notice entered, a session end hands nothing back', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    expect((await prompt($, TASK, NOTICE)).drop).toBeUndefined()
+    const logged = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    expect(seen.logs.slice(logged)).toEqual([])
+    await release($)
+    await flush($)
+  })
+
+  // the end stops the timers first: a send armed for a notice refused while
+  // the end reads the record would fire in the conversation that follows.
+  test("an idle handoff's notice refused while the session's end reads the record: nothing is sent, and the end hands the continuation back", async ($, on) => {
+    let hold: Promise<void> | null = null
+    on('state.get', { plugin: 'auto-handoff', key: 'owed' }, async (_$, e, next) => {
+      const waits = hold
+      hold = null
+      if (waits !== null) await waits
+      return next(e)
+    })
+    const seen = await idleSession($, on)
+    const asking = await asked($, seen)
+    await arm($)
+    await end($, asking)
+    await flush($)
+    const notice = await held($, seen)
+    const logged = seen.logs.length
+    let open = () => {}
+    hold = new Promise<void>(resolve => (open = resolve))
+    const ended = $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    await flush($)
+    expect(hold).toBe(null)
+    notice.open()
+    await notice.sent
+    await seen.clock.advance(1)
+    await flush($)
+    open()
+    await ended
+    await drain(seen)
+    expect(seen.submits.filter(text => text.includes(NEXT))).toEqual([])
+    expect(seen.logs.slice(logged)).toContain('the session ended (prompt_input_exit) before the continuation prompt reached Claude.')
+    expect(seen.logs.slice(logged)).toContain(NEXT)
+  })
+
+  test("the session ends while the operator's prompt that took the continuation is still on its way, and that prompt is then dropped: no line says the transcript has the continuation", { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    let open = () => {}
+    seen.gates.set(TYPED_DROPPED, new Promise<void>(resolve => (open = resolve)))
+    const typed = prompt($, OPERATOR, TYPED_DROPPED)
+    await flush($)
+    const logged = seen.logs.length
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION_ID, resume: { id: SESSION_ID } })
+    open()
+    expect((await typed).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(logged).filter(line => line.includes('transcript') || line.includes(NEXT))).toEqual([])
+    await release($)
+    await flush($)
+  })
+
+  test('once a notice carried the continuation, a later handoff shows nothing of it', { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    expect((await prompt($, TASK, NOTICE)).drop).toBeUndefined()
+    const turnId = await begin($, NOTICE)
+    await arm($, { continuation_prompt: LATER })
+    const logged = seen.logs.length
+    await end($, turnId)
+    await flush($)
+    expect(seen.logs.slice(logged)).not.toContain('a later handoff replaced a continuation that had not reached Claude.')
+    await releaseSent($, seen)
+    await drain(seen)
+    expect(seen.submits).toEqual([C2])
+  })
+
+  // the record is the later handoff's by the time the notice is refused: the
+  // earlier continuation is in the transcript, and nothing sends it.
+  test("after an idle handoff, a later handoff crosses while a notice that took the waiting continuation is still on its way, then that notice is dropped: the earlier one is not sent", async ($, on) => {
+    const seen = await idleSession($, on)
+    const asking = await asked($, seen)
+    await arm($)
+    await end($, asking)
+    await flush($)
+    const notice = await held($, seen)
+    const turnId = await begin($, 'the later turn')
+    await arm($, { continuation_prompt: LATER })
+    await end($, turnId)
+    await flush($)
+    const after = seen.logs.length
+    notice.open()
+    expect((await notice.sent).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(after)[0]).toBe(
+      "the input from task-notification that was to carry the continuation did not enter (blocked in the test); a later handoff's continuation is owed instead.",
+    )
+    await drain(seen)
+    expect(seen.submits.filter(text => text.startsWith(HEADER))).toEqual([C2])
+  })
+
+  test("a later handoff that crosses while a notice that took the continuation is still on its way shows that continuation: nothing had reached Claude", { plugins: [QUEUE] }, async ($, on) => {
+    const seen = await session($, on)
+    await crossQueued($, seen)
+    const notice = await held($, seen)
+    const turnId = await begin($, 'the later turn')
+    await arm($, { continuation_prompt: LATER })
+    const logged = seen.logs.length
+    await end($, turnId)
+    await flush($)
+    expect(seen.logs.slice(logged)).toContain('a later handoff replaced a continuation that had not reached Claude.')
+    expect(seen.logs.slice(logged)).toContain(NEXT)
+    const after = seen.logs.length
+    notice.open()
+    expect((await notice.sent).drop).toBe('blocked in the test')
+    expect(seen.logs.slice(after)[0]).toBe(
+      "the input from task-notification that was to carry the continuation did not enter (blocked in the test); a later handoff's continuation is owed instead.",
+    )
+    await releaseSent($, seen)
+    await drain(seen)
+    expect(seen.submits).toEqual([C2])
+  })
+
+  async function releaseSent($: Engine, seen: Seen) {
+    await seen.clock.advance(1)
+    await flush($)
+    await release($)
+    await flush($)
+  }
 })
