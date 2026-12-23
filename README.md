@@ -324,8 +324,9 @@ a cheapest size.
 - The plugin keeps a small record of each handoff in its store: where the
   context ended against the figure in force, what the handoff cost, how
   fast the context grew per request, where the next context started,
-  whether it compacted or cleared, whether it was an idle handoff, and
-  whether you started it. It never reads old transcripts.
+  whether it compacted or cleared, whether it was an idle handoff,
+  whether you started it, and whether the next context got to its first
+  edit. It never reads old transcripts.
 - From the fifth handoff on, at each handoff, once the next context's first
   request has run, it works the figure out again from the last 20 records,
   with medians, so one odd handoff cannot swing it. The curve of cost
@@ -343,6 +344,11 @@ a cheapest size.
   models with different windows share the figure, and each holds it to its
   own ceiling. On a small window that start plus 100K can be past the
   ceiling; then the ceiling wins.
+- The catching up counts whole only once the next context has edited: a
+  session that ends before that, or a context that never edits, leaves only
+  its first request. A handoff's cost is taken from the handoffs where it is
+  whole; compactions and clears are taken apart, and a kind with no whole
+  one uses what it has.
 - The figure changes only when a new context starts, so the system-prompt
   line stays the same within a context. It stays a soft target: Claude still
   hands off at a clean seam around it.
@@ -366,12 +372,15 @@ a cheapest size.
   models from the price book it stored. On a subscription
   (the plugin sees the plan's rate-limit windows), a cache read counts at
   the weight measured against a plan's usage meter, a little over a quarter
-  of its list price.
+  of its list price. A cache write is weighed at the cache lifetime Claude
+  Code asks for: an hour on a subscription, five minutes otherwise, as on an
+  API key.
 
 `/auto-handoff metrics` prints the table it chooses from, its inputs (the
 landing gap says how many handoffs it is taken over, and how many idle ones,
 how many of yours, and how many of Claude's that landed more than 100K
-under the figure it leaves out), and where each weight comes from.
+under the figure it leaves out; the handoff cost says how many it leaves out
+for a catching up that is not whole), and where each weight comes from.
 
 ## Files the plugin writes
 
@@ -511,6 +520,12 @@ Set it whole as your `statusLine` command, or copy the block between its two
 the status line's JSON from `$input` and sets `$dot` and `$size`, which you
 place in your own line.
 
+Give the `statusLine` setting `"refreshInterval": 5` too. Claude Code runs the
+command again only after certain events, such as a new message, and
+`/auto-handoff on` or `off` is not one of them. With the interval it also
+runs the command every 5 seconds, so the dot follows the switch while a
+session sits idle, and in the project's other sessions.
+
 To have Claude add it, tell Claude:
 
 > Add the auto-handoff dot to my status line, using examples/statusline.sh
@@ -540,7 +555,9 @@ Claude follows these steps:
    script and on the example print the same lines (`diff` shows nothing).
    Then delete `<that folder>/statusline.example.sh`. If the script is not
    bash, or the line is built another way, show the operator the plan and
-   ask before editing.
+   ask before editing. Then add `"refreshInterval": 5` to the `statusLine`
+   setting in force, and leave its other fields as they are. If it has a
+   `refreshInterval` already, keep that one.
 3. If there is no `statusLine` setting, get the example as its bytes into
    the configuration folder that step 1 read as `statusline.sh`, and check
    its SHA-256, as step 2 does (`<that folder>` written out in full):
@@ -549,14 +566,14 @@ Claude follows these steps:
    which must print `OK`; if it does not, delete the file, stop and tell the
    operator. Make it executable, and set `statusLine` in that
    folder's `settings.json` to
-   `{"type":"command","command":"<that folder>/statusline.sh"}`, with the
+   `{"type":"command","command":"<that folder>/statusline.sh","refreshInterval":5}`, with the
    folder written out in full. Never replace an existing status line this
    way.
 4. Check it: run the script with `{"session_id":"<this session's id>","workspace":{"project_dir":"<this project's folder>"}}`
    on stdin. It prints a dot and the size once the plugin is loaded in this
    session, and nothing before that.
 5. Tell the operator which files changed, where the copy of the old script
-   is, and that the dot shows after the status line next refreshes.
+   is, and that the dot shows within a few seconds.
 
 The plugin denies Claude's Write, Edit and NotebookEdit calls on its store
 file too: on a path whose spelling holds `plugins/store/auto-handoff_`
