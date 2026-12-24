@@ -26,6 +26,7 @@
 #      the files under test.
 
 set -u
+command -v exiftool >/dev/null 2>&1 || { echo "FAIL: exiftool is required (brew install exiftool; apt-get install libimage-exiftool-perl)"; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset PRIVACY_GATE_HOME PRIVACY_GATE_READER PRIVACY_GATE_STATE PRIVACY_GATE_CHUNK_BYTES PRIVACY_GATE_TIMEOUT
@@ -171,6 +172,130 @@ push() { g push -q origin "HEAD:refs/heads/$(g rev-parse --abbrev-ref HEAD)"; }
 dry() { g push -q --dry-run origin "HEAD:refs/heads/$(g rev-parse --abbrev-ref HEAD)"; }
 on_remote() { git -C "$remote" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 not_on_remote() { ! on_remote "$1"; }
+
+# -- hidden details: fixtures are made here, never stored as binary files --
+cat >"$WORK/details.py" <<'PYFIX'
+import struct, sys, zlib
+kind, value, path = sys.argv[1:]
+def chunk(name, body):
+    return struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
+def tiff(gps=False):
+    # One ASCII artist, or a GPS directory with a latitude in rationals.
+    if gps:
+        return (b'II*\0' + struct.pack('<I', 8) + struct.pack('<H', 1) +
+                struct.pack('<HHII', 34853, 4, 1, 26) + bytes(4) +
+                struct.pack('<H', 1) + struct.pack('<HHII', 2, 5, 3, 44) + bytes(4) +
+                struct.pack('<IIIIII', 1, 1, 2, 1, 3, 1))
+    data = value.encode() + bytes(1)
+    return (b'II*\0' + struct.pack('<I', 8) + struct.pack('<H', 1) +
+            struct.pack('<HHII', 315, 2, len(data), 26) + bytes(4) + data)
+if kind in ('png', 'compressed', 'clean'):
+    tag = b'' if kind == 'clean' else chunk(b'zTXt', b'Comment\0\0' + zlib.compress(value.encode())) if kind == 'compressed' else chunk(b'tEXt', b'Comment\0' + value.encode())
+    data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + tag + chunk(b'IDAT', zlib.compress(bytes(4))) + chunk(b'IEND', b'')
+elif kind == 'tiff':
+    data = tiff()
+elif kind in ('artist', 'gps', 'comment'):
+    body = value.encode() if kind == 'comment' else b'Exif\0\0' + tiff(kind == 'gps')
+    data = b'\xff\xd8\xff' + (b'\xfe' if kind == 'comment' else b'\xe1') + struct.pack('>H', len(body) + 2) + body + b'\xff\xda\0\x08\x01\x01\0\0?\0\xff\xd9'
+elif kind == 'pdf':
+    data = b'%PDF-1.4\n%' + bytes([255]) + b'\n'
+    offsets = [0]
+    for number, body in enumerate(('<< /Type /Catalog /Pages 3 0 R >>', '<< /Author (' + value + ') >>', '<< /Type /Pages /Count 0 /Kids [] >>'), 1):
+        offsets.append(len(data))
+        data += f'{number} 0 obj\n{body}\nendobj\n'.encode()
+    xref = len(data)
+    data += b'xref\n0 4\n0000000000 65535 f \n'
+    data += ''.join(f'{offset:010d} 00000 n \n' for offset in offsets[1:]).encode()
+    data += f'trailer\n<< /Size 4 /Root 1 0 R /Info 2 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
+else:
+    data = bytes([255, 0, 1, 2])
+open(path, 'wb').write(data)
+PYFIX
+fixture_number=0
+fixture() {
+  fixture_number=$((fixture_number + 1))
+  on "details-$fixture_number" && python3 -I "$WORK/details.py" "$1" "$2" "$pub/handoff/details.bin" &&
+    g add handoff/details.bin && commit "a file"
+}
+for kind in png compressed artist comment tiff pdf; do
+  fixture "$kind" secretproject || exit 1
+  check "hidden details in $kind refuse by field" 1 "handoff/details.bin: metadata " push
+done
+fixture gps fine || exit 1
+check "a GPS position refuses by field" 1 "GPS" push
+fixture compressed otherproject || exit 1
+check "a projects folder in metadata refuses" 1 "folder name" push
+fixture compressed FLAGME || exit 1
+check "the reader judges compressed metadata" 1 "it names a private thing" push
+fixture clean fine || exit 1
+check "a clean image passes" 0 "" push
+truth "the reader gets a metadata section" grep -qF '=== metadata handoff/details.bin' "$WORK/reader-last"
+truth "disk properties stay out of the section" not_read 'System:File'
+for value in '/Users/sample/private' 'C:\Users\sample\private'; do
+  fixture compressed "$value" || exit 1
+  check "home paths on each platform refuse" 1 "local path" push
+done
+fixture unknown fine || exit 1
+check "an unknown binary passes to the reader" 0 "" push
+truth "unknown binary has its section" grep -qF '=== metadata handoff/details.bin' "$WORK/reader-last"
+fixture compressed secretproject || exit 1
+printf 'handoff/details.bin\tsecretproject\n' >>"$home/allowed.txt"
+check "an allowed metadata value passes" 0 "" push
+printf 'README.md\tJane Secretproject\n' >"$home/allowed.txt"
+# Identity seams replace only the runtime lookup in a copy under test.
+python3 -I - "$GATE" "$WORK/identity-gate.py" <<'PYSEAM'
+import sys
+s = open(sys.argv[1]).read().replace('getpass.getuser()', '"fixtureaccount"').replace('socket.gethostname()', '"fixturehost"')
+open(sys.argv[2], 'w').write(s)
+PYSEAM
+cp "$pub/bin/privacy-gate.py" "$WORK/original-gate.py"
+for name in fixtureaccount fixturehost; do
+  fixture compressed "$name" || exit 1
+  cp "$WORK/identity-gate.py" "$pub/bin/privacy-gate.py"
+  check "runtime identity $name refuses" 1 "machine identity" push
+done
+fixture compressed '/home/sample/private' || exit 1
+check "a local home path refuses" 1 "local path" push
+# Shadow only ExifTool: all other tools remain available.
+mkdir "$WORK/tool-bin"
+cat >"$WORK/tool-bin/exiftool" <<'TOOL'
+#!/bin/sh
+if [ "$*" = '-j -G1:4 -a -u -ee -' ]; then
+  printf '[{"PNG:Comment":"secretproject"}]'
+else
+  printf '[{}]'
+fi
+TOOL
+chmod +x "$WORK/tool-bin/exiftool"
+check "every metadata extraction option is present" 1 "metadata PNG:Comment" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-options
+printf '#!/bin/sh\nprintf "%%s" "[{\\"IFD1:ThumbnailImage\\":\\"(Binary data 900 bytes, use -b option to extract)\\"}]"\n' >"$WORK/tool-bin/exiftool"
+check "a value that the tool names and does not give refuses by field" 1 "metadata IFD1:ThumbnailImage: holds data that no check reads" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-preview
+printf '#!/bin/sh\nprintf "%%s" "[{\\"XMP-dc:Creator\\":[\\"fine\\",\\"%s\\"]}]"\n' "$(printf 'secr\303\251tproject')" >"$WORK/tool-bin/exiftool"
+printf '%s\n' "$(printf 'secr\303\251tproject')" >>"$home/keywords.txt"
+check "a keyword with an accent in a list of values refuses" 1 "metadata XMP-dc:Creator" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-list
+printf '#!/bin/sh\necho [{}]\nexit 7\n' >"$WORK/tool-bin/exiftool"
+chmod +x "$WORK/tool-bin/exiftool"
+check "a failed tool refuses" 1 "exiftool" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-tool
+printf '#!/bin/sh\nprintf invalid\n' >"$WORK/tool-bin/exiftool"
+check "invalid tool JSON refuses" 1 "could not be checked" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-json
+# A PATH with the needed executables, but no ExifTool.
+mkdir "$WORK/no-exiftool"
+for tool in git python3 sh cat grep; do
+  ln -s "$(command -v "$tool")" "$WORK/no-exiftool/$tool"
+done
+case "$GATE" in /*) direct_gate=$GATE ;; *) direct_gate="$PWD/$GATE" ;; esac
+direct_details() {
+  printf 'refs/heads/check %s refs/heads/check %040d\n' "$(g rev-parse HEAD)" 0 |
+    (cd "$pub" && PATH="$WORK/no-exiftool" python3 -I "$direct_gate" push origin "$remote")
+}
+export PRIVACY_GATE_HOME="$home" PRIVACY_GATE_READER="sh $WORK/reader.sh"
+check "a missing tool refuses with setup status" 2 "exiftool" direct_details
+truth "the missing tool explains both installs" grep -qF 'libimage-exiftool-perl' "$WORK/out"
+on details-text && put handoff/text.txt fine && commit "text" || exit 1
+check "text alone needs no metadata tool" 0 "" direct_details
+unset PRIVACY_GATE_HOME PRIVACY_GATE_READER
+# End hidden details cases; leave the existing call-count assertions unchanged.
+rm -f "$WORK/reader-calls" "$WORK/reader-last" "$WORK/reader-all"
 
 # -- a clean push --
 on clean && put handoff/b.txt "fine words" && commit "add b"

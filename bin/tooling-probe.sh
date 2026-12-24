@@ -1136,6 +1136,21 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 'bin/privacy-gate.py@@test-privacy-gate.sh@@{1,32};?)'"'"')@@{1,32};*)'"'"')@@the gate: a named reference takes each semicolon after its name, so a second semicolon right after a named reference with its semicolon comes from the reference, not from itself'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@return any(line.find(t, max(0, end - len(t)), start + len(t)) != -1 for t in texts)@@return any(-1 < line.find(t) <= start and end <= line.find(t) + len(t) for t in texts)@@the gate: a decoded match is excused only by the first occurrence of an allowed text on its line, so a keyword that only a later occurrence of its allowed spelling covers is a hit'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@what, note = self.decoded(line, rel), DECODED@@what, note = self.decoded(line, label), DECODED@@the gate: the decoded matching takes the allowed texts of the file whose path is the label that the report gives the scanned text, so the allowed text of a file called message excuses a decoded match in a commit'"'"'s message'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    return b'"'"'\0'"'"' in data@@    return False@@hidden details: NUL-bearing UTF-8 files skip metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        return True
+    return b'"'"'\0'"'"' in data@@        return False
+    return b'"'"'\0'"'"' in data@@hidden details: non UTF-8 files skip metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@['"'"'exiftool'"'"', '"'"'-j'"'"', '"'"'-G1:4'"'"', '"'"'-a'"'"', '"'"'-u'"'"', '"'"'-ee'"'"', '"'"'-'"'"']@@['"'"'exiftool'"'"', '"'"'-j'"'"', '"'"'-G1:4'"'"', '"'"'-a'"'"', '"'"'-u'"'"', '"'"'-ee'"'"', '"'"'-fast'"'"', '"'"'-'"'"']@@hidden details: metadata is not fully extracted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@if result.returncode != 0 and not (result.returncode == 1 and unknown):@@if False:@@hidden details: metadata tool failure is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        records = json.loads(result.stdout, object_pairs_hook=lambda pairs: pairs)@@        records = [[]]@@hidden details: invalid metadata JSON is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        found += home.scan(text.encode('"'"'utf-8'"'"'), label, path)@@        found += []@@hidden details: metadata keywords bypass the gate home'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if local.search(text):@@        if False:@@hidden details: metadata local paths pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if text.startswith('"'"'(Binary data '"'"'):@@        if False:@@hidden details: a value that exiftool names and does not give passes unread'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@json.dumps(value, ensure_ascii=False)@@json.dumps(value)@@hidden details: a keyword with an accent in a list of values is scanned in its escaped form'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if any(pattern.search(text) for pattern in names):@@        if False:@@hidden details: metadata machine identities pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if re.search(r'"'"'(?i)(?:^|:)GPS(?:Latitude|Longitude|Position|Coordinates|DestLatitude|DestLongitude)'"'"', field):@@        if False:@@hidden details: metadata GPS positions pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    sections.extend(details)@@    sections.extend([])@@hidden details: the reader never sees metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    return [(k, v) for k, v in fields if k != '"'"'SourceFile'"'"' and not k.startswith('"'"'System:'"'"')]@@    return fields@@hidden details: disk properties reach the reader'
 'git-hooks/pre-push@@test-privacy-gate.sh@@exec python3 -I "$top/bin/privacy-gate.py" push "$@"@@exit 0@@the public repo'"'"'s pre-push hook runs no gate'
 # the public repo's commit check (bin/privacy-gate.py commit,
 # git-hooks/pre-commit and pre-merge-commit).
