@@ -12,7 +12,7 @@ Code behaviors it depends on that Claude Code does not document.
 | Calibration and prices | `handoff/hooks/calibration.ts` | The calibration's store and cost model, the prices and their page, and the text of `/auto-handoff metrics`. The hooks module imports it; it holds no session state and no hook. |
 | Skill | `handoff/SKILL.md` | What Claude does to hand off: bring the records up to date, write the prompts, call the tool, end the turn. Typed as `/handoff`. |
 | State contract | `handoff/types/index.d.ts` | The types of the session state the module keeps. |
-| Tests | `handoff/tests/*.test.ts` | Unit tests on Claude Code's test engine (`claude plugin test handoff`). They are split by behavior into small files, with helpers that several files use in a `*-shared.ts` module: for each planted bug, the mutation gate runs only the file of the test named for it, so a smaller file makes the gate faster. |
+| Tests | `handoff/tests/*.test.ts` | Unit tests on Claude Code's test engine (`claude plugin test handoff`). They are split by behavior into small files, with helpers that several files use in a `*-shared.ts` module: for each planted bug, the mutation gate first runs only the file of the test named for it, and the whole suite for a bug that this run does not catch, so a smaller file makes the gate faster. |
 | Mutation list | `handoff/tests/mutations.txt` | One planted bug per line, and the test that must catch it. |
 
 The module registers two tools, `mcp__auto-handoff__handoff` and
@@ -304,7 +304,8 @@ continuation prompt this session wrote", and the earlier header's "What
 follows is the continuation prompt you wrote for yourself") are replaced, in
 any letter case and spacing, and with characters that render as nothing (a
 soft hyphen, a zero-width space, any format character) anywhere in them, by
-a mark that says the text imitates the plugin. The replacement covers copies
+a mark that says the text imitates the plugin. A message that comes to Claude
+while a tool runs is not marked. The replacement covers copies
 of those four phrases, not the plugin's other sentences (the `/goal`
 context's lead, the `/goal` sentence and the rest of the headers, the
 continuation tags) or paraphrases ("hand-off", "You're on the other side").
@@ -403,10 +404,10 @@ Claude's handoff was cancelled (the one Claude gets at its turn end or
 from the hold timer), the answers of `/auto-handoff off` and `status`, the
 answers of `/auto-handoff default` (which speak of other projects, so they
 say that a deny rule stops every handoff wherever it is set, not that this
-session's rule holds in each), and the toast and log line that tell the
-operator a `/handoff` was dropped, failed on its way or could not take
-the operator's permission: they say the rule stops every handoff, in place
-of asking for a retry that the rule refuses.
+session's rule holds in each), the toast and log line that tell the
+operator a `/handoff` was dropped or failed on its way, and the log line
+that says it could not take the operator's permission: they say the rule
+stops every handoff, in place of asking for a retry that the rule refuses.
 Any prompt or `/auto-handoff` command of the operator's, or a `/handoff`
 from any origin, sets the count back to 0 (a `/handoff` counts as the
 operator's, whoever sends it); other input from another sender does not.
@@ -843,9 +844,8 @@ the figure in the system-prompt line itself, per project:
   parsed strictly from the pricing page's markdown, with a dated snapshot
   shipped. A page over 1,000,000 characters, a table row over 2,000, a
   table of more than 200 rows, or a price too large to count is refused;
-  each piece of the page that a failure quotes is at most 80 characters,
-  with no control
-  characters other than tabs and new lines, since the reason is stored,
+  a failure quotes at most 80 characters in each piece of the page, with no
+  control characters other than tabs and new lines, since the reason is stored,
   logged and shown by metrics (a reason stored before is shown cut at 400
   characters). A fetch that has
   not answered in 15 s fails. A refresh that moves a price
@@ -978,7 +978,7 @@ show only in live use.
 
 | Behavior | What the plugin does with it | What watches it |
 |---|---|---|
-| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. Another Stop hook's block can have the same shape ("[tests]: 3 failing"), so a block is set aside only when the transcript's latest goal record is a live goal with the same condition, and that condition has a form the plugin reads: one line, with any brackets in pairs and no more than one deep. Any other block passes, and so does one when the record cannot be read. When a live goal's own check passes for its form, or the goal's state cannot be told from the transcript (it cannot be read, or the last 20 such rows are all nested ones), the transcript's line and the note for Claude say so, and name no change in Claude Code. A latest goal record in a shape the plugin does not know still gets the words that Claude Code may have changed. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to tell the operator so, once, and to follow the skill's `/goal` step if a `/goal` sends it back after an arm; a turn that goes on anyway after an arm is noted in the transcript and in `goal-path.jsonl` in the project's folder of the plugin's folder. |
+| A `/goal`'s check reaches a plugin's `classic.Stop` hook as a block ("[condition]: why"), and a block the plugin removes there ends the turn. | Sets the goal's check aside at the end of an arming turn, so the handoff can cross; the goal checks again after. Another Stop hook's block can have the same shape ("[tests]: 3 failing"), so a block is set aside only when the transcript's latest goal record is a live goal with the same condition, and that condition has a form the plugin reads: one line, with any brackets in pairs and no more than one deep. Any other block passes, and so does one when the record cannot be read. Claude Code hands the plugin one block for all the Stop hooks, so another hook's block at the same turn end can go with the goal's; that hook runs again at the next turn's end. When a live goal's own check passes for its form, or the goal's state cannot be told from the transcript (it cannot be read, or the last 20 such rows are all nested ones), the transcript's line and the note for Claude say so, and name no change in Claude Code. A latest goal record in a shape the plugin does not know still gets the words that Claude Code may have changed. | `bin/canary-goal-path.sh`. The module also records the Claude Code version the path last passed on, and on another version tells Claude to tell the operator so, once, and to follow the skill's `/goal` step if a `/goal` sends it back after an arm; a turn that goes on anyway after an arm is noted in the transcript and in `goal-path.jsonl` in the project's folder of the plugin's folder. |
 | A subagent's run is a turn of its own: its `turn.start`, with `agentId` set, reaches a plugin inside the main turn, for a background subagent and a foreground one; a background one's `turn.complete` may come after the main turn's. A `/goal`'s check that sends Claude back starts no turn and ends none: the main turn keeps one id. | Takes only a main turn's start as the running turn, so a handoff armed after a subagent started crosses at the main turn's end. If a handoff is dropped at a turn end where the goal's check was set aside for it, tells Claude, so the goal's run goes on. | `bin/canary-goal-path.sh --send-back`, and the unit tests (`goal.test.ts`) |
 | `/goal` takes its whole argument as the condition, a first word of `clear` included. Measured live on Claude Code 2.1.312: `/goal clear the lint warnings in src` set a goal with that whole line as its condition. | Sets a live goal again after a clear as `/goal` and the condition as written, with no check of its first word. | The unit tests (`clear-goal.test.ts`) pin the command it sends; the parse is live behavior only. |
 | A `/goal` typed in the prompt reaches a plugin's `command.run` hook: command `goal`, the whole argument as `args`, origin kind `composer`. A `/goal` with nothing after it reaches it too, with `args` empty, and only opens the goal's status panel: it sets no goal and writes no goal record. Measured live with a probe plugin's `command.run` hook. On Claude Code 2.1.336, Haiku, Code Mode off: a `/goal` with words; a bare `/goal` with a goal active, which opened the "Goal active" panel, also while a turn ran under the panel and after the engine's own "Goal paused" line that follows nine blocked turn ends (the panel still read "Goal active"), and in that panel Enter, Tab, Down, a letter and Esc changed no goal; `/goal` and three spaces, which reached the hook with `args` empty and opened the same panel (the spaces did not show in the prompt). On 2.1.336, Haiku, Code Mode on: both forms, the bare one after the goal was achieved (a panel showing that goal). On 2.1.296: a bare `/goal` after a goal had ended ("No goal set"; the hook not watched). Read in Claude Code 2.1.336's code only, not measured live: the panel of a goal that Claude paused with its own pause tool ("Goal paused") has no key that changes the goal. Not measured: a bare `/goal` with no goal ever set in the session, and whether the hook runs before the goal's record reaches the transcript. | Counts a `/goal` that has words after it, for a clear's last check, and gives up a clear that waits for its `/clear` when one runs; a `/goal` with nothing after it, or white space only, counts for nothing. A `/goal` with words counts also where Claude Code's own `/goal` changes nothing (a clear word with no goal set, an argument over 4000 characters; read in 2.1.336's code): a known limit, so the handoff compacts instead of clearing. | The unit tests (`clear-compact.test.ts`) model the hook; the engine's order is live behavior only. |

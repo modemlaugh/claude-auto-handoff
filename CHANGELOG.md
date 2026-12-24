@@ -30,17 +30,20 @@
   such input started with the continuation ends in an API error or a safety
   refusal, the plugin sends it once on its own, so that a session with nobody
   at the keyboard does not stop there.
-- Claude Code no longer compacts a session before Claude can hand off. It
-  compacts by itself at the auto-compact window, which can be 400K tokens on
-  a model with a 1M window: under the ceiling, with no retention hint and no
-  continuation prompt. Where auto-handoff is on, the plugin now sets that
-  size to the model's full window with Claude Code's own `/autocompact`, and
-  says why in the transcript. It raises a smaller size that you set, too, and
+- The plugin keeps Claude Code from compacting a session before Claude can
+  hand off, where it can. Claude Code compacts by itself at the auto-compact
+  window, which can be 400K tokens on a model with a 1M window: under the
+  ceiling, with no retention hint and no continuation prompt. Where
+  auto-handoff is on, the plugin now sets that size to the model's full window
+  with Claude Code's own `/autocompact`, and says why in the transcript. It
+  raises a smaller size that you set, too, and
   Claude Code saves the size in your user settings, for every project. To
   keep a smaller one, turn auto-handoff off, then set it with `/autocompact`.
-  Where a smaller size holds all the same, the context gauge, the figures in
-  the system prompt, the notes at 65% and 70% and `/auto-handoff status`
-  count against it.
+  Where a smaller size holds all the same (an environment variable sets it,
+  say), the context gauge, the figures in the system prompt, the notes at 65%
+  and 70% and `/auto-handoff status` count against it. The command waits until
+  the session is idle, so a long turn that is under way when the size gets
+  smaller can still be compacted.
 - Installs follow the `stable` branch. The plugin list fetches the plugin
   from `stable`, which moves only at a release, so work merged to `main`
   reaches you at the next release. An install from the plugin marketplace
@@ -129,7 +132,7 @@
   with the command, where Claude could take them as yours. Your own
   `/handoff` passes on its words as you typed them. Under `claude -p`,
   where the plugin stays out of the way, a `/handoff` keeps every word.
-- Where the plugin cannot run (`claude -p`), the handoff skill's printed
+- Where the plugin hands nothing off (`claude -p`), the handoff skill's printed
   prompts are safer to paste. The continuation prompt comes in one code
   block behind a lead line that calls it Claude's note, not your
   instruction, between `<continuation>` tags, and you paste the whole

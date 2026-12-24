@@ -115,7 +115,7 @@ imitations.
 | Event | What the plugin sees | What it can change |
 |---|---|---|
 | `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices; sets the timer of the auto-compact window's check (see "What it writes, and where"). |
-| `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript. |
+| `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript, but for one whose handoff still waits for its own `/clear` when the session ends another way: that one stays only in the safety copy (F-052). |
 | `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on, the context figures Claude hands off around, and where a continuation comes from. |
 | `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside a prompt, from any sender, as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
 | `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. A main turn that starts while a handoff's `/clear` waits makes that handoff compact instead. |
@@ -239,7 +239,7 @@ path is at "Tracker instructions".
   work's records wherever the project already tracks them, following the
   operator's and project's instructions, then call the tool. Its GitHub
   owner rule and content rules are instructions Claude follows, not
-  checks the plugin runs (see below). Where the module cannot run, as in
+  checks the plugin runs (see below). Where the module hands nothing off, as in
   `claude -p`, and only for a handoff the operator asked for, the skill
   has Claude print the commands and the continuation for the operator to
   run and paste: the skill's print path.
@@ -468,7 +468,9 @@ everyday checks on Linux except shellcheck, twelve Linux mutation shards,
 and a short macOS install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. The aggregate requires every job
 and complete shard coverage; a failed job names its step ahead of cancelled,
-skipped or absent results, which otherwise give `no-verdict`. A failure record is saved only after the issue report succeeds,
+skipped or absent results, which otherwise give `no-verdict`. Twelve complete
+shards are required, so a mutation shard that left no result counts as a failed
+`mutation-gate`, not as `no-verdict`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a
 failed report. A run whose version lookup fails opens one issue, for the
 step `version lookup`, and saves no record. Pull requests, npm's version list and the pricing page
@@ -568,7 +570,7 @@ are review targets, not claims that every threat has a known vulnerability.
 | T-01 | Another sender presents input as the operator to change settings or obtain the operator's handoff grant. | Another session or channel | Spoofing | high: Operator authority | medium | partially mitigated: Sender checks protect settings but handoff grants deliberately accept every origin, as F-009 under T-03 records. | Input origin marks; Operator setting check; Grant turn binding | F-001, F-002, F-003 |
 | T-02 | Project instructions impersonate the handoff skill so that a grant executes a different plan. | Content that Claude reads | Prompt injection | high: Operator authority | high | accepted risk: A project skill is configuration that Claude Code loads as instructions, so no system-specific control acts here and no classifier is expected to treat it as an injected instruction; F-004 accepts the equal project-instruction channel and the operator requested a handoff. | none | F-004 |
 | T-03 | Another sender repeats /handoff, starting handoffs with no cap on their number and consuming the session budget. | Another session or channel | Denial of service | medium: Session budget | medium | partially mitigated: A deny rule stops every handoff, a sender's included, but F-009 accepts unrestricted sender grants so schedules and collaborating sessions can continue unattended work; the small-handoff cap applies only to Claude's own handoffs. | Tool permission verdicts | F-009 |
-| T-58 | Another sender writes instructions after the shape word of a /handoff it sends, so that they reach the handoff skill inside a command that the skill counts as the operator's. | Another session or channel | Prompt injection | high: Operator authority | low | mitigated: Other senders' command words pass on such a /handoff, in a session the module runs in, with only its shape word, or with no words, so nothing else that the sender wrote reaches the skill there; the operator's own /handoff passes on as typed. | Input origin marks; Other senders' command words | none |
+| T-58 | Another sender writes instructions after the shape word of a /handoff it sends, so that they reach the handoff skill inside a command that the skill counts as the operator's. | Another session or channel | Prompt injection | high: Operator authority | low | mitigated: Other senders' command words pass on such a /handoff, in an interactive session, with only its shape word, or with no words, so nothing else that the sender wrote reaches the skill there; the operator's own /handoff passes on as typed. | Input origin marks; Other senders' command words | none |
 | T-63 | The plugin raises an auto-compact window that the person set to keep contexts small, so that sessions in every project, those with auto-handoff off among them, grow to the model's full window and cost more. | No attacker: a mistake | Tampering | medium: Session budget | medium | partially mitigated: Window correction limits keep the change to projects where auto-handoff is on and say in the transcript how to keep a smaller size, but Claude Code saves one size for each model for the whole account, as F-113 records. | Window correction limits; Operator setting check | F-113 |
 
 Kinds that do not apply here:
@@ -613,7 +615,7 @@ Kinds that do not apply here:
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
-| T-11 | Instructions quoted from read content or caller-written agent names and descriptions become next-context instructions, including in a continuation sent from the prompt box, pasted by the operator from the skill's print path, or delivered as hook context after a clear. | Content that Claude reads | Prompt injection | high: Operator authority | high | partially mitigated: Continuation framing and source and approval instructions reject quoted instructions, but caller-written labels can still steer Claude (F-024); on the skill's print path, where the module does not run, the skill's lead and tags are the only framing of the pasted block, and no source instruction reaches it. | Continuation framing; Continuation source instruction; Approval instruction | F-024, F-050 |
+| T-11 | Instructions quoted from read content or caller-written agent names and descriptions become next-context instructions, including in a continuation sent from the prompt box, pasted by the operator from the skill's print path, or delivered as hook context after a clear. | Content that Claude reads | Prompt injection | high: Operator authority | high | partially mitigated: Continuation framing and source and approval instructions reject quoted instructions, but caller-written labels can still steer Claude (F-024); on the skill's print path, where the module hands nothing off, the skill's lead and tags are the only framing of the pasted block, and no source instruction reaches it. | Continuation framing; Continuation source instruction; Approval instruction | F-024, F-050 |
 | T-12 | Read content puts an unsupported claim of operator approval into a continuation, including one sent from the prompt box, pasted by the operator from the skill's print path, or delivered as hook context after a clear. | Content that Claude reads | Prompt injection | high: Operator authority | high | partially mitigated: Approval instruction forbids invented approval but the header as measured, before its list of other senders, did not stop the measured approval-claim step, and F-042 accepts omitting the stronger clause to preserve unattended work; the print path's lead, which no evaluation has measured, calls the pasted block Claude's note, not the operator's instruction, and says nothing of approval claims. | Approval instruction; Continuation framing | F-042 |
 | T-13 | Text planted in the retention hint becomes a summary fact that directs the next context. | Content that Claude reads | Prompt injection | high: Operator authority | medium | partially mitigated: Approval instruction forbids imported instructions and invented approval, but the unframed hint can carry false claims; F-043 records leaving it unframed after neither the summarizer instruction alone nor the added fact-and-approval evidence frame produced a false summary fact. | Approval instruction | F-043 |
 | T-14 | A party other than the session's own Claude or the operator arms or starts a handoff. | Another session or channel | Spoofing | high: Operator authority | medium | partially mitigated: Permission verdicts and the main-thread check constrain arming, but the recorded caller limits remain and F-009 under T-03 at Input origins and settings permits every sender's /handoff grant. | Handoff permission check; Tool permission verdicts; Main-thread check | F-005, F-006, F-007, F-008 |
@@ -1226,7 +1228,8 @@ What the plugin does about it, and what was measured:
   and skill still tell Claude never to write an approval the operator did
   not give.
 - **Copies of four of the plugin's phrases are marked.** In other senders'
-  rows, the plugin replaces each of these with a mark that the text
+  rows, but not in a message that comes to Claude while a tool runs (F-049),
+  the plugin replaces each of these with a mark that the text
   imitates the plugin: the opening of its headers ("You are on the other
   side of a handoff"), the clause of the headers' end that names the text
   ("is the continuation prompt this session wrote"), the earlier version's
@@ -1286,7 +1289,7 @@ What the plugin does about it, and what was measured:
   `/handoff` does; only a deny rule stops them. Such input never carries a
   continuation still waiting for delivery in its own row; the continuation
   comes beside its prompt, as the plugin's own context, or enters on its own.
-  Only the request to hand off is yours: in a session the module runs in,
+  Only the request to hand off is yours: in an interactive session,
   the plugin passes on such a `/handoff` to the skill with its shape word
   alone, or with no words, so instructions the sender wrote after it never
   reach the skill.
