@@ -1072,9 +1072,9 @@ Checked by: `bin/test-plugin-eval.sh`, `bin/test-plugin-eval-env.sh`
 
 #### Public content gate
 
-The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata and requires the configured model reader's verdict over the actual candidate; the list is not trusted gate configuration and the gate cannot prove reader compliance. It also reads the hidden details that a program writes into a pushed binary file (an image's or a PDF's metadata) with `exiftool`: a private keyword, a home folder's path, this machine's account or host name, a GPS position, or a value that `exiftool` names and does not give refuses the push, the reader reads the other fields, and a push of a binary file is refused where `exiftool` is missing.
+The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata and requires the configured model reader's verdict over the actual candidate; the list is not trusted gate configuration and the gate cannot prove reader compliance. A binary file goes out only when the gate could read everything that its program wrote into it beside the picture itself; what the gate cannot read refuses the push, by file and field. It reads those hidden details with `exiftool`: a private keyword, a local path, this machine's account or host name, a position, a value or a field that `exiftool` does not give or does not know, or its warning that it could not read a part refuses the push, and the reader reads the other fields. Only a JPEG, a PNG, a WebP, a HEIC or an AVIF picture can pass, since `exiftool` can leave out a part of another kind of file (a GIF, a TIFF, an archive) and say nothing; a PDF or a PostScript file is always refused; and a push of a binary file is refused where `exiftool` is missing. A text file that embeds a file as base64 (a picture in an SVG) is refused by its line, since no check reads that file.
 
-Where: `bin/privacy-gate.py` (Home, scan, metadata, metadata_scan, judge, commit, push); `git-hooks/`
+Where: `bin/privacy-gate.py` (Home, scan, embedded, metadata, metadata_scan, unreadable, judge, commit, push); `git-hooks/`
 Checked by: `bin/test-privacy-gate.sh`
 
 #### Gate reader framing
