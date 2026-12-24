@@ -1146,6 +1146,7 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        found += home.scan(text.encode('"'"'utf-8'"'"'), label, path)@@        found += []@@hidden details: metadata keywords bypass the gate home'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if local.search(text):@@        if False:@@hidden details: metadata local paths pass'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if text.startswith('"'"'(Binary data '"'"'):@@        if False:@@hidden details: a value that exiftool names and does not give passes unread'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@: holds data that no check reads'"'"')@@: holds data that no check reads {text}'"'"')@@hidden details: a refusal prints the value that a file put there'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@json.dumps(value, ensure_ascii=False)@@json.dumps(value)@@hidden details: a keyword with an accent in a list of values is scanned in its escaped form'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if any(pattern.search(text) for pattern in names):@@        if False:@@hidden details: metadata machine identities pass'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if re.search(r'"'"'(?i)(?:^|:)GPS(?:Latitude|Longitude|Position|Coordinates|DestLatitude|DestLongitude)'"'"', field):@@        if False:@@hidden details: metadata GPS positions pass'
