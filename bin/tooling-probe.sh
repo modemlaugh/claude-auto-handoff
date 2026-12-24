@@ -1017,7 +1017,7 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 # git-hooks/pre-push).
 'bin/privacy-gate.py@@test-privacy-gate.sh@@if path and not listed(path, names) and ('"'"'off'"'"', path) not in seen:@@if False:@@the gate: a file off the published list is pushed'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@new = git('"'"'rev-list'"'"', '"'"'--reverse'"'"', *tips, '"'"'--not'"'"', *known).decode().split()@@new = git('"'"'rev-list'"'"', '"'"'-n1'"'"', *tips, '"'"'--not'"'"', *known).decode().split()@@the gate: only the newest commit is checked, so a file or a keyword in an earlier commit is pushed'
-'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(git('"'"'cat-file'"'"', '"'"'blob'"'"', blob), path, path)]@@for hit in []]@@the gate: a keyword in a pushed file is not seen'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(data, path, path)]@@for hit in []]@@the gate: a keyword in a pushed file is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@what = home.hit(path)@@what = None@@the gate: a keyword in a pushed file'"'"'s path is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(git('"'"'log'"'"', '"'"'-1'"'"', '"'"'--format=%B'"'"', commit), '"'"'message'"'"')]@@for hit in []]@@the gate: a keyword in a commit message is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@if os.path.isdir(os.path.join(folder, n)):@@if False:@@the gate: the folder names are no keywords'
