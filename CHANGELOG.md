@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 - 2026-12-23
+## 0.4.0 - 2026-12-24
 
 - The calibrated figure is now the size the cost model picks, with nothing
   taken off it. The plugin used to subtract how far past the figure
