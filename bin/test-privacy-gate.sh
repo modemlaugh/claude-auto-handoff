@@ -179,7 +179,7 @@ import struct, sys, zlib
 kind, value, path = sys.argv[1:]
 def chunk(name, body):
     return struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
-def tiff(gps=False):
+def tiff(gps=False, tag=315):
     # One ASCII artist, or a GPS directory with a latitude in rationals.
     if gps:
         return (b'II*\0' + struct.pack('<I', 8) + struct.pack('<H', 1) +
@@ -188,7 +188,47 @@ def tiff(gps=False):
                 struct.pack('<IIIIII', 1, 1, 2, 1, 3, 1))
     data = value.encode() + bytes(1)
     return (b'II*\0' + struct.pack('<I', 8) + struct.pack('<H', 1) +
-            struct.pack('<HHII', 315, 2, len(data), 26) + bytes(4) + data)
+            struct.pack('<HHII', tag, 2, len(data), 26) + bytes(4) + data)
+def png(before=b'', after=b'', palette=b''):
+    colour = 3 if palette else 2
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, colour, 0, 0, 0)) + before + palette +
+            chunk(b'IDAT', zlib.compress(bytes(2 if palette else 4))) + after + chunk(b'IEND', b''))
+def jpeg(marker, body):
+    return b'\xff\xd8\xff' + marker + struct.pack('>H', len(body) + 2) + body + b'\xff\xda\0\x08\x01\x01\0\0?\0\xff\xd9'
+def xmp(body, name='dc', space='http://purl.org/dc/elements/1.1/'):
+    return ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            f'<rdf:Description rdf:about="" xmlns:{name}="{space}">{body}</rdf:Description></rdf:RDF></x:xmpmeta>').encode()
+def items(tag, texts):
+    return f'<{tag}><rdf:Bag>' + ''.join(f'<rdf:li>{t}</rdf:li>' for t in texts) + f'</rdf:Bag></{tag}>'
+def packed(packet):
+    # XMP in a compressed text chunk, which the scan of the raw bytes cannot read.
+    return chunk(b'iTXt', b'XML:com.adobe.xmp\0\x01\0\0\0' + zlib.compress(packet))
+def box(name, body, full=None):
+    body = body if full is None else struct.pack('>I', full) + body
+    return struct.pack('>I', len(body) + 8) + name + body
+def heic(exif):
+    # The boxes of a HEIC with a picture item, and an EXIF item when exif is not empty.
+    head = box(b'ftyp', b'heic' + bytes(4) + b'mif1heic')
+    parts = [bytes(16)] + ([struct.pack('>I', 6) + b'Exif\0\0' + exif] if exif else [])
+    kinds = [b'hvc1', b'Exif']
+    infos = b''.join(box(b'infe', struct.pack('>HH', n + 1, 0) + kinds[n] + b'\0', 2 << 24) for n in range(len(parts)))
+    def meta(start):
+        places = b''
+        for n, part in enumerate(parts):
+            places += struct.pack('>HHHII', n + 1, 0, 1, start, len(part))
+            start += len(part)
+        return box(b'meta', box(b'hdlr', bytes(4) + b'pict' + bytes(13), 0) + box(b'pitm', struct.pack('>H', 1), 0) +
+                   box(b'iinf', struct.pack('>H', len(parts)) + infos, 0) +
+                   box(b'iloc', b'\x44\0' + struct.pack('>H', len(parts)) + places, 0) +
+                   box(b'iprp', box(b'ipco', box(b'ispe', struct.pack('>II', 8, 8), 0)) +
+                       box(b'ipma', struct.pack('>IHBB', 1, 1, 1, 1), 0)), 0)
+    return head + meta(len(head) + len(meta(0)) + 8) + box(b'mdat', b''.join(parts))
+def profile():
+    # A colour profile with one curve.
+    curve = b'curv' + bytes(4) + struct.pack('>IH', 1, 256) + bytes(2)
+    body = b'\0' * 4 + b'test' + bytes(4) + b'mntrRGB XYZ ' + bytes(12) + b'acsp' + bytes(88)
+    body += struct.pack('>I', 1) + b'rTRC' + struct.pack('>II', 144, len(curve)) + curve
+    return chunk(b'iCCP', b'test\0\0' + zlib.compress(struct.pack('>I', len(body)) + body[4:]))
 if kind in ('png', 'compressed', 'clean'):
     tag = b'' if kind == 'clean' else chunk(b'zTXt', b'Comment\0\0' + zlib.compress(value.encode())) if kind == 'compressed' else chunk(b'tEXt', b'Comment\0' + value.encode())
     data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + tag + chunk(b'IDAT', zlib.compress(bytes(4))) + chunk(b'IEND', b'')
@@ -197,8 +237,48 @@ elif kind == 'tiff':
 elif kind in ('artist', 'gps', 'comment'):
     body = value.encode() if kind == 'comment' else b'Exif\0\0' + tiff(kind == 'gps')
     data = b'\xff\xd8\xff' + (b'\xfe' if kind == 'comment' else b'\xe1') + struct.pack('>H', len(body) + 2) + body + b'\xff\xda\0\x08\x01\x01\0\0?\0\xff\xd9'
-elif kind == 'pdf':
-    data = b'%PDF-1.4\n%' + bytes([255]) + b'\n'
+elif kind == 'heic':
+    data = heic(tiff())
+elif kind == 'clean-heic':
+    data = heic(b'')
+elif kind == 'xmp':
+    data = jpeg(b'\xe1', b'http://ns.adobe.com/xap/1.0/\0' + xmp(items('dc:creator', [value])))
+elif kind == 'iptc':
+    record = b'\x1c\x02\x50' + struct.pack('>H', len(value)) + value.encode()
+    data = jpeg(b'\xed', b'Photoshop 3.0\x008BIM\x04\x04\0\0' + struct.pack('>I', len(record)) + record + bytes(len(record) % 2))
+elif kind == 'shown':
+    # The position of the place that a picture shows, in the IPTC Extension's XMP.
+    place = '<rdf:Bag><rdf:li rdf:parseType="Resource"><e:GPSLatitude>1,2.0N</e:GPSLatitude></rdf:li></rdf:Bag>'
+    data = png(packed(xmp('<i:LocationShown xmlns:e="http://ns.adobe.com/exif/1.0/">' + place + '</i:LocationShown>',
+                          'i', 'http://iptc.org/std/Iptc4xmpExt/2008-02-29/')))
+elif kind == 'speed':
+    data = png(packed(xmp('<x:ISOSpeedLatitudeyyy>100</x:ISOSpeedLatitudeyyy>', 'x', 'http://cipa.jp/exif/1.0/')))
+elif kind == 'list':
+    data = png(packed(xmp(items('dc:subject', value.split('|')))))
+elif kind == 'many':
+    data = png(packed(xmp(items('dc:subject', ['fine'] * 1000 + [value]))))
+elif kind == 'field':
+    data = png(packed(xmp(f'<{value}:Build>7</{value}:Build>', value, 'urn:example')))
+elif kind == 'unnamed':
+    data = png(chunk(b'eXIf', tiff(tag=51000)))
+elif kind == 'picture':
+    data = png(profile(), palette=chunk(b'PLTE', bytes(3)))
+elif kind == 'late-text':
+    data = png(after=chunk(b'tEXt', b'Comment\0' + value.encode()))
+elif kind == 'chunk':
+    data = png(chunk(b'prVW', zlib.compress(value.encode())))
+elif kind == 'png-tail':
+    data = png() + zlib.compress(value.encode())
+elif kind == 'jpeg-tail':
+    data = jpeg(b'\xfe', b'fine') + zlib.compress(value.encode())
+elif kind == 'gif':
+    data = b'GIF89a\1\0\1\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\1\0\1\0\0\2\2D\1\0;' + zlib.compress(value.encode())
+elif kind == 'postscript':
+    data = b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 1 1\n%%EOF\n'
+elif kind == 'utf16':
+    data = ('<svg><image href="data:image/png;base64,' + 'A' * 40 + '"/></svg>\n').encode('utf-16-le')
+elif kind in ('pdf', 'text-pdf', 'late-pdf'):
+    data = {'pdf': b'%PDF-1.4\n%' + bytes([255]) + b'\n', 'text-pdf': b'%PDF-1.4\n', 'late-pdf': b'fine\n%PDF-1.4\n'}[kind]
     offsets = [0]
     for number, body in enumerate(('<< /Type /Catalog /Pages 3 0 R >>', '<< /Author (' + value + ') >>', '<< /Type /Pages /Count 0 /Kids [] >>'), 1):
         offsets.append(len(data))
@@ -217,7 +297,7 @@ fixture() {
   on "details-$fixture_number" && python3 -I "$WORK/details.py" "$1" "$2" "$pub/handoff/details.bin" &&
     g add handoff/details.bin && commit "a file"
 }
-for kind in png compressed artist comment tiff pdf; do
+for kind in png compressed artist comment tiff pdf heic xmp iptc; do
   fixture "$kind" secretproject || exit 1
   check "hidden details in $kind refuse by field" 1 "handoff/details.bin: metadata " push
 done
@@ -235,32 +315,115 @@ for value in '/Users/sample/private' 'C:\Users\sample\private'; do
   fixture compressed "$value" || exit 1
   check "home paths on each platform refuse" 1 "local path" push
 done
-fixture unknown fine || exit 1
-check "an unknown binary passes to the reader" 0 "" push
-truth "unknown binary has its section" grep -qF '=== metadata handoff/details.bin' "$WORK/reader-last"
+# shellcheck disable=SC2088  # the tilde is the text of the value.
+for value in 'C:\Documents and Settings\sample\private' '/Volumes/sample/private' '/private/sample/file' \
+  '/var/folders/sample/file' '/tmp/sample/file' '~/sample/file'; do
+  fixture compressed "$value" || exit 1
+  check "the local path $value refuses" 1 "local path" push
+done
+for kind in clean-heic picture; do
+  fixture "$kind" fine || exit 1
+  check "the picture's own data and colour tables pass ($kind)" 0 "" push
+done
+truth "the reader is told of the metadata sections" grep -qF 'in a section "=== metadata" for each of 1 binary file(s)' "$WORK/reader-last"
+fixture late-text fine || exit 1
+check "a text chunk after the picture, which the tool warns of and reads, passes" 0 "" push
+fixture speed fine || exit 1
+check "an exposure tag with Latitude in its name is no position" 0 "" push
+fixture shown fine || exit 1
+check "a position in a field of another name refuses" 1 "LocationShownGPSLatitude: holds a GPS position" push
+fixture list 'fine|C:\Users\sample\private' || exit 1
+check "each value of a list is checked as its own text" 1 "holds a local path" push
+fixture unnamed "$(printf 'x%.0s' $(seq 70))"'/Users/sample/private' || exit 1
+check "a long value is read whole" 1 "holds a local path" push
+truth "a field that the tool has no name for refuses" grep -qF 'is a field that exiftool does not know' "$WORK/out"
+fixture compressed "$(printf 'fine\001words')" || exit 1
+check "a value given as raw bytes refuses" 1 "metadata PNG:Comment: holds data that no check reads" push
+fixture field secretproject || exit 1
+check "a keyword in a field's name refuses" 1 "holds a match of 'secretproject'" push
+fixture compressed "data:image/png;base64,$(printf 'A%.0s' $(seq 40))" || exit 1
+check "a file embedded in a field refuses" 1 "metadata PNG:Comment: embeds a file" push
+fixture many fine || exit 1
+check "a list that the tool cuts short refuses by its warning" 1 "metadata ExifTool:Warning: exiftool could not read all" push
+fixture png-tail fine || exit 1
+check "data after a PNG's end refuses" 1 "metadata ExifTool:Warning: exiftool could not read all" push
+fixture jpeg-tail fine || exit 1
+check "data after a JPEG's end refuses" 1 "metadata File:Trailer: holds data that no check reads" push
+fixture chunk fine || exit 1
+check "a PNG's private chunk refuses" 1 "metadata PNG:prVW: is a chunk that no check reads" push
+for kind in unknown gif; do
+  fixture "$kind" fine || exit 1
+  check "a kind of file that can hold unread data refuses ($kind)" 1 "metadata File:MIMEType: a file of this kind" push
+done
+for kind in pdf text-pdf late-pdf; do
+  fixture "$kind" fine || exit 1
+  check "a clean PDF refuses ($kind)" 1 "is a PDF, which is never published" push
+done
+fixture text-pdf secretproject || exit 1
+check "a PDF of plain text has its details read" 1 "metadata PDF:Author" push
+fixture postscript fine || exit 1
+check "a clean PostScript file refuses" 1 "is a PostScript file, which is never published" push
+# A path that is not UTF-8: made in the index, since a Mac's disk refuses the name.
+odd_path() {
+  local blob tree
+  fixture clean fine || return 9
+  blob=$(g rev-parse HEAD:handoff/details.bin)
+  printf '100644 %s\thandoff/caf\351.png\n' "$blob" | g update-index --index-info || return 9
+  tree=$(g write-tree) && g reset -q || return 9
+  g push -q origin "$(g commit-tree "$tree" -p main -m "a file"):refs/heads/details-odd-path"
+}
+check "a binary file whose path is not UTF-8 passes" 0 "" odd_path
+truth "and its section has the path escaped" grep -qF '=== metadata handoff/caf\udce9.png' "$WORK/reader-last"
+# A file embedded in a text: the payload is made here, so no file holds one.
+payload=$(printf 'A%.0s' $(seq 40))
+embeds() {
+  on "embeds-$1" && printf '<svg>\n<image href="data:image/png%s,%s"/>\n</svg>\n' "$2" "$3" >"$pub/handoff/drawing.svg" &&
+    g add handoff/drawing.svg && commit "a drawing"
+}
+embeds plain ';base64' "$payload" || exit 1
+check "a picture embedded in an SVG refuses by line" 1 "handoff/drawing.svg:2: embeds a file" push
+truth "  and the refusal does not print the payload" sh -c '! grep -qF "$2" "$1"' sh "$WORK/out" "$payload"
+embeds case ';BASE64' "$payload" || exit 1
+check "  and with the word in capitals" 1 "handoff/drawing.svg:2: embeds a file" push
+embeds reference "$(printf '&#%s;base64' 59)" "$payload" || exit 1
+check "  and with a character reference in it" 1 "handoff/drawing.svg:2: embeds a file" push
+fixture utf16 fine || exit 1
+check "  and in UTF-16" 1 "handoff/details.bin:1: embeds a file" push
+embeds named ';base64' ' as a text names it' && put handoff/plain.svg '<svg><title>fine</title></svg>' && commit "a plain drawing" || exit 1
+check "a plain SVG and a text that only names the encoding pass" 0 "" push
 fixture compressed secretproject || exit 1
 printf 'handoff/details.bin\tsecretproject\n' >>"$home/allowed.txt"
 check "an allowed metadata value passes" 0 "" push
 printf 'README.md\tJane Secretproject\n' >"$home/allowed.txt"
 # Identity seams replace only the runtime lookup in a copy under test.
-python3 -I - "$GATE" "$WORK/identity-gate.py" <<'PYSEAM'
+cat >"$WORK/seam.py" <<'PYSEAM'
 import sys
-s = open(sys.argv[1]).read().replace('getpass.getuser()', '"fixtureaccount"').replace('socket.gethostname()', '"fixturehost"')
+s = open(sys.argv[1]).read().replace('getpass.getuser()', sys.argv[3]).replace('socket.gethostname()', sys.argv[4])
 open(sys.argv[2], 'w').write(s)
 PYSEAM
+python3 -I "$WORK/seam.py" "$GATE" "$WORK/identity-gate.py" '"fixtureaccount"' '"fixturehost.local"'
+python3 -I "$WORK/seam.py" "$GATE" "$WORK/generic-gate.py" '"abc"' '"localhost"'
 cp "$pub/bin/privacy-gate.py" "$WORK/original-gate.py"
 for name in fixtureaccount fixturehost; do
   fixture compressed "$name" || exit 1
   cp "$WORK/identity-gate.py" "$pub/bin/privacy-gate.py"
   check "runtime identity $name refuses" 1 "machine identity" push
 done
+fixture compressed 'abc on localhost' || exit 1
+cp "$WORK/generic-gate.py" "$pub/bin/privacy-gate.py"
+check "a short account name and a generic host name are no identity" 0 "" push
+cp "$WORK/original-gate.py" "$pub/bin/privacy-gate.py"
+truth "the gate under test is back after the identity cases" cmp -s "$GATE" "$pub/bin/privacy-gate.py"
+fixture clean fine && printf 'fine words\n' >"$pub/handoff/words.txt" && g add handoff/words.txt && commit "words" || exit 1
+check "a small part size splits the reader's content" 0 "" env PRIVACY_GATE_CHUNK_BYTES=1 git -C "$pub" push -q origin HEAD:refs/heads/details-parts
+truth "a metadata section starts a part of its own" sh -c 'grep -qF "=== metadata " "$1" && ! grep -qF "diff --git " "$1"' sh "$WORK/reader-last"
 fixture compressed '/home/sample/private' || exit 1
 check "a local home path refuses" 1 "local path" push
 # Shadow only ExifTool: all other tools remain available.
 mkdir "$WORK/tool-bin"
 cat >"$WORK/tool-bin/exiftool" <<'TOOL'
 #!/bin/sh
-if [ "$*" = '-j -G1:4 -a -u -ee -' ]; then
+if [ "$*" = '-j -G1:4 -a -u -ee -api LimitLongValues=0 -all -Trailer -' ]; then
   printf '[{"PNG:Comment":"secretproject"}]'
 else
   printf '[{}]'
@@ -279,6 +442,19 @@ chmod +x "$WORK/tool-bin/exiftool"
 check "a failed tool refuses" 1 "exiftool" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-tool
 printf '#!/bin/sh\nprintf invalid\n' >"$WORK/tool-bin/exiftool"
 check "invalid tool JSON refuses" 1 "could not be checked" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-json
+printf '#!/bin/sh\nprintf "[{},{}]"\n' >"$WORK/tool-bin/exiftool"
+check "tool JSON of another shape refuses" 1 "expected one JSON object" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-shape
+truth "  and a tool that is there is not to be installed" sh -c '! grep -qF "brew install" "$1"' sh "$WORK/out"
+printf '#!/bin/sh\nprintf "%%s" "[{\\"File:MIMEType\\":\\"image/png\\",\\"PNG:Error\\":\\"fine\\"}]"\n' >"$WORK/tool-bin/exiftool"
+check "an error field refuses" 1 "metadata error" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-error
+printf '#!/bin/sh\nsleep 5\nprintf "%%s" "[{\\"File:MIMEType\\":\\"image/png\\"}]"\n' >"$WORK/tool-bin/exiftool"
+sed 's/timeout=60/timeout=1/' "$GATE" >"$pub/bin/privacy-gate.py"
+check "a tool that gives no answer in its time refuses" 1 "timed out after 1 seconds" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-slow
+cp "$WORK/original-gate.py" "$pub/bin/privacy-gate.py"
+printf '#!/bin/sh\nexit 7\n' >"$WORK/tool-bin/exiftool"
+fixture text-pdf fine || exit 1
+check "a PDF that the tool cannot read is refused as a PDF" 1 "is a PDF, which is never published" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-pdf
+fixture clean fine || exit 1
 # A PATH with the needed executables, but no ExifTool.
 mkdir "$WORK/no-exiftool"
 for tool in git python3 sh cat grep; do
