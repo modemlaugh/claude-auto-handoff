@@ -270,6 +270,7 @@ chmod +x "$WORK/tool-bin/exiftool"
 check "every metadata extraction option is present" 1 "metadata PNG:Comment" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-options
 printf '#!/bin/sh\nprintf "%%s" "[{\\"IFD1:ThumbnailImage\\":\\"(Binary data 900 bytes, use -b option to extract)\\"}]"\n' >"$WORK/tool-bin/exiftool"
 check "a value that the tool names and does not give refuses by field" 1 "metadata IFD1:ThumbnailImage: holds data that no check reads" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-preview
+truth "  and the refusal does not print the value, which a file can fill with anything" sh -c '! grep -qF "900 bytes" "$1"' sh "$WORK/out"
 printf '#!/bin/sh\nprintf "%%s" "[{\\"XMP-dc:Creator\\":[\\"fine\\",\\"%s\\"]}]"\n' "$(printf 'secr\303\251tproject')" >"$WORK/tool-bin/exiftool"
 printf '%s\n' "$(printf 'secr\303\251tproject')" >>"$home/keywords.txt"
 check "a keyword with an accent in a list of values refuses" 1 "metadata XMP-dc:Creator" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-list

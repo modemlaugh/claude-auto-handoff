@@ -402,9 +402,10 @@ def metadata_scan(home, fields, path):
         if local.search(text):
             found.append(f'{label}: holds a local path')
         # exiftool names such a value and does not give it (a preview image, a
-        # maker's note), so neither this scan nor the reader would read it.
+        # maker's note), so neither this scan nor the reader would read it. the
+        # value itself is not printed: a file can fill it with anything.
         if text.startswith('(Binary data '):
-            found.append(f'{label}: holds data that no check reads {text}')
+            found.append(f'{label}: holds data that no check reads')
         if any(pattern.search(text) for pattern in names):
             found.append(f'{label}: holds a machine identity')
         if re.search(r'(?i)(?:^|:)GPS(?:Latitude|Longitude|Position|Coordinates|DestLatitude|DestLongitude)', field):
