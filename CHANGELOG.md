@@ -19,8 +19,8 @@
   versions, the calibration is written as before.
 - A calibration that cannot be read for a moment is no longer written over.
   The next change to it started from an empty one, so every record of the
-  project's handoffs was lost. Now that change is left out, and a line in
-  the transcript says so.
+  project's handoffs was lost. Now that change is left out, and the
+  transcript says so, though not every time.
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
   starts the first turn after a handoff. That turn ran without it, on the

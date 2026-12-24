@@ -45,9 +45,9 @@ const TOLERANCE = 0.02
 const TABLE_STEP = 50_000
 const PER_REQUESTS = 10_000
 // the tries of one change of the calibration to land on the value it read,
-// before it is written as it is. a miss takes another session's write between
-// one read and its write, so five in a row are not expected; the bound is
-// there so that no run of writes can hold a hook in the loop.
+// before it is written as it is. a miss takes a version that moved between one
+// read and its write, or a refused read, so five in a row are not expected;
+// the bound is there so that no run of misses can hold a hook in the loop.
 const CHANGE_TRIES = 5
 // why the handoff cost leaves a record out, as metrics says it.
 const UNFINISHED_WHY = 'a recovery is whole at the first edit or commit'
@@ -238,12 +238,13 @@ function isVersionedRead(answer: unknown): answer is StoreRead {
 // here. two sessions of a project can change it at the same moment, and a
 // write of the whole value would then undo the other's. so the value is read
 // with its version and written only while that version stands; on a miss it
-// is read and changed again, at once. `change` may run several times, so it
-// only works the new value out.
-// after the last miss, where the store gives no versions, and where the read
-// with the version fails (it may write, so it can fail where a plain read
-// does not), the change is written whatever the store holds by then: the last
-// write wins. where the plain read fails too, nothing is written: a change of
+// is read and changed again, at once. a refused read is a miss too: a read
+// with the version may write, so it can fail where a plain read does not,
+// while another session holds the store. `change` may run several times, so
+// it only works the new value out.
+// after the last miss, and where the store gives no versions, the change is
+// written whatever the store holds by then: the last write wins. where the
+// plain read after the last miss fails too, nothing is written: a change of
 // an empty calibration would drop every record the store holds. that error,
 // and one of the write, is the caller's to handle.
 export async function changeCalibration($: EngineInterface, root: string, change: (now: Calibration) => Calibration) {
@@ -253,7 +254,7 @@ export async function changeCalibration($: EngineInterface, root: string, change
     try {
       held = await $.store.get(key, { isVersioned: true })
     } catch {
-      break
+      continue
     }
     if (!isVersionedRead(held)) {
       // no versions: what came back is the value itself.
