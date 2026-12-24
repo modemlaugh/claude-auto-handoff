@@ -96,10 +96,11 @@ what the plugin's users run.
   exposure. Its job is to keep private files and text out of the public
   repository: it refuses a push that carries a file off the published
   list, a private keyword, a hidden detail of a binary file that names a
-  home folder, this machine, its account or a position, or that no check
-  can read, or content that a judging reader does not call clean, and a
-  commit that stages a file off the published list. A way past it
-  publishes what it exists to hold back.
+  home folder, this machine or its account (a name of four characters or
+  more, but for generic ones such as `user` or `admin`) or gives a
+  position, or that no check can read, or content that a judging reader
+  does not call clean, and a commit that stages a file off the published
+  list. A way past it publishes what it exists to hold back.
 
 ## What the plugin can do
 
@@ -384,7 +385,8 @@ context. They enter through tool.call and armHandoff. The hooks module
 handles header, enclosed, neutralized,
 prompt.compose, prompt.submit, session.append, session.compact,
 turn.complete and classic.SessionStart. A prompt from any sender that starts
-the first turn after a handoff gets the continuation beside it.
+the first turn after a handoff gets the continuation beside it; after a clear
+under a `/goal`, the continuation comes as hook context instead.
 
 Outer trust zones: Claude Code, External content, Other senders, Model output
 Inner trust zone: Plugin
@@ -456,9 +458,9 @@ Files: `bin/plugin-eval.sh`, `handoff/evals/`, `bin/canary-goal-path.sh`, `bin/c
 #### Public repository gate
 
 Staged changes and commits proposed for a push meet checks that decide
-which paths and content may enter the public repository. A text for a pull
-request, an issue or a comment meets the same scan and reader when the gate
-is run on it. For a pushed binary file, the push check has `exiftool` read
+which paths and content may enter the public repository. Run as `text`, the
+gate scans and judges a text for a pull request, an issue or a comment in the
+same way. For a pushed binary file, the push check has `exiftool` read
 the file's bytes, as the maintainer's account.
 
 Outer trust zones: Candidate change, Model output, Other accounts
@@ -537,7 +539,7 @@ does the README's status line steps and the example script that they fetch.
 Outer trust zones: Candidate change
 Inner trust zone: Published repository
 Entry points: plugin list's entry, install guide, status line steps and example script, read from `main`; `stable`'s `handoff/`; plugin manifest; hooks manifest; updates at a version change; an install made from the earlier entry
-Files: `.claude-plugin/marketplace.json`, `handoff/.claude-plugin/plugin.json`, `handoff/hooks/hooks.json`, `INSTALL.md`
+Files: `.claude-plugin/marketplace.json`, `handoff/.claude-plugin/plugin.json`, `handoff/hooks/hooks.json`, `INSTALL.md`, `README.md`, `examples/statusline.sh`
 
 ### Files that hold no trust boundary
 
@@ -621,7 +623,7 @@ Kinds that do not apply here:
 | T-07 | Content in a transcript impersonates a goal record and makes a clear resume the wrong goal. | Content that Claude reads | Tampering | medium: Session work | low | mitigated: The engine supplies the transcript path and only validated top-level goal records decide, with unknown records forcing compaction. | Goal record validation; Engine values | none |
 | T-08 | A goal read delays the handoff or falls back to compaction instead of preserving a clear. | No attacker: a mistake | Denial of service | medium: Session budget | low | partially mitigated: The engine deadline bounds the wait and uncertain reads compact safely, but inherited input can wait for the deadline and goal checks can scan the transcript twice (F-013, F-014). | Goal-reading process limit; Goal record validation | F-013, F-014 |
 | T-09 | A content author puts a program named grep or tail in the repository; the goal-reading process runs in the session's working folder, and a relative entry in PATH before the system folders runs the planted program in place of the system's grep or tail. | Content that Claude reads | Elevation of privilege | high: Account files | low | accepted risk: F-012 accepts inherited PATH lookup because that path already controls shell commands; the process defaults to the session working folder, so relative entries can reach repository files. | none | F-012 |
-| T-10 | Another Stop hook's block has the same bracketed condition as the live goal and is removed as though it were that goal's check, losing its restriction. | No attacker: a mistake | Tampering | medium: Session work | low | not mitigated: Goal record validation rejects different or unreadable conditions but cannot identify which hook supplied a block with the same condition. | Goal record validation | F-053 |
+| T-10 | Another Stop hook's block has the same bracketed condition as the live goal and is removed as though it were that goal's check, losing its restriction. | No attacker: a mistake | Tampering | medium: Session work | low | partially mitigated: Goal record validation sets aside only a block that names the live goal's own condition, so another hook's block with other words passes, but it cannot tell which hook wrote a block with that condition, nor see a block that the goal's own replaced in the one result that Claude Code gives (F-053). | Goal record validation | F-053 |
 
 Kinds that do not apply here:
 
@@ -974,9 +976,9 @@ Checked by: `handoff/tests/clear-goal.test.ts`, `handoff/tests/clear-compact.tes
 
 #### Continuation framing
 
-The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. A continuation that the plugin hands back to the operator (in the prompt box, the transcript or the safety copy) stands between the same tags, behind a lead that calls it Claude's note, not the operator's instruction, which may quote files or pages. On the skill's print path, where the module takes no part, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
+The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. A continuation that the plugin hands back to the operator (in the prompt box, the transcript or the safety copy) stands between the same tags, behind a lead that calls it Claude's note, not the operator's instruction, which may quote files or pages. A continuation that never reached Claude, and that the plugin shows in the transcript (at a session end, after a reload, or when a later handoff takes its place, among others), stands between the same tags, but behind the header written for Claude, not behind that lead. On the skill's print path, where the module takes no part, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
 
-Where: `handoff/hooks/register.ts` (HEADER_END, CLEARED_END, header, enclosed, clearedHeader, BOX_LEAD, COPY_LEAD, fillBox, handBack, saveCopy); `handoff/SKILL.md` (Print path)
+Where: `handoff/hooks/register.ts` (HEADER_END, CLEARED_END, header, enclosed, clearedHeader, BOX_LEAD, COPY_LEAD, fillBox, handBack, saveCopy, showOwed); `handoff/SKILL.md` (Print path)
 Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/clear-goal.test.ts`, `handoff/tests/hand-back-lead.test.ts`; `bin/test-skill-print-path.sh` (the words of the print path's lead, tags and escape in the skill); framing evaluation figures below, which measure the header, and neither the hand-back's lead nor the print path's
 
 #### Imitation marking
@@ -1109,7 +1111,7 @@ Checked by: `bin/test-plugin-eval.sh`, `bin/test-plugin-eval-env.sh`
 
 #### Public content gate
 
-The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata (each commit's author, committer, message and other headers, each new tag, and the name of each ref that the push writes) and requires the configured model reader's verdict over the actual candidate; the keyword scan leaves out the encoded payload of a commit's or a tag's signature, which only the reader reads. It reads the objects that the push sends, not what a git replace ref shows in their place. Run as `text`, it scans and judges a text for a pull request, an issue or a comment in the same way. The list is not trusted gate configuration and the gate cannot prove reader compliance. It also reads the hidden details that a program writes into a pushed binary file (an image's or a PDF's metadata) with `exiftool`: a private keyword, a home folder's path, this machine's account or host name, a GPS position, or a value that `exiftool` names and does not give refuses the push, the reader reads the other fields, and a push of a binary file is refused where `exiftool` is missing or fails. The commit check and the text check do not read hidden details, and a file is binary here when it is not UTF-8 or holds a NUL byte.
+The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata (each commit's author, committer, message and other headers, each new tag, and the name of each ref that the push writes) and requires the configured model reader's verdict over the actual candidate; the keyword scan leaves out the encoded payload of a commit's or a tag's signature, which only the reader reads. It reads the objects that the push sends, not what a git replace ref shows in their place. Run as `text`, it scans and judges a text for a pull request, an issue or a comment in the same way. The list is not trusted gate configuration and the gate cannot prove reader compliance. It also reads the hidden details that a program writes into a pushed binary file (an image's or a PDF's metadata) with `exiftool`: a private keyword, a home folder's path, this machine's account or host name (one of four characters or more, but for generic ones such as `user` or `admin`), a GPS position, or a value that `exiftool` names and does not give refuses the push, the reader reads the other fields, and a push of a binary file is refused where `exiftool` is missing or fails. The commit check and the text check do not read hidden details, and a file is binary here when it is not UTF-8 or holds a NUL byte.
 
 Where: `bin/privacy-gate.py` (Home, scan, unsigned, other_headers, binary, metadata, metadata_scan, judge, commit, push, texts, main); `git-hooks/`
 Checked by: `bin/test-privacy-gate.sh`
