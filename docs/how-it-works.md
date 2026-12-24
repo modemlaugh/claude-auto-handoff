@@ -63,8 +63,8 @@ When the main turn that armed the handoff ends normally, the handoff
   attribute or fullwidth forms, is changed (`</continuation>` becomes
   `<\/continuation>`), so it cannot end the block early. The header's words
   were measured live against the earlier header on the models the plugin
-  targets, and a change to them is measured again; the list of senders
-  other than the operator came after that measure, and is owed one. When
+  targets, and measured again with the list of senders other than the
+  operator in them; a change to them is measured again. When
   subagents were still running, the
   header names each one in quotation marks, using up to 80 characters of
   its name or description, with control and invisible characters removed
