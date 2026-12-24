@@ -1090,9 +1090,9 @@ Checked by: `bin/test-plugin-eval.sh`, `bin/test-plugin-eval-env.sh`
 
 #### Public content gate
 
-The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata and requires the configured model reader's verdict over the actual candidate; the list is not trusted gate configuration and the gate cannot prove reader compliance.
+The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata and requires the configured model reader's verdict over the actual candidate; the list is not trusted gate configuration and the gate cannot prove reader compliance. It also reads the hidden details that a program writes into a pushed binary file (an image's or a PDF's metadata) with `exiftool`: a private keyword, a home folder's path, this machine's account or host name, a GPS position, or a value that `exiftool` names and does not give refuses the push, the reader reads the other fields, and a push of a binary file is refused where `exiftool` is missing.
 
-Where: `bin/privacy-gate.py` (Home, scan, judge, commit, push); `git-hooks/`
+Where: `bin/privacy-gate.py` (Home, scan, metadata, metadata_scan, judge, commit, push); `git-hooks/`
 Checked by: `bin/test-privacy-gate.sh`
 
 #### Gate reader framing
