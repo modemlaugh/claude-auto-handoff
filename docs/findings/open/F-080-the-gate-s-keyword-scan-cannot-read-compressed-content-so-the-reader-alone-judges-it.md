@@ -8,7 +8,7 @@ anchor-line: texts = [('', data.decode('utf-8'))]
 links: docs/threat-model.md, "Risks that are not remediated"
 ---
 
-# F-080: The gate's keyword scan cannot read compressed content, so the reader alone judges it
+# F-080: No check reads what a published picture shows, or the few places in it that exiftool does not name
 
 ## How to reproduce
 
@@ -17,45 +17,35 @@ The reproduction is held back until this risk has been scored.
 ## The harm
 
 The gate's keyword scan (`Home.scan` in `bin/privacy-gate.py`) reads each
-file as UTF-8, and also as UTF-16 when it holds a NUL byte. The judging
-reader is given git's patch written with `--text`, with its NUL bytes
-left out. Of a binary file, the push check also scans, and gives the
-reader, the hidden details that `exiftool` reads, a PNG image's compressed
-text chunk among them. Text stored in another form, such as the content of a
-gzip file, of a PDF's compressed pages or of a file in a zip file, is neither:
-a listed name in it matches no pattern, and the reader is shown only the
-compressed bytes. So a gzipped fixture under a listed folder that holds a
-home path and a private project's name passes the keyword scan, and only
-the reader stands between it and the public repository, as for the forms
-of F-063. The gate's own description says that its patch shows every
-file as text so that no file git calls binary can hide its text; a
-compressed file's text stays hidden all the same. A session or the
-maintainer meets it when a compressed fixture or document with private text
-in it lands under a published folder (`handoff/` is published whole); no
-other party is needed. No published file is binary today.
+file as UTF-8, and also as UTF-16 when it holds a NUL byte, and the judging
+reader is given git's patch as text. Neither reads what is compressed. So
+the push check asks `exiftool` for the hidden details of a binary file,
+refuses what `exiftool` names and does not give, and refuses every kind of
+binary file but a JPEG, a PNG, a WebP, a HEIC and an AVIF picture: an
+archive or a PDF, which can hold a whole document, does not go out.
 
-The limit of the evidence: in the hardening pass's one live run, with the
-gate's real keyword list and the default reader, the reader answered
-FINDINGS: it said that neither the scan nor it could read the gzip file,
-and that the file should wait until it was decompressed and reviewed.
-That run shows one refusal by one model on a small push; it does not show
-that the reader refuses every such file, in every format, or in a large
-push where the file is one of many. One run of one model does not show
-that the reader always answers so.
+What is left is the picture itself. A screenshot that shows a private
+project's name, a path or a message passes the scan, and the reader is
+shown only its bytes. The same holds for bytes in the few places of a
+picture that `exiftool` says nothing about: after the packed pixels of a
+PNG, in a JPEG segment with a reserved marker, or in an item of a kind that
+it does not know inside a HEIC's picture data. The maintainer or a session
+meets it when such a picture lands under a published folder (`handoff/` is
+published whole); no other party is needed. No published file is binary
+today.
+
+The limit of the evidence: the places were tried on small pictures made for
+the check. How the reader answers on a picture was not tried.
 
 ## Why it is not remediated
 
-A hardening pass graded it as worth a fix but not blocking: in its one
-live run the reader refused the content that it could not read, so a
-wrong verdict was not shown; the keyword scan's gap stays, with the
-reader alone in the way. Such a finding is recorded in the pass, not
-remediated.
+A hardening pass graded the gap in what the scan can read as worth a fix
+but not blocking, and recorded it, when archives and PDFs still went out.
+They are refused since. What a picture shows is there for the person who
+publishes it to see.
 
 ## A sketch of the remediation
 
-Decompress gzip and zip content and scan what it holds, and treat any
-other published file that does not decode as UTF-8 or UTF-16 text as a
-hit by its name, unless an allowed hit names it. Tell the reader in its
-prompt to report content that it cannot read. A hit on a binary file is a
-change of what the gate refuses, so first check that no published file
-then hits.
+Show each new picture to a reader that can see pictures, with the gate's
+own question. Let a picture go out only when it was written again from its
+pixels, so that nothing beside them is left.
