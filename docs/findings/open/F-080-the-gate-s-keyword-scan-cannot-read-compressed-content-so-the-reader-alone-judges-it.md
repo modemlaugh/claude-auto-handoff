@@ -22,14 +22,17 @@ reader is given git's patch as text. Neither reads what is compressed. So
 the push check asks `exiftool` for the hidden details of a binary file,
 refuses what `exiftool` names and does not give, and refuses every kind of
 binary file but a JPEG, a PNG, a WebP, a HEIC and an AVIF picture: an
-archive or a PDF, which can hold a whole document, does not go out.
+archive or a PDF, which can hold a whole document, does not go out. (Text
+in another encoding goes out: the scan and the reader read it.)
 
 What is left is the picture itself. A screenshot that shows a private
 project's name, a path or a message passes the scan, and the reader is
 shown only its bytes. The same holds for bytes in the few places of a
 picture that `exiftool` says nothing about: after the packed pixels of a
 PNG, in a JPEG segment with a reserved marker, or in an item of a kind that
-it does not know inside a HEIC's picture data. The maintainer or a session
+it does not know inside a HEIC's picture data. And it holds for a file
+embedded in a text in another form than a base64 data address (a picture
+in a notebook's JSON, say): the gate refuses only that form. The maintainer or a session
 meets it when such a picture lands under a published folder (`handoff/` is
 published whole); no other party is needed. No published file is binary
 today.
