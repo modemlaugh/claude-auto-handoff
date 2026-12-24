@@ -24,7 +24,11 @@ expect 'failure mutation-gate' success '' success '' success failure
 for status in cancelled skipped '' unknown; do
   expect 'failure no-verdict' "$status" '' success '' success success
   expect 'failure validate' failure validate "$status" '' success success
-  expect 'failure mutation-gate' success '' success '' "$status" failure
+  # a shard with no answer leaves no result, so the summary finds the coverage
+  # incomplete; no shard failed, so that is no failure of the gate.
+  expect 'failure no-verdict' success '' success '' "$status" failure
+  expect 'failure validate' failure validate success '' "$status" failure
+  expect 'failure unit-tests' success '' failure unit-tests "$status" failure
   expect 'failure mutation-gate' "$status" '' success '' failure success
   expect 'failure mutation-gate' success '' "$status" '' failure success
   expect 'failure mutation-gate' "$status" '' "$status" '' failure failure
@@ -41,6 +45,8 @@ for status in cancelled skipped '' unknown; do
       case "$failed" in
         0) want='failure linux-step' ;;
         2) want='failure macos-step' ;;
+        # the summary's failure is the missing shards' own (above).
+        5) if [ "$missing" = 4 ]; then want='failure no-verdict'; else want='failure mutation-gate'; fi ;;
         *) want='failure mutation-gate' ;;
       esac
       expect "$want" "${args[@]}"

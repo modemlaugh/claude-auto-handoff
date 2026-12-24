@@ -468,9 +468,9 @@ everyday checks on Linux except shellcheck, twelve Linux mutation shards,
 and a short macOS install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. The aggregate requires every job
 and complete shard coverage; a failed job names its step ahead of cancelled,
-skipped or absent results, which otherwise give `no-verdict`. Twelve complete
-shards are required, so a mutation shard that left no result counts as a failed
-`mutation-gate`, not as `no-verdict`. A failure record is saved only after the issue report succeeds,
+skipped or absent results, which otherwise give `no-verdict`, a mutation
+shard's among them. Shards that all passed but do not cover the whole list
+count as a failed `mutation-gate`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a
 failed report. A run whose version lookup fails opens one issue, for the
 step `version lookup`, and saves no record. Pull requests, npm's version list and the pricing page
