@@ -16,7 +16,7 @@ The reproduction is held back until this risk has been scored.
 
 ## The harm
 
-MUTATION_TMP and CANARY_TMP accept a folder owned by anyone. The runner must choose to point them at a shared folder.
+MUTATION_TMP, CANARY_TMP and the release install check's CHECK_TMP accept a folder owned by anyone. The runner must choose to point them at a shared folder.
 
 ## Why it is not remediated
 

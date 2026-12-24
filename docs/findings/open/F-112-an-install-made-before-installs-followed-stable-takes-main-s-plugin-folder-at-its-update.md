@@ -4,7 +4,7 @@ trust-boundary: Releases
 status: accepted
 anchor-file: INSTALL.md
 anchor-function: -
-anchor-line: `claude plugin update auto-handoff@claude-auto-handoff --scope <scope>`.
+anchor-line: claude plugin update auto-handoff@claude-auto-handoff --scope <scope>
 links: docs/threat-model.md, "Risks that are not remediated"
 ---
 
@@ -49,9 +49,10 @@ such an install: a run of the install guide's Update, the changelog's
 instruction to uninstall the plugin and install it again (which moves a
 marketplace install to `stable` and keeps its settings, also measured), or
 the guide's move from a link install. The plugin cannot start any of them.
-Each change on `main` was read in full and passed the full test and
-mutation gate before it merged, which bounds what an install that stays
-behind loads.
+A contributor's change is read in full before any check runs on it, and each
+pull request to `main` runs the checks on GitHub, which bounds what an
+install that stays behind loads; only a release waits for the full read and
+the full test and mutation gate of every change.
 
 ## A sketch of the remediation
 

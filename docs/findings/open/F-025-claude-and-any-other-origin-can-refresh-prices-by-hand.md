@@ -26,4 +26,4 @@ The reproduction is held back until this risk has been scored.
 
 ## The harm
 
-Claude and any other origin can refresh prices by hand. Each fetch still has a 15-second limit and the 2.5-times price-ratio check refuses a page that moves a ratio that far. The check compares each refresh with the last stored prices; shipped prices serve only until a refresh stores prices. Several accepted refreshes in a row can therefore move a ratio step by step as far as its absolute bounds. Automatic refresh is unchanged.
+Claude and any other origin can refresh prices by hand. Each fetch still has a 15-second limit and the 2.5-times price-ratio check refuses a page that moves a ratio that far. The check compares each refresh with the prices in force: the last stored ones, or the shipped ones when none are stored or the stored ones are a copy of an older shipped set. Several accepted refreshes in a row can therefore move a ratio step by step as far as its absolute bounds. Automatic refresh is unchanged.

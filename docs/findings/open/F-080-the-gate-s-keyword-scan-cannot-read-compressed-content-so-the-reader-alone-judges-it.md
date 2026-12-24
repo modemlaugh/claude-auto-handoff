@@ -19,8 +19,10 @@ The reproduction is held back until this risk has been scored.
 The gate's keyword scan (`Home.scan` in `bin/privacy-gate.py`) reads each
 file as UTF-8, and also as UTF-16 when it holds a NUL byte. The judging
 reader is given git's patch written with `--text`, with its NUL bytes
-left out. A file whose text is stored in another form, such as a gzip
-file, a text chunk of a PNG image, a PDF stream or a zip file, is neither:
+left out. Of a binary file, the push check also scans, and gives the
+reader, the hidden details that `exiftool` reads, a PNG image's compressed
+text chunk among them. Text stored in another form, such as the content of a
+gzip file, of a PDF's compressed pages or of a file in a zip file, is neither:
 a listed name in it matches no pattern, and the reader is shown only the
 compressed bytes. So a gzipped fixture under a listed folder that holds a
 home path and a private project's name passes the keyword scan, and only
@@ -28,7 +30,7 @@ the reader stands between it and the public repository, as for the forms
 of F-063. The gate's own description says that its patch shows every
 file as text so that no file git calls binary can hide its text; a
 compressed file's text stays hidden all the same. A session or the
-maintainer meets it when a compressed fixture or image with private text
+maintainer meets it when a compressed fixture or document with private text
 in it lands under a published folder (`handoff/` is published whole); no
 other party is needed. No published file is binary today.
 
