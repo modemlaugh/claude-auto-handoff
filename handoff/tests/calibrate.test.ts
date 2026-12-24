@@ -952,6 +952,20 @@ const NO_VERSIONED_READS: Plugin = {
   },
 }
 
+// the same for the first versioned read alone: the lock is free again after it.
+const ONE_REFUSED_READ: Plugin = {
+  name: 'one-refused-read',
+  tier: 'prepend',
+  register(on) {
+    let isRefused = false
+    on('store.get', async (_$, e, next) => {
+      if (isRefused || e.key !== 'calibration:/projects/demo' || !e.isVersioned) return next(e)
+      isRefused = true
+      return { deny: 'store locked' }
+    })
+  },
+}
+
 // a plugin above the mod that refuses every read of the calibration, while
 // its writes still land.
 const NO_READS: Plugin = {
@@ -1047,6 +1061,15 @@ describe('two sessions of one project at work at once', () => {
     // landed after the plain read, is written over.
     expect(stored(seen)).toEqual({ records: [...SEEDED, ...[1, 2, 3, 4, 5].map(theirs)], figure: null, changedAt: seen.clock.now() })
     expect(seen.logs.filter(line => line.startsWith('could not keep'))).toEqual([])
+  })
+
+  test('a versioned read refused once is a used try, and the next one keeps both records', { plugins: [ONE_REFUSED_READ] }, async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen)
+    await handOff($, seen)
+    expect(stored(seen).records).toEqual([...SEEDED, theirs(1), { ...liveRecord(0), at: expect.any(Number), floor: null, recovery: null }])
+    // no write without a version while tries were left.
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
   })
 
   test('a versioned read that fails leaves a plain read and a plain write', { plugins: [NO_VERSIONED_READS] }, async ($, on) => {
