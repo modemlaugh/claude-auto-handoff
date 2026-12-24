@@ -6,158 +6,157 @@
 <!-- Title: zone Pages: 1 -->
 <!-- source sha256 eef955f5e7ead26ee5e6ca03fcfc0e729a04939c63b4aa1a274bd96a7fe468ca -->
 <!-- generator sha256 0fffa8316b4da24292f8cefc74815a8476322de7de1099b465a02de3327132d9 -->
-<!-- lists sha256 bc49aaceca39cfedfbe9d4f1e73650af0859e1adab3619d71785f9f51f0f1105 -->
-<!-- figures crossings=0 nearest-places=249.7 steepest-bend=1.61 -->
-<svg width="2268pt" height="1263pt"
- viewBox="0.00 0.00 2268.00 1263.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(21.6 1241.55)">
+<!-- lists sha256 60e92c1054c78fa8b5f7960eb06e6083276ab1ff610ac59b824ca801ff57b00e -->
+<!-- figures crossings=0 nearest-places=243.7 steepest-bend=1.60 -->
+<svg width="2268pt" height="1251pt"
+ viewBox="0.00 0.00 2268.00 1251.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(21.6 1229.55)">
 <title>zone</title>
-<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-1241.55 2246.35,-1241.55 2246.35,21.6 -21.6,21.6"/>
-<text xml:space="preserve" text-anchor="start" x="12" y="-1194.15" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="24.00">auto&#45;handoff Threat Model &#45; Trust Zone: Published Repository</text>
-<text xml:space="preserve" text-anchor="start" x="12" y="-1177.45" font-family="Helvetica,sans-Serif" font-size="12.00">Breakout diagram, with each trust boundary&#39;s threats listed, and beside each threat the risks under it. Trust boundaries, security controls and risks that are not remediated.</text>
-<polygon fill="#ffffff" stroke="none" points="12,-1020.45 12,-1170.45 1028.24,-1170.45 1028.24,-1020.45 12,-1020.45"/>
-<polygon fill="none" stroke="#555555" points="12,-1020.45 12,-1170.45 1028.24,-1170.45 1028.24,-1020.45 12,-1020.45"/>
-<text xml:space="preserve" text-anchor="start" x="24" y="-1146.45" font-family="Helvetica,sans-Serif" font-size="11.00">Colored box: a trust boundary. Its color:</text>
-<text xml:space="preserve" text-anchor="start" x="24" y="-1134.45" font-family="Helvetica,sans-Serif" font-size="11.00">the worst status among its threats, in order:</text>
-<polygon fill="#f4b4aa" stroke="none" points="23,-1103.45 23,-1125.45 76.87,-1125.45 76.87,-1103.45 23,-1103.45"/>
-<polygon fill="none" stroke="#555555" points="23,-1103.45 23,-1125.45 76.87,-1125.45 76.87,-1103.45 23,-1103.45"/>
-<text xml:space="preserve" text-anchor="start" x="48.43" y="-1111.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
-<text xml:space="preserve" text-anchor="start" x="79.87" y="-1111.45" font-family="Helvetica,sans-Serif" font-size="11.00">red: not mitigated</text>
-<polygon fill="#ffc680" stroke="none" points="23,-1079.45 23,-1101.45 76.87,-1101.45 76.87,-1079.45 23,-1079.45"/>
-<polygon fill="none" stroke="#555555" points="23,-1079.45 23,-1101.45 76.87,-1101.45 76.87,-1079.45 23,-1079.45"/>
-<text xml:space="preserve" text-anchor="start" x="48.43" y="-1087.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
-<text xml:space="preserve" text-anchor="start" x="79.87" y="-1087.45" font-family="Helvetica,sans-Serif" font-size="11.00">orange: accepted risk</text>
-<polygon fill="#fff0b3" stroke="none" points="23,-1055.45 23,-1077.45 76.87,-1077.45 76.87,-1055.45 23,-1055.45"/>
-<polygon fill="none" stroke="#555555" points="23,-1055.45 23,-1077.45 76.87,-1077.45 76.87,-1055.45 23,-1055.45"/>
-<text xml:space="preserve" text-anchor="start" x="48.43" y="-1063.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
-<text xml:space="preserve" text-anchor="start" x="79.87" y="-1063.45" font-family="Helvetica,sans-Serif" font-size="11.00">yellow: partially mitigated</text>
-<polygon fill="#d9efdb" stroke="none" points="23,-1031.45 23,-1053.45 76.87,-1053.45 76.87,-1031.45 23,-1031.45"/>
-<polygon fill="none" stroke="#555555" points="23,-1031.45 23,-1053.45 76.87,-1053.45 76.87,-1031.45 23,-1031.45"/>
-<text xml:space="preserve" text-anchor="start" x="48.43" y="-1039.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
-<text xml:space="preserve" text-anchor="start" x="79.87" y="-1039.45" font-family="Helvetica,sans-Serif" font-size="11.00">green: mitigated</text>
-<text xml:space="preserve" text-anchor="start" x="250" y="-1152.45" font-family="Helvetica,sans-Serif" font-size="11.00">S: system&#45;specific control</text>
-<text xml:space="preserve" text-anchor="start" x="250" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">I: inherited control</text>
-<text xml:space="preserve" text-anchor="start" x="250" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">Name in brackets: who maintains the security control</text>
-<text xml:space="preserve" text-anchor="start" x="250" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">F IDs: risks that are not remediated</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1152.45" font-family="Helvetica,sans-Serif" font-size="11.00">Red arrow: attacker in scope</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow: other data</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">Red arrow leaving a box: information read by attacker</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow between boxes: content handed on</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1104.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;from one trust boundary to another</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1092.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow from Model output: what Claude wrote,</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1080.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;which content Claude read can shape</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1068.45" font-family="Helvetica,sans-Serif" font-size="11.00">Name on grey: attacker in scope</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1056.45" font-family="Helvetica,sans-Serif" font-size="11.00">Row under a name: one data flow; its arrow starts</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1044.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;or ends at the row</text>
-<text xml:space="preserve" text-anchor="start" x="518" y="-1032.45" font-family="Helvetica,sans-Serif" font-size="11.00">Dashed box: a trust boundary of another trust zone</text>
-<text xml:space="preserve" text-anchor="start" x="790.5" y="-1152.45" font-family="Helvetica,sans-Serif" font-size="11.00">Threat row: its ID, the threat, its status on the</text>
-<text xml:space="preserve" text-anchor="start" x="790.5" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;status color, and the risks under it that are</text>
-<text xml:space="preserve" text-anchor="start" x="790.5" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;not remediated (ID, and what the risk is)</text>
-<text xml:space="preserve" text-anchor="start" x="790.5" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">An arrow ends at a trust boundary&#39;s box: it does</text>
-<text xml:space="preserve" text-anchor="start" x="790.5" y="-1104.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;not point at the row beside its end</text>
+<polygon fill="white" stroke="none" points="-21.6,21.6 -21.6,-1229.55 2246.35,-1229.55 2246.35,21.6 -21.6,21.6"/>
+<text xml:space="preserve" text-anchor="start" x="12" y="-1182.15" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="24.00">auto&#45;handoff Threat Model &#45; Trust Zone: Published Repository</text>
+<text xml:space="preserve" text-anchor="start" x="12" y="-1165.45" font-family="Helvetica,sans-Serif" font-size="12.00">Breakout diagram, with each trust boundary&#39;s threats listed, and beside each threat the risks under it. Trust boundaries, security controls and risks that are not remediated.</text>
+<polygon fill="#ffffff" stroke="none" points="12,-1008.45 12,-1158.45 1028.24,-1158.45 1028.24,-1008.45 12,-1008.45"/>
+<polygon fill="none" stroke="#555555" points="12,-1008.45 12,-1158.45 1028.24,-1158.45 1028.24,-1008.45 12,-1008.45"/>
+<text xml:space="preserve" text-anchor="start" x="24" y="-1134.45" font-family="Helvetica,sans-Serif" font-size="11.00">Colored box: a trust boundary. Its color:</text>
+<text xml:space="preserve" text-anchor="start" x="24" y="-1122.45" font-family="Helvetica,sans-Serif" font-size="11.00">the worst status among its threats, in order:</text>
+<polygon fill="#f4b4aa" stroke="none" points="23,-1091.45 23,-1113.45 76.87,-1113.45 76.87,-1091.45 23,-1091.45"/>
+<polygon fill="none" stroke="#555555" points="23,-1091.45 23,-1113.45 76.87,-1113.45 76.87,-1091.45 23,-1091.45"/>
+<text xml:space="preserve" text-anchor="start" x="48.43" y="-1099.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
+<text xml:space="preserve" text-anchor="start" x="79.87" y="-1099.45" font-family="Helvetica,sans-Serif" font-size="11.00">red: not mitigated</text>
+<polygon fill="#ffc680" stroke="none" points="23,-1067.45 23,-1089.45 76.87,-1089.45 76.87,-1067.45 23,-1067.45"/>
+<polygon fill="none" stroke="#555555" points="23,-1067.45 23,-1089.45 76.87,-1089.45 76.87,-1067.45 23,-1067.45"/>
+<text xml:space="preserve" text-anchor="start" x="48.43" y="-1075.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
+<text xml:space="preserve" text-anchor="start" x="79.87" y="-1075.45" font-family="Helvetica,sans-Serif" font-size="11.00">orange: accepted risk</text>
+<polygon fill="#fff0b3" stroke="none" points="23,-1043.45 23,-1065.45 76.87,-1065.45 76.87,-1043.45 23,-1043.45"/>
+<polygon fill="none" stroke="#555555" points="23,-1043.45 23,-1065.45 76.87,-1065.45 76.87,-1043.45 23,-1043.45"/>
+<text xml:space="preserve" text-anchor="start" x="48.43" y="-1051.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
+<text xml:space="preserve" text-anchor="start" x="79.87" y="-1051.45" font-family="Helvetica,sans-Serif" font-size="11.00">yellow: partially mitigated</text>
+<polygon fill="#d9efdb" stroke="none" points="23,-1019.45 23,-1041.45 76.87,-1041.45 76.87,-1019.45 23,-1019.45"/>
+<polygon fill="none" stroke="#555555" points="23,-1019.45 23,-1041.45 76.87,-1041.45 76.87,-1019.45 23,-1019.45"/>
+<text xml:space="preserve" text-anchor="start" x="48.43" y="-1027.45" font-family="Helvetica,sans-Serif" font-size="11.00"> </text>
+<text xml:space="preserve" text-anchor="start" x="79.87" y="-1027.45" font-family="Helvetica,sans-Serif" font-size="11.00">green: mitigated</text>
+<text xml:space="preserve" text-anchor="start" x="250" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">S: system&#45;specific control</text>
+<text xml:space="preserve" text-anchor="start" x="250" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">I: inherited control</text>
+<text xml:space="preserve" text-anchor="start" x="250" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">Name in brackets: who maintains the security control</text>
+<text xml:space="preserve" text-anchor="start" x="250" y="-1104.45" font-family="Helvetica,sans-Serif" font-size="11.00">F IDs: risks that are not remediated</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">Red arrow: attacker in scope</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow: other data</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">Red arrow leaving a box: information read by attacker</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1104.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow between boxes: content handed on</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1092.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;from one trust boundary to another</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1080.45" font-family="Helvetica,sans-Serif" font-size="11.00">Grey arrow from Model output: what Claude wrote,</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1068.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;which content Claude read can shape</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1056.45" font-family="Helvetica,sans-Serif" font-size="11.00">Name on grey: attacker in scope</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1044.45" font-family="Helvetica,sans-Serif" font-size="11.00">Row under a name: one data flow; its arrow starts</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1032.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;or ends at the row</text>
+<text xml:space="preserve" text-anchor="start" x="518" y="-1020.45" font-family="Helvetica,sans-Serif" font-size="11.00">Dashed box: a trust boundary of another trust zone</text>
+<text xml:space="preserve" text-anchor="start" x="790.5" y="-1140.45" font-family="Helvetica,sans-Serif" font-size="11.00">Threat row: its ID, the threat, its status on the</text>
+<text xml:space="preserve" text-anchor="start" x="790.5" y="-1128.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;status color, and the risks under it that are</text>
+<text xml:space="preserve" text-anchor="start" x="790.5" y="-1116.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;not remediated (ID, and what the risk is)</text>
+<text xml:space="preserve" text-anchor="start" x="790.5" y="-1104.45" font-family="Helvetica,sans-Serif" font-size="11.00">An arrow ends at a trust boundary&#39;s box: it does</text>
+<text xml:space="preserve" text-anchor="start" x="790.5" y="-1092.45" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;not point at the row beside its end</text>
 <!-- a3 -->
 <g id="node1" class="node">
 <title>a3</title>
-<path fill="#ffffff" stroke="none" d="M20.25,-761C20.25,-761 221.25,-761 221.25,-761 227.25,-761 233.25,-767 233.25,-773 233.25,-773 233.25,-849.5 233.25,-849.5 233.25,-855.5 227.25,-861.5 221.25,-861.5 221.25,-861.5 20.25,-861.5 20.25,-861.5 14.25,-861.5 8.25,-855.5 8.25,-849.5 8.25,-849.5 8.25,-773 8.25,-773 8.25,-767 14.25,-761 20.25,-761"/>
-<path fill="none" stroke="#aaaaaa" d="M20.25,-761C20.25,-761 221.25,-761 221.25,-761 227.25,-761 233.25,-767 233.25,-773 233.25,-773 233.25,-849.5 233.25,-849.5 233.25,-855.5 227.25,-861.5 221.25,-861.5 221.25,-861.5 20.25,-861.5 20.25,-861.5 14.25,-861.5 8.25,-855.5 8.25,-849.5 8.25,-849.5 8.25,-773 8.25,-773 8.25,-767 14.25,-761 20.25,-761"/>
-<text xml:space="preserve" text-anchor="start" x="39.75" y="-843" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Other Accounts</text>
-<polygon fill="#f0f0f0" stroke="none" points="16.25,-795 16.25,-831 225.25,-831 225.25,-795 16.25,-795"/>
-<polygon fill="none" stroke="#555555" points="16.25,-795 16.25,-831 225.25,-831 225.25,-795 16.25,-795"/>
-<text xml:space="preserve" text-anchor="start" x="47.25" y="-814.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Another account on the machine</text>
-<text xml:space="preserve" text-anchor="start" x="45.75" y="-803.55" font-family="Helvetica,sans-Serif" font-size="11.00">(Shared files and temporary folders)</text>
-<polygon fill="#ffffff" stroke="none" points="16.25,-769 16.25,-795 225.25,-795 225.25,-769 16.25,-769"/>
-<polygon fill="none" stroke="#555555" points="16.25,-769 16.25,-795 225.25,-795 225.25,-769 16.25,-769"/>
-<text xml:space="preserve" text-anchor="start" x="23.25" y="-779" font-family="Helvetica,sans-Serif" font-size="11.00">a CLAUDE.md above the reader&#39;s folder</text>
+<path fill="#ffffff" stroke="none" d="M20.25,-755C20.25,-755 221.25,-755 221.25,-755 227.25,-755 233.25,-761 233.25,-767 233.25,-767 233.25,-843.5 233.25,-843.5 233.25,-849.5 227.25,-855.5 221.25,-855.5 221.25,-855.5 20.25,-855.5 20.25,-855.5 14.25,-855.5 8.25,-849.5 8.25,-843.5 8.25,-843.5 8.25,-767 8.25,-767 8.25,-761 14.25,-755 20.25,-755"/>
+<path fill="none" stroke="#aaaaaa" d="M20.25,-755C20.25,-755 221.25,-755 221.25,-755 227.25,-755 233.25,-761 233.25,-767 233.25,-767 233.25,-843.5 233.25,-843.5 233.25,-849.5 227.25,-855.5 221.25,-855.5 221.25,-855.5 20.25,-855.5 20.25,-855.5 14.25,-855.5 8.25,-849.5 8.25,-843.5 8.25,-843.5 8.25,-767 8.25,-767 8.25,-761 14.25,-755 20.25,-755"/>
+<text xml:space="preserve" text-anchor="start" x="39.75" y="-837" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Other Accounts</text>
+<polygon fill="#f0f0f0" stroke="none" points="16.25,-789 16.25,-825 225.25,-825 225.25,-789 16.25,-789"/>
+<polygon fill="none" stroke="#555555" points="16.25,-789 16.25,-825 225.25,-825 225.25,-789 16.25,-789"/>
+<text xml:space="preserve" text-anchor="start" x="47.25" y="-808.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Another account on the machine</text>
+<text xml:space="preserve" text-anchor="start" x="45.75" y="-797.55" font-family="Helvetica,sans-Serif" font-size="11.00">(Shared files and temporary folders)</text>
+<polygon fill="#ffffff" stroke="none" points="16.25,-763 16.25,-789 225.25,-789 225.25,-763 16.25,-763"/>
+<polygon fill="none" stroke="#555555" points="16.25,-763 16.25,-789 225.25,-789 225.25,-763 16.25,-763"/>
+<text xml:space="preserve" text-anchor="start" x="23.25" y="-773" font-family="Helvetica,sans-Serif" font-size="11.00">a CLAUDE.md above the reader&#39;s folder</text>
 </g>
 <!-- a2 -->
 <g id="node2" class="node">
 <title>a2</title>
-<path fill="#ffffff" stroke="none" d="M12,-547C12,-547 229.5,-547 229.5,-547 235.5,-547 241.5,-553 241.5,-559 241.5,-559 241.5,-661.5 241.5,-661.5 241.5,-667.5 235.5,-673.5 229.5,-673.5 229.5,-673.5 12,-673.5 12,-673.5 6,-673.5 0,-667.5 0,-661.5 0,-661.5 0,-559 0,-559 0,-553 6,-547 12,-547"/>
-<path fill="none" stroke="#aaaaaa" d="M12,-547C12,-547 229.5,-547 229.5,-547 235.5,-547 241.5,-553 241.5,-559 241.5,-559 241.5,-661.5 241.5,-661.5 241.5,-667.5 235.5,-673.5 229.5,-673.5 229.5,-673.5 12,-673.5 12,-673.5 6,-673.5 0,-667.5 0,-661.5 0,-661.5 0,-559 0,-559 0,-553 6,-547 12,-547"/>
-<text xml:space="preserve" text-anchor="start" x="28.88" y="-655" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Candidate Change</text>
-<polygon fill="#f0f0f0" stroke="none" points="8,-607 8,-643 233.5,-643 233.5,-607 8,-607"/>
-<polygon fill="none" stroke="#555555" points="8,-607 8,-643 233.5,-643 233.5,-607 8,-607"/>
-<text xml:space="preserve" text-anchor="start" x="83.25" y="-626.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">A contributor&#39;s pull request</text>
-<text xml:space="preserve" text-anchor="start" x="15" y="-615.55" font-family="Helvetica,sans-Serif" font-size="11.00">(Code, tests, scripts and proposed changes)</text>
-<polygon fill="#ffffff" stroke="none" points="8,-581 8,-607 233.5,-607 233.5,-581 8,-581"/>
-<polygon fill="none" stroke="#555555" points="8,-581 8,-607 233.5,-607 233.5,-581 8,-581"/>
-<text xml:space="preserve" text-anchor="start" x="30" y="-591" font-family="Helvetica,sans-Serif" font-size="11.00">staged changes, commits and binary files</text>
-<polygon fill="#ffffff" stroke="none" points="8,-555 8,-581 233.5,-581 233.5,-555 8,-555"/>
-<polygon fill="none" stroke="#555555" points="8,-555 8,-581 233.5,-581 233.5,-555 8,-555"/>
-<text xml:space="preserve" text-anchor="start" x="66.75" y="-565" font-family="Helvetica,sans-Serif" font-size="11.00">marketplace and plugin manifests</text>
+<path fill="#ffffff" stroke="none" d="M12,-544C12,-544 229.5,-544 229.5,-544 235.5,-544 241.5,-550 241.5,-556 241.5,-556 241.5,-658.5 241.5,-658.5 241.5,-664.5 235.5,-670.5 229.5,-670.5 229.5,-670.5 12,-670.5 12,-670.5 6,-670.5 0,-664.5 0,-658.5 0,-658.5 0,-556 0,-556 0,-550 6,-544 12,-544"/>
+<path fill="none" stroke="#aaaaaa" d="M12,-544C12,-544 229.5,-544 229.5,-544 235.5,-544 241.5,-550 241.5,-556 241.5,-556 241.5,-658.5 241.5,-658.5 241.5,-664.5 235.5,-670.5 229.5,-670.5 229.5,-670.5 12,-670.5 12,-670.5 6,-670.5 0,-664.5 0,-658.5 0,-658.5 0,-556 0,-556 0,-550 6,-544 12,-544"/>
+<text xml:space="preserve" text-anchor="start" x="28.88" y="-652" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Candidate Change</text>
+<polygon fill="#f0f0f0" stroke="none" points="8,-604 8,-640 233.5,-640 233.5,-604 8,-604"/>
+<polygon fill="none" stroke="#555555" points="8,-604 8,-640 233.5,-640 233.5,-604 8,-604"/>
+<text xml:space="preserve" text-anchor="start" x="83.25" y="-623.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">A contributor&#39;s pull request</text>
+<text xml:space="preserve" text-anchor="start" x="15" y="-612.55" font-family="Helvetica,sans-Serif" font-size="11.00">(Code, tests, scripts and proposed changes)</text>
+<polygon fill="#ffffff" stroke="none" points="8,-578 8,-604 233.5,-604 233.5,-578 8,-578"/>
+<polygon fill="none" stroke="#555555" points="8,-578 8,-604 233.5,-604 233.5,-578 8,-578"/>
+<text xml:space="preserve" text-anchor="start" x="30" y="-588" font-family="Helvetica,sans-Serif" font-size="11.00">staged changes, commits and binary files</text>
+<polygon fill="#ffffff" stroke="none" points="8,-552 8,-578 233.5,-578 233.5,-552 8,-552"/>
+<polygon fill="none" stroke="#555555" points="8,-552 8,-578 233.5,-578 233.5,-552 8,-552"/>
+<text xml:space="preserve" text-anchor="start" x="66.75" y="-562" font-family="Helvetica,sans-Serif" font-size="11.00">marketplace and plugin manifests</text>
 </g>
 <!-- a3&#45;&gt;a2 -->
 <!-- zone -->
 <g id="node5" class="node">
 <title>zone</title>
-<path fill="#ffffff" stroke="none" d="M476.53,0C476.53,0 1613.28,0 1613.28,0 1619.28,0 1625.28,-6 1625.28,-12 1625.28,-12 1625.28,-984.5 1625.28,-984.5 1625.28,-990.5 1619.28,-996.5 1613.28,-996.5 1613.28,-996.5 476.53,-996.5 476.53,-996.5 470.53,-996.5 464.53,-990.5 464.53,-984.5 464.53,-984.5 464.53,-12 464.53,-12 464.53,-6 470.53,0 476.53,0"/>
-<path fill="none" stroke="#aaaaaa" d="M476.53,0C476.53,0 1613.28,0 1613.28,0 1619.28,0 1625.28,-6 1625.28,-12 1625.28,-12 1625.28,-984.5 1625.28,-984.5 1625.28,-990.5 1619.28,-996.5 1613.28,-996.5 1613.28,-996.5 476.53,-996.5 476.53,-996.5 470.53,-996.5 464.53,-990.5 464.53,-984.5 464.53,-984.5 464.53,-12 464.53,-12 464.53,-6 470.53,0 476.53,0"/>
-<text xml:space="preserve" text-anchor="start" x="945.53" y="-978" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Published Repository</text>
-<path fill="#ffc680" stroke="none" d="M486.53,-469.5C486.53,-469.5 1603.28,-469.5 1603.28,-469.5 1609.28,-469.5 1615.28,-475.5 1615.28,-481.5 1615.28,-481.5 1615.28,-957 1615.28,-957 1615.28,-963 1609.28,-969 1603.28,-969 1603.28,-969 486.53,-969 486.53,-969 480.53,-969 474.53,-963 474.53,-957 474.53,-957 474.53,-481.5 474.53,-481.5 474.53,-475.5 480.53,-469.5 486.53,-469.5"/>
-<path fill="none" stroke="#555555" d="M486.53,-469.5C486.53,-469.5 1603.28,-469.5 1603.28,-469.5 1609.28,-469.5 1615.28,-475.5 1615.28,-481.5 1615.28,-481.5 1615.28,-957 1615.28,-957 1615.28,-963 1609.28,-969 1603.28,-969 1603.28,-969 486.53,-969 486.53,-969 480.53,-969 474.53,-963 474.53,-957 474.53,-957 474.53,-481.5 474.53,-481.5 474.53,-475.5 480.53,-469.5 486.53,-469.5"/>
-<text xml:space="preserve" text-anchor="start" x="482.53" y="-949.65" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="13.00">Trust Boundary: Public Repository Gate</text>
-<polygon fill="#ffffff" stroke="none" points="482.53,-477.5 482.53,-933.5 1294.28,-933.5 1294.28,-477.5 482.53,-477.5"/>
-<polygon fill="none" stroke="#555555" points="482.53,-909.5 482.53,-933.5 912.78,-933.5 912.78,-909.5 482.53,-909.5"/>
-<text xml:space="preserve" text-anchor="start" x="488.53" y="-918.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Threats</text>
-<polygon fill="none" stroke="#555555" points="912.78,-909.5 912.78,-933.5 1294.28,-933.5 1294.28,-909.5 912.78,-909.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-918.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Risks that are not remediated</text>
-<polygon fill="none" stroke="#555555" points="482.53,-861.5 482.53,-909.5 516.28,-909.5 516.28,-861.5 482.53,-861.5"/>
-<text xml:space="preserve" text-anchor="start" x="488.53" y="-894.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;38</text>
-<polygon fill="none" stroke="#555555" points="516.28,-861.5 516.28,-909.5 857.28,-909.5 857.28,-861.5 516.28,-861.5"/>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-894.5" font-family="Helvetica,sans-Serif" font-size="11.00">A candidate publishes private content or metadata through a</text>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-882.5" font-family="Helvetica,sans-Serif" font-size="11.00">proposed commit or push.</text>
-<polygon fill="#fff0b3" stroke="none" points="857.28,-861.5 857.28,-909.5 912.78,-909.5 912.78,-861.5 857.28,-861.5"/>
-<polygon fill="none" stroke="#555555" points="857.28,-861.5 857.28,-909.5 912.78,-909.5 912.78,-861.5 857.28,-861.5"/>
-<text xml:space="preserve" text-anchor="start" x="866.65" y="-888.5" font-family="Helvetica,sans-Serif" font-size="11.00">partially</text>
-<text xml:space="preserve" text-anchor="start" x="863.28" y="-876.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
-<polygon fill="none" stroke="#555555" points="912.78,-861.5 912.78,-909.5 953.28,-909.5 953.28,-861.5 912.78,-861.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-894.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;064</text>
-<polygon fill="none" stroke="#555555" points="953.28,-861.5 953.28,-909.5 1294.28,-909.5 1294.28,-861.5 953.28,-861.5"/>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-894.5" font-family="Helvetica,sans-Serif" font-size="11.00">The gate splits the published list at characters such as</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-882.5" font-family="Helvetica,sans-Serif" font-size="11.00">U+001E that git does not treat as line breaks, so a list line</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-870.5" font-family="Helvetica,sans-Serif" font-size="11.00">that review reads as one path can open a whole folder too.</text>
-<polygon fill="none" stroke="#555555" points="482.53,-825.5 482.53,-861.5 516.28,-861.5 516.28,-825.5 482.53,-825.5"/>
-<text xml:space="preserve" text-anchor="start" x="488.53" y="-846.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;39</text>
-<polygon fill="none" stroke="#555555" points="516.28,-825.5 516.28,-861.5 857.28,-861.5 857.28,-825.5 516.28,-825.5"/>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-846.5" font-family="Helvetica,sans-Serif" font-size="11.00">Candidate text persuades the public gate&#39;s model reader to</text>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-834.5" font-family="Helvetica,sans-Serif" font-size="11.00">authorize private content for publication.</text>
-<polygon fill="#d9efdb" stroke="none" points="857.28,-825.5 857.28,-861.5 912.78,-861.5 912.78,-825.5 857.28,-825.5"/>
-<polygon fill="none" stroke="#555555" points="857.28,-825.5 857.28,-861.5 912.78,-861.5 912.78,-825.5 857.28,-825.5"/>
-<text xml:space="preserve" text-anchor="start" x="863.28" y="-840.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
-<polygon fill="none" stroke="#555555" points="912.78,-825.5 912.78,-861.5 1294.28,-861.5 1294.28,-825.5 912.78,-825.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-846.5" font-family="Helvetica,sans-Serif" font-size="11.00">none</text>
-<polygon fill="none" stroke="#555555" points="482.53,-645.5 482.53,-825.5 516.28,-825.5 516.28,-645.5 482.53,-645.5"/>
-<text xml:space="preserve" text-anchor="start" x="488.53" y="-810.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;52</text>
-<polygon fill="none" stroke="#555555" points="516.28,-645.5 516.28,-825.5 857.28,-825.5 857.28,-645.5 516.28,-645.5"/>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-810.5" font-family="Helvetica,sans-Serif" font-size="11.00">The maintainer&#39;s or a session&#39;s own commit or push carries</text>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-798.5" font-family="Helvetica,sans-Serif" font-size="11.00">private text past a check that does not see it: the gate of</text>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-786.5" font-family="Helvetica,sans-Serif" font-size="11.00">the branch checked out, or none, or a keyword scan that reads</text>
-<text xml:space="preserve" text-anchor="start" x="522.28" y="-774.5" font-family="Helvetica,sans-Serif" font-size="11.00">each line as spelled.</text>
-<polygon fill="#fff0b3" stroke="none" points="857.28,-645.5 857.28,-825.5 912.78,-825.5 912.78,-645.5 857.28,-645.5"/>
-<polygon fill="none" stroke="#555555" points="857.28,-645.5 857.28,-825.5 912.78,-825.5 912.78,-645.5 857.28,-645.5"/>
-<text xml:space="preserve" text-anchor="start" x="866.65" y="-738.5" font-family="Helvetica,sans-Serif" font-size="11.00">partially</text>
-<text xml:space="preserve" text-anchor="start" x="863.28" y="-726.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
-<polygon fill="none" stroke="#555555" points="912.78,-777.5 912.78,-825.5 953.28,-825.5 953.28,-777.5 912.78,-777.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-810.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;062</text>
-<polygon fill="none" stroke="#555555" points="953.28,-777.5 953.28,-825.5 1294.28,-825.5 1294.28,-777.5 953.28,-777.5"/>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-810.5" font-family="Helvetica,sans-Serif" font-size="11.00">The hooks run the gate of the branch checked out, so a branch</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-798.5" font-family="Helvetica,sans-Serif" font-size="11.00">with an older gate is checked by that gate, and a branch with</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-786.5" font-family="Helvetica,sans-Serif" font-size="11.00">no hooks folder by none.</text>
-<polygon fill="none" stroke="#555555" points="912.78,-717.5 912.78,-777.5 953.28,-777.5 953.28,-717.5 912.78,-717.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-762.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;063</text>
-<polygon fill="none" stroke="#555555" points="953.28,-717.5 953.28,-777.5 1294.28,-777.5 1294.28,-717.5 953.28,-717.5"/>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-762.5" font-family="Helvetica,sans-Serif" font-size="11.00">The keyword scan matches each line as spelled and with its</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-750.5" font-family="Helvetica,sans-Serif" font-size="11.00">character references decoded, so a name split across a line</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-738.5" font-family="Helvetica,sans-Serif" font-size="11.00">break, joined by a no&#45;break space or two spaces, or written in</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-726.5" font-family="Helvetica,sans-Serif" font-size="11.00">UTF&#45;32, a JSON escape or percent&#45;encoding passes it.</text>
-<polygon fill="none" stroke="#555555" points="912.78,-645.5 912.78,-717.5 953.28,-717.5 953.28,-645.5 912.78,-645.5"/>
-<text xml:space="preserve" text-anchor="start" x="918.78" y="-702.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;080</text>
-<polygon fill="none" stroke="#555555" points="953.28,-645.5 953.28,-717.5 1294.28,-717.5 1294.28,-645.5 953.28,-645.5"/>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-702.5" font-family="Helvetica,sans-Serif" font-size="11.00">The keyword scan reads a file&#39;s content only as UTF&#45;8 and</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-690.5" font-family="Helvetica,sans-Serif" font-size="11.00">UTF&#45;16, so a name in compressed content that exiftool does not</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-678.5" font-family="Helvetica,sans-Serif" font-size="11.00">give as a hidden detail (the text of a gzip file, of a PDF&#39;s</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-666.5" font-family="Helvetica,sans-Serif" font-size="11.00">pages or of a file in a zip file) passes it, and the reader is</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-654.5" font-family="Helvetica,sans-Serif" font-size="11.00">shown only the compressed bytes of that content.</text>
+<path fill="#ffffff" stroke="none" d="M476.53,0C476.53,0 1613.28,0 1613.28,0 1619.28,0 1625.28,-6 1625.28,-12 1625.28,-12 1625.28,-972.5 1625.28,-972.5 1625.28,-978.5 1619.28,-984.5 1613.28,-984.5 1613.28,-984.5 476.53,-984.5 476.53,-984.5 470.53,-984.5 464.53,-978.5 464.53,-972.5 464.53,-972.5 464.53,-12 464.53,-12 464.53,-6 470.53,0 476.53,0"/>
+<path fill="none" stroke="#aaaaaa" d="M476.53,0C476.53,0 1613.28,0 1613.28,0 1619.28,0 1625.28,-6 1625.28,-12 1625.28,-12 1625.28,-972.5 1625.28,-972.5 1625.28,-978.5 1619.28,-984.5 1613.28,-984.5 1613.28,-984.5 476.53,-984.5 476.53,-984.5 470.53,-984.5 464.53,-978.5 464.53,-972.5 464.53,-972.5 464.53,-12 464.53,-12 464.53,-6 470.53,0 476.53,0"/>
+<text xml:space="preserve" text-anchor="start" x="945.53" y="-966" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Published Repository</text>
+<path fill="#ffc680" stroke="none" d="M486.53,-469.5C486.53,-469.5 1603.28,-469.5 1603.28,-469.5 1609.28,-469.5 1615.28,-475.5 1615.28,-481.5 1615.28,-481.5 1615.28,-945 1615.28,-945 1615.28,-951 1609.28,-957 1603.28,-957 1603.28,-957 486.53,-957 486.53,-957 480.53,-957 474.53,-951 474.53,-945 474.53,-945 474.53,-481.5 474.53,-481.5 474.53,-475.5 480.53,-469.5 486.53,-469.5"/>
+<path fill="none" stroke="#555555" d="M486.53,-469.5C486.53,-469.5 1603.28,-469.5 1603.28,-469.5 1609.28,-469.5 1615.28,-475.5 1615.28,-481.5 1615.28,-481.5 1615.28,-945 1615.28,-945 1615.28,-951 1609.28,-957 1603.28,-957 1603.28,-957 486.53,-957 486.53,-957 480.53,-957 474.53,-951 474.53,-945 474.53,-945 474.53,-481.5 474.53,-481.5 474.53,-475.5 480.53,-469.5 486.53,-469.5"/>
+<text xml:space="preserve" text-anchor="start" x="482.53" y="-937.65" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="13.00">Trust Boundary: Public Repository Gate</text>
+<polygon fill="#ffffff" stroke="none" points="482.53,-477.5 482.53,-921.5 1294.28,-921.5 1294.28,-477.5 482.53,-477.5"/>
+<polygon fill="none" stroke="#555555" points="482.53,-897.5 482.53,-921.5 912.78,-921.5 912.78,-897.5 482.53,-897.5"/>
+<text xml:space="preserve" text-anchor="start" x="488.53" y="-906.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Threats</text>
+<polygon fill="none" stroke="#555555" points="912.78,-897.5 912.78,-921.5 1294.28,-921.5 1294.28,-897.5 912.78,-897.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-906.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Risks that are not remediated</text>
+<polygon fill="none" stroke="#555555" points="482.53,-849.5 482.53,-897.5 516.28,-897.5 516.28,-849.5 482.53,-849.5"/>
+<text xml:space="preserve" text-anchor="start" x="488.53" y="-882.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;38</text>
+<polygon fill="none" stroke="#555555" points="516.28,-849.5 516.28,-897.5 857.28,-897.5 857.28,-849.5 516.28,-849.5"/>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-882.5" font-family="Helvetica,sans-Serif" font-size="11.00">A candidate publishes private content or metadata through a</text>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-870.5" font-family="Helvetica,sans-Serif" font-size="11.00">proposed commit or push.</text>
+<polygon fill="#fff0b3" stroke="none" points="857.28,-849.5 857.28,-897.5 912.78,-897.5 912.78,-849.5 857.28,-849.5"/>
+<polygon fill="none" stroke="#555555" points="857.28,-849.5 857.28,-897.5 912.78,-897.5 912.78,-849.5 857.28,-849.5"/>
+<text xml:space="preserve" text-anchor="start" x="866.65" y="-876.5" font-family="Helvetica,sans-Serif" font-size="11.00">partially</text>
+<text xml:space="preserve" text-anchor="start" x="863.28" y="-864.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
+<polygon fill="none" stroke="#555555" points="912.78,-849.5 912.78,-897.5 953.28,-897.5 953.28,-849.5 912.78,-849.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-882.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;064</text>
+<polygon fill="none" stroke="#555555" points="953.28,-849.5 953.28,-897.5 1294.28,-897.5 1294.28,-849.5 953.28,-849.5"/>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-882.5" font-family="Helvetica,sans-Serif" font-size="11.00">The gate splits the published list at characters such as</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-870.5" font-family="Helvetica,sans-Serif" font-size="11.00">U+001E that git does not treat as line breaks, so a list line</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-858.5" font-family="Helvetica,sans-Serif" font-size="11.00">that review reads as one path can open a whole folder too.</text>
+<polygon fill="none" stroke="#555555" points="482.53,-813.5 482.53,-849.5 516.28,-849.5 516.28,-813.5 482.53,-813.5"/>
+<text xml:space="preserve" text-anchor="start" x="488.53" y="-834.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;39</text>
+<polygon fill="none" stroke="#555555" points="516.28,-813.5 516.28,-849.5 857.28,-849.5 857.28,-813.5 516.28,-813.5"/>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-834.5" font-family="Helvetica,sans-Serif" font-size="11.00">Candidate text persuades the public gate&#39;s model reader to</text>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-822.5" font-family="Helvetica,sans-Serif" font-size="11.00">authorize private content for publication.</text>
+<polygon fill="#d9efdb" stroke="none" points="857.28,-813.5 857.28,-849.5 912.78,-849.5 912.78,-813.5 857.28,-813.5"/>
+<polygon fill="none" stroke="#555555" points="857.28,-813.5 857.28,-849.5 912.78,-849.5 912.78,-813.5 857.28,-813.5"/>
+<text xml:space="preserve" text-anchor="start" x="863.28" y="-828.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
+<polygon fill="none" stroke="#555555" points="912.78,-813.5 912.78,-849.5 1294.28,-849.5 1294.28,-813.5 912.78,-813.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-834.5" font-family="Helvetica,sans-Serif" font-size="11.00">none</text>
+<polygon fill="none" stroke="#555555" points="482.53,-645.5 482.53,-813.5 516.28,-813.5 516.28,-645.5 482.53,-645.5"/>
+<text xml:space="preserve" text-anchor="start" x="488.53" y="-798.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;52</text>
+<polygon fill="none" stroke="#555555" points="516.28,-645.5 516.28,-813.5 857.28,-813.5 857.28,-645.5 516.28,-645.5"/>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-798.5" font-family="Helvetica,sans-Serif" font-size="11.00">The maintainer&#39;s or a session&#39;s own commit or push carries</text>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-786.5" font-family="Helvetica,sans-Serif" font-size="11.00">private text past a check that does not see it: the gate of</text>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-774.5" font-family="Helvetica,sans-Serif" font-size="11.00">the branch checked out, or none, or a keyword scan that reads</text>
+<text xml:space="preserve" text-anchor="start" x="522.28" y="-762.5" font-family="Helvetica,sans-Serif" font-size="11.00">each line as spelled.</text>
+<polygon fill="#fff0b3" stroke="none" points="857.28,-645.5 857.28,-813.5 912.78,-813.5 912.78,-645.5 857.28,-645.5"/>
+<polygon fill="none" stroke="#555555" points="857.28,-645.5 857.28,-813.5 912.78,-813.5 912.78,-645.5 857.28,-645.5"/>
+<text xml:space="preserve" text-anchor="start" x="866.65" y="-732.5" font-family="Helvetica,sans-Serif" font-size="11.00">partially</text>
+<text xml:space="preserve" text-anchor="start" x="863.28" y="-720.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
+<polygon fill="none" stroke="#555555" points="912.78,-765.5 912.78,-813.5 953.28,-813.5 953.28,-765.5 912.78,-765.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-798.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;062</text>
+<polygon fill="none" stroke="#555555" points="953.28,-765.5 953.28,-813.5 1294.28,-813.5 1294.28,-765.5 953.28,-765.5"/>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-798.5" font-family="Helvetica,sans-Serif" font-size="11.00">The hooks run the gate of the branch checked out, so a branch</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-786.5" font-family="Helvetica,sans-Serif" font-size="11.00">with an older gate is checked by that gate, and a branch with</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-774.5" font-family="Helvetica,sans-Serif" font-size="11.00">no hooks folder by none.</text>
+<polygon fill="none" stroke="#555555" points="912.78,-705.5 912.78,-765.5 953.28,-765.5 953.28,-705.5 912.78,-705.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-750.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;063</text>
+<polygon fill="none" stroke="#555555" points="953.28,-705.5 953.28,-765.5 1294.28,-765.5 1294.28,-705.5 953.28,-705.5"/>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-750.5" font-family="Helvetica,sans-Serif" font-size="11.00">The keyword scan matches each line as spelled and with its</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-738.5" font-family="Helvetica,sans-Serif" font-size="11.00">character references decoded, so a name split across a line</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-726.5" font-family="Helvetica,sans-Serif" font-size="11.00">break, joined by a no&#45;break space or two spaces, or written in</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-714.5" font-family="Helvetica,sans-Serif" font-size="11.00">UTF&#45;32, a JSON escape or percent&#45;encoding passes it.</text>
+<polygon fill="none" stroke="#555555" points="912.78,-645.5 912.78,-705.5 953.28,-705.5 953.28,-645.5 912.78,-645.5"/>
+<text xml:space="preserve" text-anchor="start" x="918.78" y="-690.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;080</text>
+<polygon fill="none" stroke="#555555" points="953.28,-645.5 953.28,-705.5 1294.28,-705.5 1294.28,-645.5 953.28,-645.5"/>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-690.5" font-family="Helvetica,sans-Serif" font-size="11.00">No check reads what a picture shows, such as a private name in</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-678.5" font-family="Helvetica,sans-Serif" font-size="11.00">a screenshot, or bytes in the few places of a picture that</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-666.5" font-family="Helvetica,sans-Serif" font-size="11.00">exiftool says nothing about; the reader is shown only the</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-654.5" font-family="Helvetica,sans-Serif" font-size="11.00">picture&#39;s bytes.</text>
 <polygon fill="none" stroke="#555555" points="482.53,-585.5 482.53,-645.5 516.28,-645.5 516.28,-585.5 482.53,-585.5"/>
 <text xml:space="preserve" text-anchor="start" x="488.53" y="-630.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">T&#45;55</text>
 <polygon fill="none" stroke="#555555" points="516.28,-585.5 516.28,-645.5 857.28,-645.5 857.28,-585.5 516.28,-585.5"/>
@@ -203,18 +202,18 @@
 <text xml:space="preserve" text-anchor="start" x="863.28" y="-498.5" font-family="Helvetica,sans-Serif" font-size="11.00">mitigated</text>
 <polygon fill="none" stroke="#555555" points="912.78,-477.5 912.78,-525.5 1294.28,-525.5 1294.28,-477.5 912.78,-477.5"/>
 <text xml:space="preserve" text-anchor="start" x="918.78" y="-510.5" font-family="Helvetica,sans-Serif" font-size="11.00">none</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-924.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Public content gate [product maintainer]</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-912.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Gate reader framing [product maintainer]</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-900.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Candidate review [product maintainer]</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-888.5" font-family="Helvetica,sans-Serif" font-size="11.00">I: Anthropic&#39;s classifiers [Anthropic]</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-876.5" font-family="Helvetica,sans-Serif" font-size="11.00">Prompt injection: T&#45;39 mitigated,</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-864.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;system&#45;specific controls and Anthropic&#39;s classifiers</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-852.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;(inherited; not measured here)</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-840.5" font-family="Helvetica,sans-Serif" font-size="11.00">Prompt injection: T&#45;55 partially mitigated,</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-828.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;system&#45;specific controls</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-816.5" font-family="Helvetica,sans-Serif" font-size="11.00">Entered by:</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-804.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;A contributor&#39;s pull request</text>
-<text xml:space="preserve" text-anchor="start" x="1308.28" y="-792.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;Another account on the machine</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-912.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Public content gate [product maintainer]</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-900.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Gate reader framing [product maintainer]</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-888.5" font-family="Helvetica,sans-Serif" font-size="11.00">S: Candidate review [product maintainer]</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-876.5" font-family="Helvetica,sans-Serif" font-size="11.00">I: Anthropic&#39;s classifiers [Anthropic]</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-864.5" font-family="Helvetica,sans-Serif" font-size="11.00">Prompt injection: T&#45;39 mitigated,</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-852.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;system&#45;specific controls and Anthropic&#39;s classifiers</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-840.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;(inherited; not measured here)</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-828.5" font-family="Helvetica,sans-Serif" font-size="11.00">Prompt injection: T&#45;55 partially mitigated,</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-816.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;system&#45;specific controls</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-804.5" font-family="Helvetica,sans-Serif" font-size="11.00">Entered by:</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-792.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;A contributor&#39;s pull request</text>
+<text xml:space="preserve" text-anchor="start" x="1308.28" y="-780.5" font-family="Helvetica,sans-Serif" font-size="11.00">&#160;&#160;Another account on the machine</text>
 <path fill="#ffc680" stroke="none" d="M486.53,-12C486.53,-12 1603.28,-12 1603.28,-12 1609.28,-12 1615.28,-18 1615.28,-24 1615.28,-24 1615.28,-451.5 1615.28,-451.5 1615.28,-457.5 1609.28,-463.5 1603.28,-463.5 1603.28,-463.5 486.53,-463.5 486.53,-463.5 480.53,-463.5 474.53,-457.5 474.53,-451.5 474.53,-451.5 474.53,-24 474.53,-24 474.53,-18 480.53,-12 486.53,-12"/>
 <path fill="none" stroke="#555555" d="M486.53,-12C486.53,-12 1603.28,-12 1603.28,-12 1609.28,-12 1615.28,-18 1615.28,-24 1615.28,-24 1615.28,-451.5 1615.28,-451.5 1615.28,-457.5 1609.28,-463.5 1603.28,-463.5 1603.28,-463.5 486.53,-463.5 486.53,-463.5 480.53,-463.5 474.53,-457.5 474.53,-451.5 474.53,-451.5 474.53,-24 474.53,-24 474.53,-18 480.53,-12 486.53,-12"/>
 <text xml:space="preserve" text-anchor="start" x="482.53" y="-444.15" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="13.00">Trust Boundary: Releases</text>
@@ -322,59 +321,59 @@
 <!-- a3&#45;&gt;zone -->
 <g id="edge1" class="edge">
 <title>a3:e&#45;&gt;zone:e</title>
-<path fill="none" stroke="#b03030" stroke-width="1.6" d="M226.25,-782C234.67,-782 243.08,-782 251.5,-782 354,-782 354,-844.12 456.5,-844.12 459.17,-844.12 461.83,-844.12 464.5,-844.12"/>
-<polygon fill="#b03030" stroke="#b03030" stroke-width="1.6" points="462.08,-847.27 471.08,-844.12 462.08,-840.97 462.08,-847.27"/>
+<path fill="none" stroke="#b03030" stroke-width="1.6" d="M226.25,-776C234.67,-776 243.08,-776 251.5,-776 354,-776 354,-835.12 456.5,-835.12 459.17,-835.12 461.83,-835.12 464.5,-835.12"/>
+<polygon fill="#b03030" stroke="#b03030" stroke-width="1.6" points="462.08,-838.27 471.08,-835.12 462.08,-831.97 462.08,-838.27"/>
 </g>
 <!-- a2&#45;&gt;zone -->
 <g id="edge2" class="edge">
 <title>a2:e&#45;&gt;zone:e</title>
-<path fill="none" stroke="#b03030" stroke-width="1.6" d="M234.5,-594C240.17,-594 245.83,-594 251.5,-594 354,-594 354,-594.38 456.5,-594.38 459.17,-594.38 461.83,-594.38 464.5,-594.38"/>
-<polygon fill="#b03030" stroke="#b03030" stroke-width="1.6" points="462.08,-597.53 471.08,-594.38 462.08,-591.23 462.08,-597.53"/>
+<path fill="none" stroke="#b03030" stroke-width="1.6" d="M234.5,-591C240.17,-591 245.83,-591 251.5,-591 354,-591 354,-591.38 456.5,-591.38 459.17,-591.38 461.83,-591.38 464.5,-591.38"/>
+<polygon fill="#b03030" stroke="#b03030" stroke-width="1.6" points="462.08,-594.53 471.08,-591.38 462.08,-588.23 462.08,-594.53"/>
 </g>
 <!-- a2&#45;&gt;zone -->
 <g id="edge3" class="edge">
 <title>a2:e&#45;&gt;zone:e</title>
-<path fill="none" stroke="#b03030" stroke-width="1.6" d="M234.5,-568C240.17,-568 245.83,-568 251.5,-568 354,-568 354,-237.75 456.5,-237.75 459.17,-237.75 461.83,-237.75 464.5,-237.75"/>
+<path fill="none" stroke="#b03030" stroke-width="1.6" d="M234.5,-565C240.17,-565 245.83,-565 251.5,-565 354,-565 354,-237.75 456.5,-237.75 459.17,-237.75 461.83,-237.75 464.5,-237.75"/>
 <polygon fill="#b03030" stroke="#b03030" stroke-width="1.6" points="462.08,-240.9 471.08,-237.75 462.08,-234.6 462.08,-240.9"/>
 </g>
 <!-- s4 -->
 <g id="node3" class="node">
 <title>s4</title>
-<path fill="#ffffff" stroke="none" d="M1934.5,-606C1934.5,-606 2138.5,-606 2138.5,-606 2144.5,-606 2150.5,-612 2150.5,-618 2150.5,-618 2150.5,-684.5 2150.5,-684.5 2150.5,-690.5 2144.5,-696.5 2138.5,-696.5 2138.5,-696.5 1934.5,-696.5 1934.5,-696.5 1928.5,-696.5 1922.5,-690.5 1922.5,-684.5 1922.5,-684.5 1922.5,-618 1922.5,-618 1922.5,-612 1928.5,-606 1934.5,-606"/>
-<path fill="none" stroke="#aaaaaa" d="M1934.5,-606C1934.5,-606 2138.5,-606 2138.5,-606 2144.5,-606 2150.5,-612 2150.5,-618 2150.5,-618 2150.5,-684.5 2150.5,-684.5 2150.5,-690.5 2144.5,-696.5 2138.5,-696.5 2138.5,-696.5 1934.5,-696.5 1934.5,-696.5 1928.5,-696.5 1922.5,-690.5 1922.5,-684.5 1922.5,-684.5 1922.5,-618 1922.5,-618 1922.5,-612 1928.5,-606 1934.5,-606"/>
-<text xml:space="preserve" text-anchor="start" x="1961.12" y="-678" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Model Output</text>
-<polygon fill="#ffffff" stroke="none" points="1930.5,-640 1930.5,-666 2142.5,-666 2142.5,-640 1930.5,-640"/>
-<polygon fill="none" stroke="#555555" points="1930.5,-640 1930.5,-666 2142.5,-666 2142.5,-640 1930.5,-640"/>
-<text xml:space="preserve" text-anchor="start" x="1937.5" y="-649.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Plans, tool arguments and summaries</text>
-<polygon fill="#ffffff" stroke="none" points="1930.5,-614 1930.5,-640 2142.5,-640 2142.5,-614 1930.5,-614"/>
-<polygon fill="none" stroke="#555555" points="1930.5,-614 1930.5,-640 2142.5,-640 2142.5,-614 1930.5,-614"/>
-<text xml:space="preserve" text-anchor="start" x="1937.5" y="-624" font-family="Helvetica,sans-Serif" font-size="11.00">staged patch and texts for pull requests</text>
+<path fill="#ffffff" stroke="none" d="M1934.5,-602C1934.5,-602 2138.5,-602 2138.5,-602 2144.5,-602 2150.5,-608 2150.5,-614 2150.5,-614 2150.5,-680.5 2150.5,-680.5 2150.5,-686.5 2144.5,-692.5 2138.5,-692.5 2138.5,-692.5 1934.5,-692.5 1934.5,-692.5 1928.5,-692.5 1922.5,-686.5 1922.5,-680.5 1922.5,-680.5 1922.5,-614 1922.5,-614 1922.5,-608 1928.5,-602 1934.5,-602"/>
+<path fill="none" stroke="#aaaaaa" d="M1934.5,-602C1934.5,-602 2138.5,-602 2138.5,-602 2144.5,-602 2150.5,-608 2150.5,-614 2150.5,-614 2150.5,-680.5 2150.5,-680.5 2150.5,-686.5 2144.5,-692.5 2138.5,-692.5 2138.5,-692.5 1934.5,-692.5 1934.5,-692.5 1928.5,-692.5 1922.5,-686.5 1922.5,-680.5 1922.5,-680.5 1922.5,-614 1922.5,-614 1922.5,-608 1928.5,-602 1934.5,-602"/>
+<text xml:space="preserve" text-anchor="start" x="1961.12" y="-674" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Model Output</text>
+<polygon fill="#ffffff" stroke="none" points="1930.5,-636 1930.5,-662 2142.5,-662 2142.5,-636 1930.5,-636"/>
+<polygon fill="none" stroke="#555555" points="1930.5,-636 1930.5,-662 2142.5,-662 2142.5,-636 1930.5,-636"/>
+<text xml:space="preserve" text-anchor="start" x="1937.5" y="-645.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Plans, tool arguments and summaries</text>
+<polygon fill="#ffffff" stroke="none" points="1930.5,-610 1930.5,-636 2142.5,-636 2142.5,-610 1930.5,-610"/>
+<polygon fill="none" stroke="#555555" points="1930.5,-610 1930.5,-636 2142.5,-636 2142.5,-610 1930.5,-610"/>
+<text xml:space="preserve" text-anchor="start" x="1937.5" y="-620" font-family="Helvetica,sans-Serif" font-size="11.00">staged patch and texts for pull requests</text>
 </g>
 <!-- b6 -->
 <g id="node4" class="node">
 <title>b6</title>
-<path fill="#ffffff" stroke="none" d="M1860.25,-399C1860.25,-399 2212.75,-399 2212.75,-399 2218.75,-399 2224.75,-405 2224.75,-411 2224.75,-411 2224.75,-477.5 2224.75,-477.5 2224.75,-483.5 2218.75,-489.5 2212.75,-489.5 2212.75,-489.5 1860.25,-489.5 1860.25,-489.5 1854.25,-489.5 1848.25,-483.5 1848.25,-477.5 1848.25,-477.5 1848.25,-411 1848.25,-411 1848.25,-405 1854.25,-399 1860.25,-399"/>
-<path fill="none" stroke="#aaaaaa" stroke-dasharray="5,2" d="M1860.25,-399C1860.25,-399 2212.75,-399 2212.75,-399 2218.75,-399 2224.75,-405 2224.75,-411 2224.75,-411 2224.75,-477.5 2224.75,-477.5 2224.75,-483.5 2218.75,-489.5 2212.75,-489.5 2212.75,-489.5 1860.25,-489.5 1860.25,-489.5 1854.25,-489.5 1848.25,-483.5 1848.25,-477.5 1848.25,-477.5 1848.25,-411 1848.25,-411 1848.25,-405 1854.25,-399 1860.25,-399"/>
-<text xml:space="preserve" text-anchor="start" x="1944.62" y="-471" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Operator&#39;s Account</text>
-<polygon fill="#ffffff" stroke="none" stroke-dasharray="5,2" points="1856.25,-433 1856.25,-459 2216.75,-459 2216.75,-433 1856.25,-433"/>
-<polygon fill="none" stroke="#555555" points="1856.25,-433 1856.25,-459 2216.75,-459 2216.75,-433 1856.25,-433"/>
-<text xml:space="preserve" text-anchor="start" x="1863.25" y="-442.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Trust Boundary: Installation and Updates</text>
-<polygon fill="#ffffff" stroke="none" points="1856.25,-407 1856.25,-433 2216.75,-433 2216.75,-407 1856.25,-407"/>
-<polygon fill="none" stroke="#555555" points="1856.25,-407 1856.25,-433 2216.75,-433 2216.75,-407 1856.25,-407"/>
-<text xml:space="preserve" text-anchor="start" x="1863.25" y="-417" font-family="Helvetica,sans-Serif" font-size="11.00">plugin folder from stable; plugin list, guides and example script from main</text>
+<path fill="#ffffff" stroke="none" d="M1860.25,-396C1860.25,-396 2212.75,-396 2212.75,-396 2218.75,-396 2224.75,-402 2224.75,-408 2224.75,-408 2224.75,-474.5 2224.75,-474.5 2224.75,-480.5 2218.75,-486.5 2212.75,-486.5 2212.75,-486.5 1860.25,-486.5 1860.25,-486.5 1854.25,-486.5 1848.25,-480.5 1848.25,-474.5 1848.25,-474.5 1848.25,-408 1848.25,-408 1848.25,-402 1854.25,-396 1860.25,-396"/>
+<path fill="none" stroke="#aaaaaa" stroke-dasharray="5,2" d="M1860.25,-396C1860.25,-396 2212.75,-396 2212.75,-396 2218.75,-396 2224.75,-402 2224.75,-408 2224.75,-408 2224.75,-474.5 2224.75,-474.5 2224.75,-480.5 2218.75,-486.5 2212.75,-486.5 2212.75,-486.5 1860.25,-486.5 1860.25,-486.5 1854.25,-486.5 1848.25,-480.5 1848.25,-474.5 1848.25,-474.5 1848.25,-408 1848.25,-408 1848.25,-402 1854.25,-396 1860.25,-396"/>
+<text xml:space="preserve" text-anchor="start" x="1944.62" y="-468" font-family="Helvetica,sans-Serif" font-size="13.00">Trust Zone: Operator&#39;s Account</text>
+<polygon fill="#ffffff" stroke="none" stroke-dasharray="5,2" points="1856.25,-430 1856.25,-456 2216.75,-456 2216.75,-430 1856.25,-430"/>
+<polygon fill="none" stroke="#555555" points="1856.25,-430 1856.25,-456 2216.75,-456 2216.75,-430 1856.25,-430"/>
+<text xml:space="preserve" text-anchor="start" x="1863.25" y="-439.55" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">Trust Boundary: Installation and Updates</text>
+<polygon fill="#ffffff" stroke="none" points="1856.25,-404 1856.25,-430 2216.75,-430 2216.75,-404 1856.25,-404"/>
+<polygon fill="none" stroke="#555555" points="1856.25,-404 1856.25,-430 2216.75,-430 2216.75,-404 1856.25,-404"/>
+<text xml:space="preserve" text-anchor="start" x="1863.25" y="-414" font-family="Helvetica,sans-Serif" font-size="11.00">plugin folder from stable; plugin list, guides and example script from main</text>
 </g>
 <!-- s4&#45;&gt;b6 -->
 <!-- zone&#45;&gt;s4 -->
 <g id="edge4" class="edge">
 <title>zone:w&#45;&gt;s4:w</title>
-<path fill="none" stroke="#777777" d="M1625.2,-719.25C1627.87,-719.25 1630.53,-719.25 1633.2,-719.25 1735.7,-719.25 1735.7,-627 1838.2,-627 1868.63,-627 1899.07,-627 1929.5,-627"/>
-<polygon fill="#777777" stroke="#777777" points="1626.71,-716.1 1617.71,-719.25 1626.71,-722.4 1626.71,-716.1"/>
+<path fill="none" stroke="#777777" d="M1625.2,-713.25C1627.87,-713.25 1630.53,-713.25 1633.2,-713.25 1735.7,-713.25 1735.7,-623 1838.2,-623 1868.63,-623 1899.07,-623 1929.5,-623"/>
+<polygon fill="#777777" stroke="#777777" points="1626.71,-710.1 1617.71,-713.25 1626.71,-716.4 1626.71,-710.1"/>
 </g>
 <!-- zone&#45;&gt;b6 -->
 <g id="edge5" class="edge">
 <title>zone:w&#45;&gt;b6:w</title>
-<path fill="none" stroke="#777777" d="M1616.2,-237.75C1621.87,-237.75 1627.53,-237.75 1633.2,-237.75 1735.7,-237.75 1735.7,-420 1838.2,-420 1840.87,-420 1843.53,-420 1846.2,-420"/>
-<polygon fill="#777777" stroke="#777777" points="1844.69,-423.15 1853.69,-420 1844.69,-416.85 1844.69,-423.15"/>
+<path fill="none" stroke="#777777" d="M1616.2,-237.75C1621.87,-237.75 1627.53,-237.75 1633.2,-237.75 1735.7,-237.75 1735.7,-417 1838.2,-417 1840.87,-417 1843.53,-417 1846.2,-417"/>
+<polygon fill="#777777" stroke="#777777" points="1844.69,-420.15 1853.69,-417 1844.69,-413.85 1844.69,-420.15"/>
 </g>
 </g>
 </svg>
