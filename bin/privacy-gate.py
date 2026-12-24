@@ -113,7 +113,7 @@ REFERENCE = re.compile(r'&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)
 # a decimal reference's stretch: the zeros in front of its number, then its
 # number (at least one digit) and its semicolon, if it has one. (the zeros
 # are a group of their own, so that no digit stands right after the number
-# sign in this line: a keyword pattern for issue numbers would match that.)
+# sign in this line: the published files' scan reads that as a number.)
 DECIMAL = re.compile(r'&#(0*)([0-9]+;?)')
 # the note of a hit that only the line with its references decoded gives.
 DECODED = ' (character references decoded)'
