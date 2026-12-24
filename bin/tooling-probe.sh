@@ -1608,6 +1608,13 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
   echo "failure no-verdict"
 elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$3" = failure ]; then@@elif [ "$3" = failure ] && [ "$1" = success ]; then@@a macos failure beside a missing answer loses its step'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@for status in "$1" "$3" "$5" "$6"; do@@for status in "$1" "$5" "$6"; do@@a macOS job alone without an answer is read as a pass'
+# a mark tells a shard that failed from one with no answer.
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ -e "$mark" ]; then echo failure; exit 0; fi@@:@@the mark of a failed shard is ignored'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if true; then@@marks that could not be downloaded are read as no failed shard'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if [ "$3" = success ]; then@@shards that all passed count as failed when the marks could not be downloaded'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if [ "$2" = success ]; then@@a shard with no answer counts as failed when no shard left a mark'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@[ $# -eq 4 ] ||@@true ||@@the result of the shards is read with a wrong argument count'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  '"'"''"'"'|*[!0-9]*) exit 2 ;;@@  '"'"''"'"') exit 2 ;;@@nondecimal retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#limit}" -le 9 ] || exit 2@@:@@unbounded retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@      *[!0-9]*) ;;@@      -) ;;@@cache expressions enter arithmetic'
@@ -1764,10 +1771,10 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@        if: steps.decide.outputs.save == '"'"'true'"'"'@@        if: needs.row.result == '"'"'success'"'"'@@the row is saved on the answer of the row job, not on the decision of the script'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          persist-credentials: false
 
-      # the marker is built@@          persist-credentials: false
+      # the marks that failed shards left in this attempt. a check job@@          persist-credentials: false
         if: needs.verdict.result == '"'"'success'"'"'
 
-      # the marker is built@@the report job checks out only after a verdict, so a failed check job beside no verdict is not reported'
+      # the marks that failed shards left in this attempt. a check job@@the report job checks out only after a verdict, so a failed check job beside no verdict is not reported'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@ && needs.report.outputs.record == '"'"'true'"'"'@@ && needs.report.outputs.record == '"'"'true'"'"' && needs.verdict.result == '"'"'success'"'"'@@a reported failure saves no record, so the schedule reports it again'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@if: always() && needs.which.outputs.action == '"'"'check'"'"'
     runs-on: ubuntu-latest
@@ -1776,6 +1783,124 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # job-level@@the report job is skipped when the checks job was cancelled'
+# a failed shard leaves its mark, and the verdict and report jobs count it.
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Mark the failed shard
+        if: failure()
+@@      - name: Mark the failed shard
+@@a shard that passed writes a mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Upload the mark
+        if: failure()
+@@      - name: Upload the mark
+@@a failed shard does not upload its mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          name: failed-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+@@          name: failed-shard-${{ matrix.shard }}
+@@a mark does not name its attempt, so a re-run finds the mark of an earlier one'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          name: failed-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+@@          name: failed-shard-${{ github.run_attempt }}
+@@two failed shards share the name of one mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          path: ${{ runner.temp }}/failed-shard
+          if-no-files-found: error
+@@          path: ${{ runner.temp }}/failed-shard
+          if-no-files-found: error
+
+      - name: Show the result
+        run: cat result.json
+@@a step after the mark can fail and leave none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          pattern: mutation-*
+@@          pattern: '"'"'*'"'"'
+@@the summary takes a mark for the result of a shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
+          line=$(bin/ci-version-result.sh@@          line=$(bin/ci-version-result.sh@@the verdict job reads only the combined result, which can hide a failed shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MARKS: ${{ steps.marks.outcome }}
+          SUMMARY: ${{ steps.summary.outcome }}
+@@          MARKS: ${{ steps.marks.conclusion }}
+          SUMMARY: ${{ steps.summary.outcome }}
+@@the verdict job takes marks that could not be downloaded for none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+@@the verdict job stops when the marks cannot be downloaded'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        if: needs.mutations.result == '"'"'failure'"'"'
+@@the verdict job does not look for the marks that a combined result hides'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-1-*
+@@the verdict job looks for the marks of the first attempt alone'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          skip-decompress: true
+
+      - name: Decide the verdict
+@@
+      - name: Decide the verdict
+@@the verdict job unpacks a mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
+          marker="$VERSION@@          marker="$VERSION@@the report job reads only the combined result, which can hide a failed shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MARKS: ${{ steps.marks.outcome }}
+          PRIOR: ${{ needs.row.outputs.count }}
+@@          MARKS: ${{ steps.marks.conclusion }}
+          PRIOR: ${{ needs.row.outputs.count }}
+@@the report job takes marks that could not be downloaded for none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+@@the report job stops when the marks cannot be downloaded'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        if: needs.mutations.result == '"'"'failure'"'"'
+@@the report job does not look for the marks that a combined result hides'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-1-*
+@@the report job looks for the marks of the first attempt alone'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          skip-decompress: true
+
+      # the marker is built from this run'"'"'s version and commit and the row
+@@
+      # the marker is built from this run'"'"'s version and commit and the row
+@@the report job unpacks a mark'
 # the version gate (bin/ci-version-gate.sh), by its suite: each guard.
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif false; then@@a recorded pass no longer skips the run'
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif [ -n "$passed" ]; then@@any non-empty pass lookup (false too) counts as a hit'
