@@ -20,8 +20,9 @@ The move from a link install has the operator close every Claude Code
 session first, and its step 1 checks that none runs. A session started
 after that check, against the instruction, loads the link copy while it
 is still the only install. At step 5 the move script compares the link
-store with the copy that step 2 put in the backup folder, and stops when
-it changed; when the two are equal, it removes the link and then the link
+store with the copy that step 2 put in the backup folder; when it changed,
+it carries the store again if this run carried it and no session runs, or
+else stops; when the two are equal, it removes the link and then the link
 store. If that session writes the link store between the comparison and
 the removal (an `/auto-handoff off` for a project, a calibration record, a
 price), the write ends up in no store: the marketplace store was carried

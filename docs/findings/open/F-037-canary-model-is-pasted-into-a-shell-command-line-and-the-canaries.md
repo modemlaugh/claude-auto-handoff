@@ -16,12 +16,12 @@ The reproduction is held back until this risk has been scored.
 
 ## The harm
 
-CANARY_MODEL is pasted into a shell command line and canary refs reach git archive unchecked. Only the person running the canary sets either value.
+CANARY_MODEL is pasted into a shell command line and canary refs reach git archive unchecked. In the release install check, CHECK_MODEL is pasted into the same kind of command line, and its argument, the marketplace source, is installed from as given. Only the person who runs the canary or the check sets these values.
 
 ## Why it is not remediated
 
-Only the runner controls these two inputs.
+Only the runner controls these inputs.
 
 ## A sketch of the remediation
 
-Validate canary refs and quote the model before building the shell command.
+Validate canary refs and quote the models before building the shell commands.

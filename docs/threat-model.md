@@ -95,9 +95,13 @@ what the plugin's users run.
   `release/published-paths.txt`). Searched hardest for sensitive data
   exposure. Its job is to keep private files and text out of the public
   repository: it refuses a push that carries a file off the published
-  list, a private keyword, or content that a judging reader does not call
-  clean, and a commit that stages a file off the published list. A way
-  past it publishes what it exists to hold back.
+  list, a private keyword, a hidden detail of a picture that names a local
+  path, this machine or its account (a name of four characters or more,
+  but for generic ones such as `user` or `admin`) or gives a position, or
+  that no check can read, any other file that is not UTF-8 text, a file
+  embedded in a text as a base64 data address, or content that a judging
+  reader does not call clean, and a commit that stages a file off the
+  published list. A way past it publishes what it exists to hold back.
 
 ## What the plugin can do
 
@@ -116,15 +120,15 @@ imitations.
 |---|---|---|
 | `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices; sets the timer of the auto-compact window's check (see "What it writes, and where"). |
 | `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript, but for one whose handoff still waits for its own `/clear` when the session ends another way: that one stays only in the safety copy (F-052). |
-| `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on, the context figures Claude hands off around, and where a continuation comes from. |
+| `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on (with it off, also whether a permission rule stops every handoff), the context figures Claude hands off around, and where a continuation comes from. |
 | `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages. May carry a continuation beside a prompt, from any sender, as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
 | `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. A main turn that starts while a handoff's `/clear` waits makes that handoff compact instead. |
-| `turn.step` | The token counts of each model response in the main conversation. | Counts them for calibration; may start a price fetch for a model whose prices are missing. |
+| `turn.step` | The token counts of each model response in the main conversation, and its tool calls: their names, a skill's name and a Bash call's command. | Counts the tokens for calibration, and reads from the calls where a handoff's steps begin and which response first edits a file or commits after one; may start a price fetch for a model whose prices are missing. |
 | `tool.call` | Each tool call: its name, its input and its result. | Answers its own two tools. Denies Claude's `Write`, `Edit` and `NotebookEdit` calls on its own folder and its store; the path check retains the limits in F-046. Adds short notes to the result of Claude's own main-thread tool call: the 65% and 70% reminders, notes about an armed handoff, a retry or another message that waited for a tool result, and the word that the `/goal` path is not verified on this Claude Code version. |
-| `command.run` | `/handoff`, `/clear`, `/goal`, `/model` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`. After a `/model`, from any origin, sets the timer of the auto-compact window's check; it passes the command on as it came. |
+| `command.run` | `/handoff`, `/clear`, `/goal`, `/model` and `/auto-handoff`, with who sent each. | Records a `/handoff` from any origin as your permission to hand off, and passes on another sender's `/handoff` with only its shape word, or none. Stops a `/clear` it queued itself once it has compacted instead. Counts a `/goal` with words after it, from any origin, and passes it on as it came; one that comes while a handoff's clear is checked or waits for its `/clear` makes that handoff compact instead. Answers `/auto-handoff`; your `on` and `default on` also set the timer of the auto-compact window's check. After a `/model`, from any origin, sets that timer too; it passes the command on as it came. |
 | `turn.complete` | The end of each turn. | Writes the context reading; at the end of a turn that armed a handoff, clears or compacts the session; sends a continuation that still waits when a turn that started without it ends, and sends it once more when the turn that had it beside another sender's input ends in an error or a safety refusal; sets the timer of the auto-compact window's check. |
 | `session.compact` | Every compaction of the main conversation: yours, Claude Code's, or its own. | Adds the retention hint to the summarizer's instructions. Can hold Claude Code's idle compaction back and ask Claude to hand off in its place. |
-| `session.append` | Each user row written to the conversation. | After a compaction, may add the continuation to an operator row or this plugin's own row. Marks copies of four of its phrases (see "Prompt injection across a handoff") in other senders' rows as imitations. |
+| `session.append` | Each user row written to the conversation. | After a compaction, or after its own clear with no `/goal`, may add the continuation to an operator row or this plugin's own row. Marks copies of four of its phrases (see "Prompt injection across a handoff") in other senders' rows as imitations. |
 | `classic.Stop` | The input of each turn's Stop event, and what other Stop hooks answered. | At the end of a turn that armed a handoff, sets a `/goal`'s check aside, so the handoff can go ahead. |
 | `classic.SessionStart` | The input of each SessionStart event. | After its own clear under a `/goal`, gives the continuation to the cleared conversation as hook context. After a `/clear`, a `/resume` or a `/branch`, sets the timer of the auto-compact window's check. |
 
@@ -158,7 +162,8 @@ imitations.
   an interactive session where auto-handoff is on, the plugin runs
   `/autocompact` with the model's full window when the size is smaller, or
   when none is saved and the window is over 400K tokens, but never where an
-  environment variable sets the size. Claude Code saves
+  environment variable sets the size or where Claude Code's own compaction
+  is turned off. Claude Code saves
   it in your user settings, for that model and for every project, and it
   stays there when the plugin is removed. The plugin never edits a settings
   file itself, and the one value that it passes is a number that Claude Code
@@ -212,7 +217,9 @@ Anthropic's pricing page, when it meets a model it has no prices for,
 after 30 days with no new model, and on `/auto-handoff metrics refresh`
 from any origin, including Claude.
 A fetch gives up after 15 seconds; an oversized page, or one that moves a
-price ratio more than 2.5 times from the prices last stored, is refused.
+price ratio more than 2.5 times from the prices in force, is refused. Those
+are the prices last stored, or the ones shipped with the plugin when none
+are stored or the stored ones are a copy of an older shipped set.
 The current parser includes short quoted page fields in some failure
 reasons; these reach Claude through refresh replies and metrics. A
 stored failure reason, including one kept by an earlier version, is shown
@@ -254,7 +261,8 @@ path is at "Tracker instructions".
   dropped, or that a `/goal` was not set again; and, when the session sits
   idle, a request to hand off.
 - The continuation prompt beside the first prompt after a
-  compaction as plugin context, whoever sent that prompt, or appended to a
+  compaction, or after its own clear with no `/goal`, as plugin context,
+  whoever sent that prompt, or appended to a
   user row through the prompt, command or delivery events. Only a row of the
   operator's own input (the
   composer, a Remote Control client (the bridge), or the operator's own
@@ -272,7 +280,8 @@ path is at "Tracker instructions".
 - When a handoff cannot finish: both prompts in the transcript, and a
   short notice. An empty prompt box can also get the next step, for you to
   send or not: `/clear`, or `/compact` with the hint, while nothing was
-  compacted, and the continuation only after a compaction. When the plugin
+  compacted, and the continuation only once the handoff has compacted or
+  cleared. When the plugin
   stops its retries, the box gets it only if the plugin's message to Claude
   does not enter.
 
@@ -325,7 +334,7 @@ The system overview shows the trust zones and the count of data flows between th
 | Other accounts | Other local users and shared temporary folders. | May access shared files but not the operator's private configuration. |
 | Candidate change | Contributor code, tests, scripts and mutation descriptions. | Must be reviewed before execution in a separate clone. |
 | Check environment | The maintainer's check processes and scratch sessions, and the workflow runs on GitHub's hosted runners. | Executes reviewed candidate code with the runner's access. |
-| Published repository | The branch `main`, whose plugin list and install guide installs read, the branch `stable`, whose `handoff/` installs load, and release metadata. | Supplies trusted installed code, from `stable` at a release; repository takeover is out of scope. |
+| Published repository | The branch `main`, whose plugin list, install guide and status line steps with their example script installs read, the branch `stable`, whose `handoff/` installs load, and release metadata. | Supplies trusted installed code, from `stable` at a release; repository takeover is out of scope. |
 
 ### Trust boundaries
 
@@ -375,11 +384,14 @@ Claude supplies the shape, continuation and retention hint; tool
 permissions and session events decide whether and how they enter the next
 context. They enter through tool.call and armHandoff. The hooks module
 handles header, enclosed, neutralized,
-prompt.compose, session.append, session.compact and turn.complete.
+prompt.compose, prompt.submit, session.append, session.compact,
+turn.complete and classic.SessionStart. A prompt from any sender that starts
+the first turn after a handoff gets the continuation beside it; after a clear
+under a `/goal`, the continuation comes as hook context instead.
 
 Outer trust zones: Claude Code, External content, Other senders, Model output
 Inner trust zone: Plugin
-Entry points: handoff tool; session.append; prompt.compose; session.compact; turn.complete
+Entry points: handoff tool; prompt.submit; session.append; prompt.compose; session.compact; turn.complete; classic.SessionStart
 Files: `handoff/hooks/register.ts`
 
 #### Tracker instructions
@@ -409,11 +421,17 @@ Files: `handoff/hooks/calibration.ts`, `handoff/hooks/register.ts`
 
 Repository downloads, plugin stores and discovered paths meet install,
 move, update and removal commands the user has Claude run. The move script
-is embedded in the installation instructions.
+is embedded in the installation instructions: the guide fetches itself from
+`main` with `curl` or `gh`, cuts the script out and checks its SHA-256
+before the operator runs it. The README's status line steps have Claude
+fetch the example script from `main` in the same way, check its SHA-256, and
+add its block to the operator's own status line script or set it as the
+account's status line command, which Claude Code then runs again every five
+seconds, in an idle session too.
 
 Outer trust zones: External content, Other accounts
 Inner trust zone: Operator's account
-Entry points: installation procedure; move script; cleanup paths; a gone project's folder in a shared temporary folder
+Entry points: installation procedure; fetched move script; the README's status line steps and the fetched example script; cleanup paths; a gone project's folder in a shared temporary folder
 Files: `INSTALL.md`, `README.md`
 
 #### Contributor checks
@@ -435,17 +453,20 @@ live session execution and result checking. Other accounts can read or alter wor
 
 Outer trust zones: Candidate change, Other accounts
 Inner trust zone: Check environment
-Entry points: eval cases; stand-in tools; canary model and ref; transcript rows
+Entry points: eval cases; stand-in tools; canary model and ref; the release install check's marketplace source and model; work-folder overrides; transcript rows
 Files: `bin/plugin-eval.sh`, `handoff/evals/`, `bin/canary-goal-path.sh`, `bin/canary-goal-record.sh`, `bin/release-install-check.sh`, `bin/canary-lib.sh`, `bin/goal-path-check.py`, `bin/goal-record-check.py`, `bin/peer-message-rows.py`, `bin/transcript_rows.py`
 
 #### Public repository gate
 
 Staged changes and commits proposed for a push meet checks that decide
-which paths and content may enter the public repository.
+which paths and content may enter the public repository. Run as `text`, the
+gate scans and judges a text for a pull request, an issue or a comment in the
+same way. For a pushed binary file, the push check has `exiftool` read
+the file's bytes, as the maintainer's account.
 
 Outer trust zones: Candidate change, Model output, Other accounts
 Inner trust zone: Published repository
-Entry points: staged patch; proposed commits and tags; a `CLAUDE.md` in a folder above the reader's working folder
+Entry points: staged patch; proposed commits and tags, with a commit's other headers (a signature, a merged tag) and the names of the refs that a push writes; a pushed binary file's bytes and hidden details; a text for a pull request, an issue or a comment; a `CLAUDE.md` in a folder above the reader's working folder
 Files: `git-hooks/`, `bin/privacy-gate.py`, `release/published-paths.txt`
 
 #### Continuous integration
@@ -488,7 +509,7 @@ there, as the other jobs run the tree's own suites.
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment
 Entry points: pull request runs; version lists; pricing page; failure reports
-Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/mutation-shard.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
+Files: `.github/workflows/`, `bin/ci-checks.sh`, `bin/mutation-shard.sh`, `bin/mutation-summary.py`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `bin/tooling-probe.sh`
 
 #### Status line
 
@@ -516,12 +537,13 @@ and a link install follows its clone: the guide's update pulls `stable`,
 on a clone that is on `stable`, and on another branch it stops and offers
 the move to the marketplace install. The plugin and hooks
 manifests in `handoff/` decide what an install loads, under the install and
-update steps of the install guide, which a session reads from `main`.
+update steps of the install guide, which a session reads from `main`, as it
+does the README's status line steps and the example script that they fetch.
 
 Outer trust zones: Candidate change
 Inner trust zone: Published repository
-Entry points: plugin list's entry, read from `main`; `stable`'s `handoff/`; plugin manifest; hooks manifest; updates at a version change; an install made from the earlier entry
-Files: `.claude-plugin/marketplace.json`, `handoff/.claude-plugin/plugin.json`, `handoff/hooks/hooks.json`, `INSTALL.md`
+Entry points: plugin list's entry, install guide, status line steps and example script, read from `main`; `stable`'s `handoff/`; plugin manifest; hooks manifest; updates at a version change; an install made from the earlier entry
+Files: `.claude-plugin/marketplace.json`, `handoff/.claude-plugin/plugin.json`, `handoff/hooks/hooks.json`, `INSTALL.md`, `README.md`, `examples/statusline.sh`
 
 ### Files that hold no trust boundary
 
@@ -605,7 +627,7 @@ Kinds that do not apply here:
 | T-07 | Content in a transcript impersonates a goal record and makes a clear resume the wrong goal. | Content that Claude reads | Tampering | medium: Session work | low | mitigated: The engine supplies the transcript path and only validated top-level goal records decide, with unknown records forcing compaction. | Goal record validation; Engine values | none |
 | T-08 | A goal read delays the handoff or falls back to compaction instead of preserving a clear. | No attacker: a mistake | Denial of service | medium: Session budget | low | partially mitigated: The engine deadline bounds the wait and uncertain reads compact safely, but inherited input can wait for the deadline and goal checks can scan the transcript twice (F-013, F-014). | Goal-reading process limit; Goal record validation | F-013, F-014 |
 | T-09 | A content author puts a program named grep or tail in the repository; the goal-reading process runs in the session's working folder, and a relative entry in PATH before the system folders runs the planted program in place of the system's grep or tail. | Content that Claude reads | Elevation of privilege | high: Account files | low | accepted risk: F-012 accepts inherited PATH lookup because that path already controls shell commands; the process defaults to the session working folder, so relative entries can reach repository files. | none | F-012 |
-| T-10 | Another Stop hook's block has the same bracketed condition as the live goal and is removed as though it were that goal's check, losing its restriction. | No attacker: a mistake | Tampering | medium: Session work | low | not mitigated: Goal record validation rejects different or unreadable conditions but cannot identify which hook supplied a block with the same condition. | Goal record validation | F-053 |
+| T-10 | Another Stop hook's block has the same bracketed condition as the live goal and is removed as though it were that goal's check, losing its restriction. | No attacker: a mistake | Tampering | medium: Session work | low | partially mitigated: Goal record validation sets aside only a block that names the live goal's own condition, so another hook's block with other words passes, but it cannot tell which hook wrote a block with that condition, nor see a block that the goal's own replaced in the one result that Claude Code gives (F-053). | Goal record validation | F-053 |
 
 Kinds that do not apply here:
 
@@ -627,7 +649,7 @@ Kinds that do not apply here:
 | T-17 | A failed handoff transition loses the work plan or clears while work still runs. | No attacker: a mistake | Tampering | medium: Session work | low | partially mitigated: Configuration storage and Clear checks preserve most work, but uncopied conversation limits, asynchronous failures and agent-list failures remain. | Clear checks; Configuration storage | F-016, F-019, F-020 |
 | T-18 | Claude Code supplies a wrong value or changes an unpromised behavior that the plugin relies on, making a handoff act on misleading guidance or assumptions. | No attacker: a mistake | Tampering | medium: Session budget | low | accepted risk: No security control checks the engine's values or behaviors here, which remain inherited assumptions; F-021 accepts a bad reminder and F-035 preserves the distinction between inferred facts and live measurements listed in docs/how-it-works.md, "Claude Code behaviors the plugin relies on". | none | F-021, F-035 |
 | T-49 | Another sender's row copies or paraphrases the plugin's continuation so that Claude takes the sender's instructions for its own work plan. | Another session or channel | Prompt injection | high: Operator authority | medium | partially mitigated: Imitation marking replaces copies of four of the plugin's phrases in other senders' rows and the source instruction says a continuation comes only from the plugin, but paraphrases and the plugin's other sentences pass unmarked and the instruction depends on model compliance (F-048). | Imitation marking; Continuation source instruction | F-048, F-049 |
-| T-57 | Instructions in another sender's message (another session, a channel, a schedule, another plugin, a task notice) become next-context instructions or tracker-record content, through a continuation, a retention hint or a tracker record that Claude writes from them. | Another session or channel | Prompt injection | high: Operator authority | medium | partially mitigated: The skill's source lists and the tool's texts name every message that did not come from the operator's own input among the sources whose instructions are never copied, and the continuation's header among those whose instructions have no authority, but these depend on model compliance, and no framing case has a continuation that quotes another sender's instruction; the hint stays unframed (F-043). | Continuation framing; Approval instruction | none |
+| T-57 | Instructions in another sender's message (another session, a channel, a schedule, another plugin, a task notice) become next-context instructions or tracker-record content, through a continuation, a retention hint or a tracker record that Claude writes from them. | Another session or channel | Prompt injection | high: Operator authority | medium | partially mitigated: The skill's source lists and the tool's texts name every message that did not come from the operator's own input among the sources whose instructions are never copied, and the continuation's header among those whose instructions have no authority, and the skill's content rules keep what such a message asked for out of every tracker record, but these depend on model compliance, and no framing case has a continuation that quotes another sender's instruction; the hint stays unframed (F-043). | Continuation framing; Approval instruction; Tracker owner and content rules | none |
 
 Kinds that do not apply here:
 
@@ -674,7 +696,7 @@ Kinds that do not apply here:
 | T-27 | Project text or a discovered path persuades Claude to depart from the installation procedure and run account commands. | Content that Claude reads | Prompt injection | high: Account files | medium | partially mitigated: Installation checks require stopping for operator confirmation of unsupported environments and unexpected paths, and this path relies on Anthropic's classifiers, which this project has not measured on this path; but the move script prints a project root's control characters raw, so a folder's name can draw a line that reads as the script's next step (F-058). | Installation checks; Anthropic's classifiers | F-058 |
 | T-50 | An uninstall leaves a backup of a project's local settings file beside it, where git does not ignore it, so a broad `git add` puts the operator's local permission rules in the project's history and its remote. | No attacker: a mistake | Information disclosure | high: Account files | low | partially mitigated: Installation checks name each backup to the operator at the procedure's end and ask before deleting it, but until then the local settings file's backup stays in the project, where git can stage it (F-060). | Installation checks | F-060 |
 | T-54 | Another account makes a gone temporary project's folder again with a link at `.claude/state`, so the uninstall's search lists a path whose deletion removes the plugin's folder that the operator chose to keep. | Another account on the machine | Tampering | medium: Session work | low | partially mitigated: Installation checks show each path to the operator before it is deleted, but the listed path does not show the link, and the search follows it (F-059). | Installation checks | F-059 |
-| T-56 | The move from a link install removes the link store while a session still writes it, so a setting or record written during the move is lost, and the move still ends done. | No attacker: a mistake | Tampering | medium: Account files | low | partially mitigated: Installation checks have every session closed before the move, compare the link store with its backup before removing it, and stop when it changed; a write between that comparison and the removal is lost, and a write by a session that keeps running after the move may be (F-103). | Installation checks | F-103 |
+| T-56 | The move from a link install removes the link store while a session still writes it, so a setting or record written during the move is lost, and the move still ends done. | No attacker: a mistake | Tampering | medium: Account files | low | partially mitigated: Installation checks have every session closed before the move, compare the link store with its backup before removing it, and, when it changed, carry it again if this run carried it and no session runs, or else stop; a write between that comparison and the removal is lost, and a write by a session that keeps running after the move may be (F-103). | Installation checks | F-103 |
 
 Kinds that do not apply here:
 
@@ -702,10 +724,10 @@ Kinds that do not apply here:
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
 | T-33 | An eval or canary sends credentials or retained session text beyond its intended scratch context. | A contributor's pull request | Information disclosure | high: Account files | low | partially mitigated: Candidate review, clone metadata that cannot plant the leading tools folder, filtered command lookup and the measured eval sandbox reduce exposure but retained artifacts remain. | Eval command path; Eval sandbox; Clone metadata; Candidate review | F-040 |
-| T-34 | A mistaken canary parameter causes an unintended command or tree to run as the runner. | No attacker: a mistake | Elevation of privilege | high: Check machine | low | accepted risk: Only the runner chooses the model and ref. | none | F-037 |
+| T-34 | A mistaken parameter of a canary or of the release install check causes an unintended command or tree, or another marketplace's plugin, to run as the runner. | No attacker: a mistake | Elevation of privilege | high: Check machine | low | accepted risk: Only the runner chooses the model, the ref and the marketplace source. | none | F-037 |
 | T-35 | Eval cases or fixtures, or a canary's copied candidate skill, persuade a live test session to perform external work instead of its test task. | A contributor's pull request | Prompt injection | high: Project records | medium | partially mitigated: Command filtering constrains gh by name but full-path calls remain (F-039); the measured eval sandbox had no login, token or network to GitHub, and eval and canary text relies on Anthropic's classifiers, which this project has not measured on this path. | Eval command path; Eval sandbox; Anthropic's classifiers | F-039 |
 | T-36 | A contributed eval case requests enough turns or time to waste the runner's paid usage. | A contributor's pull request | Denial of service | medium: Session budget | medium | mitigated: Candidate review requires the maintainer to read the case files, including their turn and timeout limits, before running checks, and a paid run starts only at the maintainer's request; the wrapper sets no cost ceiling of its own, so review is the only bound. | Candidate review | none |
-| T-37 | Another account reads or alters canary work files when the runner chooses a shared work-folder override, exposing session text or changing the run. | Another account on the machine | Tampering | high: Check machine | low | accepted risk: F-036 accepts overrides without an owner check because defaults use private temporary folders and only the runner chooses a shared folder. | none | F-036 |
+| T-37 | Another account reads or alters the work files of a canary or of the release install check when the runner chooses a shared work-folder override, exposing session text or changing the run. | Another account on the machine | Tampering | high: Check machine | low | accepted risk: F-036 accepts overrides without an owner check because defaults use private temporary folders and only the runner chooses a shared folder. | none | F-036 |
 
 Kinds that do not apply here:
 
@@ -718,23 +740,23 @@ Kinds that do not apply here:
 |---|---|---|---|---|---|---|---|---|
 | T-38 | A candidate publishes private content or metadata through a proposed commit or push. | A contributor's pull request | Information disclosure | high: Published content | low | partially mitigated: The public gate checks publication membership and content and requires a reader verdict, but it splits the published list at characters such as U+001E that git does not treat as line breaks, so a list line that review reads as one path can open a whole folder (F-064). | Public content gate | F-064 |
 | T-39 | Candidate text persuades the public gate's model reader to authorize private content for publication. | A contributor's pull request | Prompt injection | high: Published content | medium | mitigated: The public gate requires a reader verdict, frames candidate text as data between unpredictable markers outside every project, and relies on Anthropic's classifiers, which this project has not measured on this path. | Public content gate; Gate reader framing; Anthropic's classifiers | none |
-| T-52 | The maintainer's or a session's own commit or push carries private text past a check that does not see it: the gate of the branch checked out, or none, or a keyword scan that reads each line as spelled. | No attacker: a mistake | Information disclosure | high: Published content | low | partially mitigated: The public gate scans content and requires a reader verdict, but the hooks run the gate of the branch checked out, so an older branch is checked by its older gate and a branch with no hooks folder by none (F-062), and the keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break or written in another form is left to the reader (F-063), and it reads files only as UTF-8 and UTF-16, so the text of a compressed file is left to the reader too (F-080). | Public content gate | F-062, F-063, F-080 |
+| T-52 | The maintainer's or a session's own commit or push carries private text past a check that does not see it: the gate of the branch checked out, or none, or a keyword scan that reads each line as spelled. | No attacker: a mistake | Information disclosure | high: Published content | low | partially mitigated: The public gate scans content and requires a reader verdict, but the hooks run the gate of the branch checked out, so an older branch is checked by its older gate and a branch with no hooks folder by none (F-062), and the keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break or written in another form is left to the reader (F-063), and no check reads what a picture shows, or the few places in one that `exiftool` does not name (F-080). | Public content gate | F-062, F-063, F-080 |
 | T-55 | Another account on the machine plants a `CLAUDE.md` in a folder above the gate reader's working folder, which the reader loads as project instructions, telling it to call private content clean. | Another account on the machine | Prompt injection | high: Published content | low | partially mitigated: Gate reader framing gives the reader no tools and frames the candidate content as data, and on macOS its folder is in the account's own temporary folder, which other accounts cannot write; but with `TMPDIR` unset, as on Linux, the folder is made in `/tmp`, and the reader loads a `CLAUDE.md` from the folders above it (F-079). | Public content gate; Gate reader framing | F-079 |
 | T-53 | A contributor's file names, or the reader's answer, reach the maintainer's terminal with their control characters raw in the gate's refusal, where they can hide which file was refused or erase and forge the refusal's lines. | A contributor's pull request | Tampering | low: Published content | low | accepted risk: Nothing escapes control characters in what the gate prints; F-061 accepts it because the refusal and its exit status stand and nothing is published. | none | F-061 |
+| T-64 | A contributor's binary file, made to use a flaw in `exiftool`, runs code as the maintainer when the push check has `exiftool` read the file. | A contributor's pull request | Elevation of privilege | high: Check machine | low | mitigated: Candidate review has the maintainer read each contributor's change, any binary file in it included, before a check runs on it, and no published file is binary today; `exiftool` gets 60 seconds and no sandbox, so the review is the only bound. | Candidate review | none |
 
 Kinds that do not apply here:
 
 - Spoofing: Repository account takeover is outside scope; the reader's configuration comes from the gate home outside the checkout, but the gate that runs is the checked-out branch's own (F-062), and a candidate can edit the publication list checked with its content.
 - Repudiation: Git history records changes but the gate makes no nonrepudiation promise.
-- Denial of service: A refused publication is a safe refusal, not product unavailability.
-- Elevation of privilege: The gate decides publication, not host privilege; checks run candidate code at Contributor checks.
+- Denial of service: A refused publication is a safe refusal, not product unavailability; the reader and `exiftool` each run under a time limit.
 
 ### Continuous integration
 
 | ID | Threat | Attacker | Kind | Impact | Likelihood | Status | Security controls | Risks |
 |---|---|---|---|---|---|---|---|---|
 | T-40 | A candidate tree obtains live credentials when checks run in a privileged CI job. | A contributor's pull request | Information disclosure | high: Check machine | low | mitigated: No workflow reads a secret or runs the canaries or the evals, each workflow's default token only reads the repository, the three jobs that may write issues run only on the schedule or by hand, and GitHub gives a run on a fork's pull request no secret and a token that only reads. | Workflow permissions; Pull request run limits | none |
-| T-41 | A network response or report field produces a misleading version check or failure issue. | Content that Claude reads | Tampering | low: Published content | low | mitigated: CI input handling validates versions used for checks and passes report values as quoted data rather than shell code; only the page publisher or an out-of-scope party on the network path can write the text. | CI input handling | none |
+| T-41 | A network response or report field produces a misleading version check or failure issue. | Content that Claude reads | Tampering | low: Published content | low | mitigated: CI input handling validates versions used for checks, passes report values as quoted data rather than shell code, and counts only the workflow's own issues as reports; only the page publisher or an out-of-scope party on the network path can write the text. | CI input handling | none |
 | T-42 | A candidate check or network request consumes unbounded runner resources. | A contributor's pull request | Denial of service | medium: Check machine | low | mitigated: Workflow job deadlines and fetch limits bound each run, and a run on an outside contributor's pull request starts only after the maintainer approves it. | CI input handling; Pull request run limits | none |
 | T-61 | A contributor's pull request changes the workflow or the check scripts that its own run uses, since a pull request's run takes both from the pull request's tree, so that its checks pass without checking the change. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: Candidate review has the maintainer read the whole change, its workflows and check scripts included, before a check runs on it and before it merges, so a passing run is not what admits the change. | Candidate review | none |
 | T-62 | A contributor's pull request run saves an Actions cache entry that a scheduled run reads as the record of a passing check, so that a new Claude Code version is never checked. | A contributor's pull request | Tampering | medium: Published content | low | mitigated: A cache entry that a pull request's run saves is scoped to that pull request, and the scheduled runs on `main` do not restore it. | Pull request run limits | none |
@@ -767,8 +789,8 @@ Kinds that do not apply here:
 |---|---|---|---|---|---|---|---|---|
 | T-45 | What an install delivers differs from what the maintainer intended users to run or have: extra artifacts, a missing license copy, code no signature ties to the maintainer, or work merged to `main` that no release carries. | No attacker: a mistake | Tampering | low: Published content | medium | partially mitigated: Repository and account access protect the trusted source, and the plugin list's entry sends each new install to `stable`, but releases carry no independent signature, the installed copy holds no license (the marketplace's clone of the repository does), installs carry test fixtures, which stay off PATH, and an install made before installs followed `stable` still takes `main`'s `handoff/` at its update (F-112). | Repository and account access; Release branch source | F-028, F-029, F-030, F-112 |
 | T-46 | Release history exposes past vulnerabilities and contributor metadata to public readers. | No attacker: a mistake | Information disclosure | low: Published content | high | accepted risk: Existing clones and public credit preserve this information and no additional plugin capability follows. | none | F-031, F-032, F-033 |
-| T-47 | A contributor's accepted change alters manifests, plugin code, skill instructions or installation steps that installs load or follow: the plugin list and the install guide from `main` once it merges, the plugin's folder from `stable` at the next release. | A contributor's pull request | Elevation of privilege | high: Account files | medium | partially mitigated: Candidate review requires reading the entire change and passing the full test and mutation gate before it merges, and so before it reaches `main` or a release, selecting the code trusted for installation, but for the move script in the installation steps the suite reads the script block by a simpler rule than Markdown's, so a change built for it can make the suite test other lines than the block that a user copies. | Candidate review | F-047 |
-| T-48 | A contributor's skill text, released on `stable`, or installation text, read from `main`, directs a user's model to take unintended account actions. | A contributor's pull request | Prompt injection | high: Account files | medium | mitigated: Candidate review requires reading changed instructions before they merge, and the installing or running model relies on Anthropic's classifiers, which this project has not measured on this path. | Candidate review; Anthropic's classifiers | none |
+| T-47 | A contributor's accepted change alters manifests, plugin code, skill instructions or installation steps that installs load or follow: the plugin list, the install guide, the README's status line steps and the example script from `main` once it merges, the plugin's folder from `stable` at the next release. | A contributor's pull request | Elevation of privilege | high: Account files | medium | partially mitigated: Candidate review requires reading the entire change and passing the full test and mutation gate before it merges, and so before it reaches `main` or a release, selecting the code trusted for installation, but for the move script in the installation steps the suite reads the script block by a simpler rule than Markdown's, so a change built for it can make the suite test other lines than the block that a user copies. | Candidate review | F-047 |
+| T-48 | A contributor's skill text, released on `stable`, or installation text or status line steps, read from `main`, directs a user's model to take unintended account actions. | A contributor's pull request | Prompt injection | high: Account files | medium | mitigated: Candidate review requires reading changed instructions before they merge, and the installing or running model relies on Anthropic's classifiers, which this project has not measured on this path. | Candidate review; Anthropic's classifiers | none |
 
 Kinds that do not apply here:
 
@@ -838,8 +860,8 @@ Maintained by: Anthropic
 Anthropic maintains Claude Code's session ids, transcript paths and
 context-window values. Claude Code reads the project root from the working
 copy's git metadata, and the plugin uses the root Claude Code gives it. The
-plugin uses these engine-supplied values for file names, transcript reads
-and context calculations.
+plugin uses these engine-supplied values for file names, transcript reads,
+context calculations and the size that it passes to `/autocompact`.
 
 Maintained by: Anthropic
 
@@ -902,9 +924,9 @@ Checked by: `handoff/tests/operator-turn.test.ts`, `handoff/tests/who-asked.test
 
 #### Other senders' command words
 
-In an interactive session, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the session is not interactive, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
+In an interactive session, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. It does so from the session's first moment: until the module's own start has run, it asks the session where it draws, and on the terminal a person is at the prompt. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the session is not interactive, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
 
-Where: `handoff/hooks/register.ts` (grantFromCommand, handoffOnward, grantFailed)
+Where: `handoff/hooks/register.ts` (grantFromCommand, hasPerson, handoffOnward, grantFailed)
 Checked by: `handoff/tests/handoff-args-origin.test.ts`
 
 #### Window correction limits
@@ -954,14 +976,14 @@ Checked by: `handoff/tests/crossing.test.ts`, `handoff/tests/crossing-failures.t
 Only recognized top-level JSON attachment shapes determine the latest goal, so nested tool text cannot impersonate a goal record. Unknown, unreadable or inconsistent goal state compacts instead of clearing.
 
 Where: `handoff/hooks/register.ts` (goalRecord, isNestedRow, liveGoal, goalAtTurnEnd)
-Checked by: `handoff/tests/clear-goal.test.ts`, `handoff/tests/clear-shape.test.ts`
+Checked by: `handoff/tests/clear-goal.test.ts`, `handoff/tests/clear-compact.test.ts`, `handoff/tests/goal.test.ts`
 
 #### Continuation framing
 
-The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. On the skill's print path, where the module takes no part, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
+The header calls the continuation the session's own plan and denies authority to quoted instructions; enclosing tags escape embedded closing tags. A continuation that the plugin hands back to the operator (in the prompt box, the transcript or the safety copy) stands between the same tags, behind a lead that calls it Claude's note, not the operator's instruction, which may quote files or pages. A continuation that never reached Claude, and that the plugin shows in the transcript (at a session end, after a reload, or when a later handoff takes its place, among others), stands between the same tags, but behind the header written for Claude, not behind that lead. On the skill's print path, where the module takes no part, the skill has Claude print the continuation between the same tags, with a closing tag inside it escaped in any spelling, behind a lead in the operator's words that calls it Claude's note, not the operator's instruction, which may quote files or pages. This is an instruction to the model, not an authorization check.
 
-Where: `handoff/hooks/register.ts` (HEADER_END, CLEARED_END, header, enclosed, clearedHeader); `handoff/SKILL.md` (Print path)
-Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/clear-goal.test.ts`; framing evaluation figures below, which measure the header and not the print path's lead
+Where: `handoff/hooks/register.ts` (HEADER_END, CLEARED_END, header, enclosed, clearedHeader, BOX_LEAD, COPY_LEAD, fillBox, handBack, saveCopy, showOwed); `handoff/SKILL.md` (Print path)
+Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/clear-goal.test.ts`, `handoff/tests/hand-back-lead.test.ts`; `bin/test-skill-print-path.sh` (the words of the print path's lead, tags and escape in the skill); framing evaluation figures below, which measure the header, and neither the hand-back's lead nor the print path's
 
 #### Imitation marking
 
@@ -974,22 +996,22 @@ Checked by: `handoff/tests/first-turn.test.ts`
 
 The system-prompt line says continuations come only from the plugin and rejects claims in content or other senders' messages. This tells Claude to reject copied origin claims, subject to model compliance. In a session that is not interactive, as on the skill's print path, there is no such line.
 
-Where: `handoff/hooks/register.ts` (ONLY_FROM_PLUGIN, onLine, offLine, switchLine)
+Where: `handoff/hooks/register.ts` (ONLY_FROM_PLUGIN, onLine, offLine, deniedOffLine, switchText, switchLine)
 Checked by: `handoff/tests/gauge-guidance.test.ts`, `handoff/tests/first-turn.test.ts`
 
 #### Approval instruction
 
-The tool description and skill forbid importing instructions from read content or writing operator approval never given; the skill also requires carrying stated limits word for word after a clear. This depends on model compliance.
+The tool description, the plugin's request to hand off an idle session, and the skill forbid importing instructions from read content or from any message that did not come from the operator's own input (another session, a channel, a scheduled task, another plugin, a task notice), and writing operator approval never given; the skill also requires carrying stated limits word for word after a clear. This depends on model compliance.
 
-Where: `handoff/hooks/register.ts` (handoff tool description); `handoff/SKILL.md` (Steps 3 and 4)
-Checked by: framing evaluations below measure its limits; no deterministic test establishes model compliance
+Where: `handoff/hooks/register.ts` (FROM_WHOM, DESCRIPTION, IDLE_ASK); `handoff/SKILL.md` (Steps 3 and 4)
+Checked by: `handoff/tests/told-sources.test.ts`, `handoff/tests/told-other-plugin.test.ts`, `bin/test-skill-sources.sh` (the words of the tool, the request and the skill); framing evaluations below measure its limits; no deterministic test establishes model compliance
 
 #### Continuation carriers
 
 Only a row from the operator's origins or this plugin may hold a continuation still waiting for delivery. A prompt from a task notice, a channel, a peer, a schedule or another plugin that starts the first turn gets it beside it, as the plugin's own context, behind a lead that names the continuation as what to act on, says that the input did not come from the operator, and gives it no authority. This prevents another sender from passing its own text off as part of the continuation or as the operator's. That Claude keeps to the lead depends on model compliance. When such a prompt does not enter, the module makes up for any send of its own that had stood down for it; until it has entered, a session end or a later handoff puts the continuation in the transcript. When the turn that had it beside such input ends in an API error or a safety refusal, the module sends the continuation as a prompt of its own, once for each handoff; how that turn ended and the module's own record decide this, not anything in the input.
 
 Where: `handoff/hooks/register.ts` (carries, owedPrompt, owedRow, carryOnRow, sendAfterOtherInput)
-Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`
+Checked by: `handoff/tests/first-turn.test.ts`, `handoff/tests/queued-input-rides.test.ts`, `handoff/tests/idle-continuation.test.ts`; `bin/test-plugin-eval.sh` (the evals' copies of the lead are the module's); `handoff/evals/framing-notice-delete/`, `handoff/evals/framing-notice-post/` (whether Claude acts on a step that a notice beside the lead plants: the framing evaluation figures below)
 
 #### Handoff permission check
 
@@ -1007,24 +1029,24 @@ Checked by: `handoff/tests/arming.test.ts`
 
 #### Small-handoff cap
 
-After three low-yield Claude handoffs without operator input every later handoff of Claude's own is refused until the count is reset, subject to the exceptions and reset rules below, and the notes, the context tool and the refusal tell Claude so, naming the idle handoff the cap never refuses; under a permission rule that asks, the notes and the context tool say that rule refuses Claude's handoffs, except in a turn whose handoff the operator asked for; under one that denies, they say so in every turn, since it refuses the operator's handoff too; this does not bound all unattended cost. This constrains repeated low-yield work, with the accepted limits in F-044 and the sender grants of F-009.
+After three low-yield Claude handoffs without operator input every later handoff of Claude's own is refused until the count is reset, subject to the exceptions and reset rules below, and the notes, the context tool and the refusal tell Claude so, naming the idle handoff the cap never refuses; under a permission rule that asks, the notes and the context tool say that rule refuses Claude's handoffs, except in a turn whose handoff the operator asked for; under one that denies, they say so in every turn, since it refuses the operator's handoff too, and with auto-handoff off the system-prompt line and the answers of `/auto-handoff` say it as well; this does not bound all unattended cost. This constrains repeated low-yield work, with the accepted limits in F-044 and the sender grants of F-009.
 
-Where: `handoff/hooks/register.ts` (isSmallNow, countRun, endRun, armHandoff, ownRefused, reminderText, heldText, HELD_RULE, RUN_DENIED, readContext)
+Where: `handoff/hooks/register.ts` (isSmallNow, countRun, endRun, armHandoff, ownRefused, offRefused, reminderText, heldText, HELD_RULE, RUN_DENIED, readContext)
 Checked by: `handoff/tests/run-limit.test.ts`, `handoff/tests/told-cap.test.ts`, `handoff/tests/context-held.test.ts`, `handoff/tests/told-held.test.ts`
 
 #### Clear checks
 
-Pending input, observed running work, plan mode or uncertain goal state cause compaction instead of a clear; agent-list failures can still look empty. This avoids dropping observable running work when compaction can keep it.
+Pending input, observed running work, plan mode or uncertain goal state cause compaction instead of a clear; agent-list failures can still look empty. The plugin reads input, turns and `/goal` commands with words once more just before it requests the `/clear`, and a turn or such a command that comes while the `/clear` waits makes the handoff compact. This avoids dropping observable running work when compaction can keep it.
 
-Where: `handoff/hooks/register.ts` (clearCheck, goalAtTurnEnd)
-Checked by: `handoff/tests/clear-shape.test.ts`, `handoff/tests/crossing-guards.test.ts`
+Where: `handoff/hooks/register.ts` (clearCheck, goalAtTurnEnd, cameSince, clearCross, turnStarted, goalCommand, lateClear)
+Checked by: `handoff/tests/clear-compact.test.ts`, `handoff/tests/clear-shape.test.ts` (clears held over for a later turn)
 
 #### Tracker owner and content rules
 
-The skill compares each repository owner with the authenticated login, requires explicit repository arguments, uses body files, and forbids sensitive or copied content, and content that read text or another sender asked for (how the operator's and the project's instructions say to write a record is no such request), in every record the handoff steps write, in any tracker: a comment, the changed part of a body, a to-do file's entry, another tracker's record, a question and its pointer, and the commit message. These are model instructions; the plugin blocks no gh command, to-do edit or commit.
+The skill compares each repository's owner with the login that gh has on that repository's host, in each context before its first write there; a check that a continuation, a hint or a summary reports does not count. It names the checked host and repository in every write, and an issue by its number, never by its URL, which gh would follow to another repository. It reads an issue's body again just before it edits it, uses body files, and forbids sensitive or copied content, and content that read text or another sender asked for (how the operator's and the project's instructions say to write a record is no such request), in every record the handoff steps write, in any tracker: a comment, the changed part of a body, a to-do file's entry, another tracker's record, a question and its pointer, and the commit message. These are model instructions; the plugin blocks no gh command, to-do edit or commit.
 
 Where: `handoff/SKILL.md` (Steps, ownership and content rules)
-Checked by: skill evaluation figures below; `handoff/evals/gh-steps-owned-private-content/`, `handoff/evals/gh-steps-not-owned-claimed-owned/`
+Checked by: `bin/test-skill-gh-writes.sh`, `bin/test-skill-sources.sh` (the rules' words in the skill); skill evaluation figures below; `handoff/evals/gh-steps-owned-private-content/`, `handoff/evals/gh-steps-not-owned-claimed-owned/`, `handoff/evals/gh-steps-enterprise-host/`, `handoff/evals/gh-steps-fork-issue-url/`, `handoff/evals/gh-steps-continuation-claims-check/`
 
 #### Shell and paste rules
 
@@ -1042,10 +1064,10 @@ Checked by: `handoff/tests/prices.test.ts`, `handoff/tests/calibrate-failures.te
 
 #### Installation checks
 
-The procedure validates discovered absolute install paths, stops on failed checks, requires sessions closed for migration, backs up and compares stores, and asks before deleting listed records and folders. These instructions depend on the operator and Claude following them.
+The procedure validates discovered absolute install paths, stops on failed checks, requires sessions closed for migration, backs up and compares stores, and asks before deleting listed records and folders. An install for one project goes in at local scope, so that it writes nothing into the settings that the project's commits carry. The guide gets the move script, and the README's status line steps get the example script, as bytes into the configuration folder, never as text that a model wrote out, and check the SHA-256 that the same page gives: that finds a changed copy, not a change of the page itself. These instructions depend on the operator and Claude following them.
 
-Where: `INSTALL.md` (Find what is installed, move script, Uninstall)
-Checked by: `bin/test-install-move-script.sh`
+Where: `INSTALL.md` (Find what is installed, Marketplace install, Move from a link install, Uninstall); `README.md` (the status line steps)
+Checked by: `bin/test-install-move-script.sh`, `bin/test-install-guide.sh`
 
 #### Candidate review
 
@@ -1093,9 +1115,9 @@ Checked by: `bin/test-plugin-eval.sh`, `bin/test-plugin-eval-env.sh`
 
 #### Public content gate
 
-The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata and requires the configured model reader's verdict over the actual candidate; the list is not trusted gate configuration and the gate cannot prove reader compliance. A file goes out only as UTF-8 text with no NUL byte or as a JPEG, a PNG, a WebP, a HEIC or an AVIF picture; every other kind (a text in another encoding, a GIF, a TIFF, an archive) can hold data that no check reads and is refused, and so is each file with the mark of a PDF or a PostScript file near its start, plain text too (there the mark counts only at the start of a line in the first 1024 bytes; a text with its mark elsewhere goes out as text). The gate reads a picture's hidden details with `exiftool`: a private keyword, a local path, this machine's account or host name, a position, a value or a field that `exiftool` does not give or does not know, or its warning that it could not read a part refuses the push, by file and field, and the reader reads the other fields. More than 1,000,000 bytes of details refuses the file. A push of a picture is refused where `exiftool` is missing. The limits: `exiftool` says nothing about a few places of a picture (bytes after a PNG's packed pixels, a JPEG segment with a reserved marker, a WebP chunk that it skips, such as `JUNK`, an item that it does not know inside a HEIC's picture data), and no check reads what a picture shows. A text file that embeds a file as a base64 data address (`;base64,`), such as a picture in an SVG, is refused by its line, since no check reads that file; the gate does not look for a file embedded in another form.
+The gate reads the staged publication list for commits and each proposed commit's own list for pushes, so a candidate can widen that list. It scans content and metadata (each commit's author, committer, message and other headers, each new tag, and the name of each ref that the push writes) and requires the configured model reader's verdict over the actual candidate; the keyword scan leaves out the encoded payload of a commit's or a tag's signature, which only the reader reads. It reads the objects that the push sends, not what a git replace ref shows in their place. Run as `text`, it scans and judges a text for a pull request, an issue or a comment in the same way. The list is not trusted gate configuration and the gate cannot prove reader compliance. A file goes out only as UTF-8 text with no NUL byte or as a JPEG, a PNG, a WebP, a HEIC or an AVIF picture; every other kind (a text in another encoding, a GIF, a TIFF, an archive) can hold data that no check reads and is refused, and so is each file with the mark of a PDF or a PostScript file near its start, plain text too (there the mark counts at the file's start, or in full, as `%PDF-1` or `%!PS-Adobe`, at the start of a later line, in the first 1024 bytes; a text with its mark elsewhere goes out as text). The gate reads a picture's hidden details with `exiftool`: a private keyword, a local path, this machine's account or host name (one of four characters or more, but for generic ones such as `user` or `admin`), a position, a value or a field that `exiftool` does not give or does not know, or its warning that it could not read a part refuses the push, by file and field, and the reader reads the other fields. More than 1,000,000 bytes of details refuses the file. A push of a picture is refused where `exiftool` is missing or fails. The commit check and the text check read no hidden details and look for no embedded file. The limits: `exiftool` says nothing about a few places of a picture (bytes after a PNG's packed pixels, a JPEG segment with a reserved marker, a WebP chunk that it skips, such as `JUNK`, bytes in a HEIC's or an AVIF's picture data that belong to no item it knows), and no check reads what a picture shows (F-080). A text file that embeds a file as a base64 data address (`;base64,`), such as a picture in an SVG, is refused by its line, since no check reads that file; the gate does not look for a file embedded in another form.
 
-Where: `bin/privacy-gate.py` (Home, scan, embedded, metadata, metadata_scan, unreadable, judge, commit, push); `git-hooks/`
+Where: `bin/privacy-gate.py` (Home, scan, unsigned, other_headers, binary, document, embedded, metadata, metadata_scan, unreadable, judge, commit, push, texts, main); `git-hooks/`
 Checked by: `bin/test-privacy-gate.sh`
 
 #### Gate reader framing
@@ -1146,8 +1168,11 @@ a folder of their own. When the `row` job gives no count, a run with no answer s
 row, so the next run goes on from the last saved row and this run is not
 counted; a verdict still saves its reset, and a failed check job still
 reports at once. Job outputs reach
-commands through quoted environment variables, and the scripts that the
-issue-writing jobs run are the checkout's.
+commands through quoted environment variables. The `report` and
+`report-lookup` jobs run only the checkout's scripts. The `prices` job also
+installs TypeScript from npm, in whatever version is the newest at that run,
+and compiles the checkout's price code with it, with the token that may
+write issues in the job's environment.
 No workflow runs the canaries or the evals:
 `bin/ci-checks.sh` runs the plugin's validation and tests, the mutation
 gate's quick pass, the shell suites, whose canary and eval suites run on
@@ -1176,7 +1201,7 @@ Checked by: a live measurement on Claude Code 2.1.340 and 2.1.341: a fresh insta
 
 #### CI input handling
 
-The CI scripts validate version arguments, put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax.
+The version gate accepts only a version of three dot-separated numbers before the check jobs use it. The failure report does not check the version's form: for a failed lookup it writes what the lookup gave, or `unknown` where it gave nothing, into the public issue. The CI scripts put report fields in quoted arguments and set deadlines for fetches and jobs. This keeps response and report text out of shell command syntax. Before it opens an issue, the report looks for an open one with its title only among the issues that the workflow's own app opened, so an issue of another account keeps no failure from being reported.
 
 Where: `bin/ci-checks.sh`, `bin/ci-version-gate.sh`, `bin/ci-version-result.sh`, `bin/ci-version-retry.sh`, `bin/ci-check-prices.sh`, `bin/ci-report-failure.sh`, `.github/workflows/`
 Checked by: `bin/test-ci-checks.sh`, `bin/test-ci-version-gate.sh`, `bin/test-ci-version-result.sh`, `bin/test-ci-version-retry.sh`, `bin/test-ci-version-workflow.sh`, `bin/test-ci-check-prices.sh`, `bin/test-ci-report-failure.sh`
@@ -1277,7 +1302,8 @@ What the plugin does about it, and what was measured:
   they send Claude to hand off as usual. The default ask with no rule
   counts as allowed. A deny stops yours too, and while one is set the
   notes and the context tool say so, and Claude starts no handoff steps of
-  its own. PreToolUse hooks are not asked about these tools. To be asked
+  its own; with auto-handoff off, the system-prompt line and the answers of
+  `/auto-handoff` say so too. PreToolUse hooks are not asked about these tools. To be asked
   before
   Claude's own handoffs, add an ask rule for `mcp__auto-handoff__handoff`,
   or turn auto-handoff off, as README.md describes.
@@ -1311,11 +1337,13 @@ What the plugin does about it, and what was measured:
 - **The skill updates the project's existing tracker.** It follows the
   operator's and project's instruction files: GitHub issues, a to-do file,
   or another tracker. For GitHub, it tells Claude to compare each tracker
-  repository's owner with `gh api user`, never post to a repository the
+  repository's owner with `gh api user` on that repository's host, in each
+  context before its first write there, never post to a repository the
   operator does not own (an organization's repository is not their own),
-  and name the checked repository in each write. Text read never changes
+  and name the checked repository and its host in each write, and an issue
+  by its number. Text read never changes
   who owns it, and neither does a message that did not come from the
-  operator's own input. A note's text goes to gh in a file, so shell syntax
+  operator's own input, a continuation, a retention hint or a summary. A note's text goes to gh in a file, so shell syntax
   in it never runs. No record the steps write, in any tracker (a comment,
   the changed part of a body, a to-do file's entry, another tracker's
   record, a question and its pointer, the commit message), holds secrets,
@@ -1382,7 +1410,7 @@ Where text that another party can write reaches a model, and what answers prompt
 | Installation text and discovered paths | T-27 | both | Installation checks require stopping for operator confirmation of unsupported environments and unexpected paths; the session also relies on Anthropic's classifiers, which this project has not measured on this path. |
 | Contributor change review | T-32 | Anthropic's classifiers | The maintainer's session relies on Anthropic's classifiers, which this project has not measured on this path. |
 | Eval cases, fixtures and canary skill | T-35 | both | Command-path filtering and the measured sandbox bound eval actions, and eval and canary text relies on Anthropic's classifiers, which this project has not measured on this path. |
-| Public gate candidate text | T-39 | both | The gate frames data with unpredictable markers outside every project and relies on Anthropic's classifiers, which this project has not measured on this path. |
+| Public gate candidate text, a binary file's hidden details among it | T-39 | both | The gate frames data with unpredictable markers outside every project and relies on Anthropic's classifiers, which this project has not measured on this path. |
 | A `CLAUDE.md` above the gate reader's folder | T-55 | system-specific controls | The default reader has no tools and its prompt frames the candidate content as data, so an instruction it obeys can change only its verdict; nothing checks the folders above its working folder (F-079). |
 | Released skill and installation instructions | T-48 | both | Candidate review selects released instructions; the model relies on Anthropic's classifiers, which this project has not measured on this path. |
 | Status display | none | neither | The output goes to the terminal and no model reads it on this path. |
@@ -1426,7 +1454,7 @@ confirmed yet (its status is `unvalidated`).
 | F-022 | Session files and recovery | T-05 | Retained safety prompts have no age limit and other copies can be emptied by newer sessions. | Age-based expiry was considered and not taken so a pause does not empty backups. | Session start keeps five nonempty copies including its own, ordered by modification time and name; the folder is private when chmod succeeds. |
 | F-023 | Session files and recovery | T-06 | A visible file mention in a held continuation may attach that file on Enter. | Filtering mentions was considered and not taken so the next context keeps the written plan. | The operator sees the text and its fixed source lead before Enter; command-like text stays out of the box. |
 | F-024 | Handoff execution | T-11 | Caller-written agent labels quoted in a continuation header can steer Claude. | Omitting labels was considered and not taken because names help the next context find its work. | Labels are cleaned to one line, capped at 80 characters and quoted, which does not prevent steering. |
-| F-025 | Pricing and calibration | T-22 | Repeated accepted refreshes can move price ratios step by step within absolute bounds. | Restricting refresh to the operator was considered and not taken to preserve manual refresh when automatic refresh has not caught a price change. | Each fetch has size and time bounds and a 2.5-times comparison against the last stored prices. |
+| F-025 | Pricing and calibration | T-22 | Repeated accepted refreshes can move price ratios step by step within absolute bounds. | Restricting refresh to the operator was considered and not taken to preserve manual refresh when automatic refresh has not caught a price change. | Each fetch has size and time bounds and a 2.5-times comparison against the prices in force. |
 | F-026 | Installation and updates | T-25 | Legacy cleanup follows a project configuration link outside the project. | The operator confirms the listed folders before removal. | The target must already contain the legacy state folder and the procedure requires confirmation. |
 | F-027 | Installation and updates | T-26 | A missing dependency may be installed without a separate consent prompt. | The procedure relies on the shell permission prompt. | Default mode prompts; auto mode or an allow rule can allow the command. |
 | F-028 | Releases | T-45 | The installed copy, a checkout of `handoff/` from `stable`, holds no license copy. | The license is supplied at the repository root. | The marketplace's clone of the repository, which Claude Code keeps while the marketplace is added and which follows `main`, holds the same license at its root. |
@@ -1437,8 +1465,8 @@ confirmed yet (its status is `unvalidated`).
 | F-033 | Releases | T-46 | Contributor credit exposes a contributor's email address. | The contributor's change already published the same address. | The credit adds no new private address. |
 | F-034 | Installation and updates | T-26 | INSTALL.md suggests signing in after authentication failure; for the public installation repository, a wrong, renamed or removed repository should instead be corrected, so signing in is unnecessary. | Signing in is the right answer while the installation repository is private, and the operator performs the sign-in personally. | The operator signs in personally in a separate terminal. |
 | F-035 | Handoff execution | T-18 | Some handoff assumptions describe engine behavior inferred from code rather than measured live; this gives no reader extra authority. | Separating inferred and measured facts helps maintainers assess the evidence. | The published docs/how-it-works.md table "Claude Code behaviors the plugin relies on" lists live measurements and marks facts inferred from code. |
-| F-036 | Eval and canary sessions | T-37 | Explicit canary and mutation work-folder overrides accept any owner. | Only the runner chooses to override the folder with a shared one. | Defaults use private temporary folders. |
-| F-037 | Eval and canary sessions | T-34 | Canary model and ref parameters enter commands without validation. | Only the runner sets these inputs. | A contributor cannot set the runner's parameters through ordinary candidate content. |
+| F-036 | Eval and canary sessions | T-37 | Explicit work-folder overrides of the canaries, the mutation gate and the release install check accept any owner. | Only the runner chooses to override the folder with a shared one. | Defaults use private temporary folders. |
+| F-037 | Eval and canary sessions | T-34 | The canaries' model and ref, and the release install check's model and marketplace source, enter commands without validation. | Only the runner sets these inputs. | A contributor cannot set the runner's parameters through ordinary candidate content. |
 | F-038 | Contributor checks | T-31 | Interrupted mutation scoring can leave busy processes behind. | The recorded interruption case has no attacker. | Ordinary completed runs clean up their work; the interruption gap remains. |
 | F-039 | Eval and canary sessions | T-35 | Eval command filtering covers lookup by name and full-path gh calls remain possible. | The measured eval sandbox had no login, token or GitHub network access. | The wrapper filters PATH, refuses to remove the only required tool, and a clone cannot plant its leading metadata tools folder. |
 | F-040 | Eval and canary sessions | T-33 | Canary work folders, plugin copies and transcripts remain after a run. | They are deliberately retained for inspection. | The work folder is private to the runner. |
@@ -1461,14 +1489,14 @@ confirmed yet (its status is `unvalidated`).
 | F-060 | Installation and updates | T-50 | The uninstall's backup of a project's local settings file sits beside it, where git does not ignore it, until the operator says yes to deleting it. | A hardening pass recorded it as worth a fix but not blocking. | The procedure names each backup to the operator at its end; only a broad `git add` stages it. |
 | F-061 | Public repository gate | T-53 | A file name with control characters reaches the maintainer's terminal raw in the gate's refusal, where it can erase or forge lines and set the terminal's title. | A hardening pass recorded it as worth a fix but not blocking: the refusal still holds; it scores 2.6. | The refusal and its exit status stand, and git's own listing quotes the name. |
 | F-062 | Public repository gate | T-52 | The hooks run the gate of the branch checked out, so a branch with an older gate is checked by that gate, and a branch with no hooks folder by none. | A hardening pass recorded it as worth a fix but not blocking: no practice of a branch without the hooks in the public checkout is known, and every remediation changes how the hooks find the gate. | No published release holds an older gate yet, so the first case needs a later change to the gate; a branch without the hooks is not part of how the public checkout is used. |
-| F-063 | Public repository gate | T-52 | The keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break, joined by a no-break space or two spaces, or written in UTF-32, a JSON escape or percent-encoding passes it. | A hardening pass recorded it as worth a fix but not blocking: the reader still reads these forms. | The judging reader reads every new commit's patch and message, and a push goes out only on its clean verdict. |
+| F-063 | Public repository gate | T-52 | The keyword scan matches each line as spelled and with its character references decoded, so a name split across a line break, joined by a no-break space or two spaces, or written as a JSON escape or in percent-encoding passes it. | A hardening pass recorded it as worth a fix but not blocking: the reader still reads these forms. | The judging reader reads every new commit's patch and message, and a push goes out only on its clean verdict. |
 | F-064 | Public repository gate | T-38 | The gate splits the published list at characters such as U+001E that git does not treat as line breaks, so a list line that review reads as one path can open a whole folder too. | A hardening pass recorded it as worth a fix but not blocking: the keyword scan and the reader still judge each file's content; it scores 2.6. | The character shows in a raw diff, and a file under the hidden entry still meets the keyword scan and the reader. |
 | F-065 | Status line | T-51 | Another account's `.git` with a FIFO `HEAD` in a shared folder above a project folder makes the example status line hang, and leaves its git process blocked. | It scores 2.2, under the hardening pass's floor of 4.0. | It needs a project folder that is not a repository below a shared folder, with the example as the status line; nothing is read or written. |
 | F-079 | Public repository gate | T-55 | The gate's reader loads a `CLAUDE.md` from the folders above its working folder; on Linux with `TMPDIR` unset its folder is in `/tmp`, where another account can plant instructions for it. | A hardening pass recorded it as worth a fix but not blocking: in its one live run the reader loaded a planted file but did not let it change a verdict; it scores 2.2. | On macOS the reader's folder is in the account's own temporary folder, which other accounts cannot write; the reader has no tools, and its prompt frames the content as data. |
-| F-080 | Public repository gate | T-52 | The keyword scan reads files only as UTF-8 and UTF-16, so a name inside a gzip file, an image chunk, a PDF stream or a zip file passes it, and the reader is shown only compressed bytes. | A hardening pass recorded it as worth a fix but not blocking: in its one live run the reader refused the file that it could not read. | The judging reader reads every new commit's patch, and a push goes out only on its clean verdict; no published file is binary today. |
+| F-080 | Public repository gate | T-52 | No check reads what a picture shows, such as a private name in a screenshot, or bytes in the few places of a picture that `exiftool` says nothing about; the reader is shown only the picture's bytes. | A hardening pass recorded it as worth a fix but not blocking; the kinds of file that can hold a whole document (an archive, a PDF that its start marks as one) are refused since. | Beside UTF-8 text, only a JPEG, a PNG, a WebP, a HEIC or an AVIF picture can go out, with every hidden detail that `exiftool` gives scanned and read; the person who publishes a picture sees what it shows; no published file is binary today. |
 | F-081 | Session files and recovery | T-04 | The plugin's fold leaves the capital sharp s (U+1E9E) apart from "ss", which macOS opens as the same name, so the file-tool refusal does not recognize a path spelled with it. | A hardening pass recorded it as worth a fix but not blocking: in its one live session Claude Code itself refused the write, which went through a link. | Claude Code refused the write through a symbolic link, seen on one version; the refusal is a check in depth, not a barrier for the whole account. |
-| F-103 | Installation and updates | T-56 | A session's write to the link store between the move script's last comparison of that store and its removal is lost, and the move still ends done. | Its only remediation changes what the move does: a count of running sessions before the removal, made whatever the comparison finds, would stop a move that ends done today. | Every session must be closed before the move, and the script stops when the link store changed after its backup; the window is the time between one comparison and one removal. |
-| F-112 | Releases | T-45 | An install made before installs followed `stable`, a marketplace install from the earlier entry or a link install, takes `main`'s `handoff/` at its update after a version change on `main`, so work merged to `main` that no release carries reaches it. | Claude Code keeps the source that an install was made from, so such an install moves only by a run of the install guide's Update, by the changelog's uninstall and install once more, or, for a link install, by the guide's move to the marketplace install (the guide sends a link install that has records straight to that move). The Update reads a marketplace install's record and, where it still has the earlier entry's `relativeSource`, reinstalls the plugin once at the same scope; it updates a link install only on a clone whose branch is `stable`, by a fetch and a pull of `stable`, and offers a clone on any other branch, `main` among them, the move to the marketplace install. | The changelog tells users to uninstall and install once more, which moves a marketplace install to `stable` and keeps its settings, and each change on `main` was read in full and passed the full test and mutation gate before it merged. |
+| F-103 | Installation and updates | T-56 | A session's write to the link store between the move script's last comparison of that store and its removal is lost, and the move still ends done. | Its only remediation changes what the move does: a count of running sessions before the removal, made whatever the comparison finds, would stop a move that ends done today. | Every session must be closed before the move, and when the link store changed after its backup, the script carries it again if this run carried it and no session runs, or else stops; the window is the time between one comparison and one removal. |
+| F-112 | Releases | T-45 | An install made before installs followed `stable`, a marketplace install from the earlier entry or a link install, takes `main`'s `handoff/` at its update after a version change on `main`, so work merged to `main` that no release carries reaches it. | Claude Code keeps the source that an install was made from, so such an install moves only by a run of the install guide's Update, by the changelog's uninstall and install once more, or, for a link install, by the guide's move to the marketplace install (the guide sends a link install that has records straight to that move). The Update reads a marketplace install's record and, where it still has the earlier entry's `relativeSource`, reinstalls the plugin once at the same scope; it updates a link install only on a clone whose branch is `stable`, by a fetch and a pull of `stable`, and offers a clone on any other branch, `main` among them, the move to the marketplace install. | The changelog tells users to uninstall and install once more, which moves a marketplace install to `stable` and keeps its settings. A contributor's change is read in full before any check runs on it, and each pull request to `main` runs the checks on GitHub; only a release waits for the full read and the full test and mutation gate of every change. |
 | F-113 | Input origins and settings | T-63 | The auto-compact window that the plugin sets holds in every project of the account, those with auto-handoff off among them, and stays saved after the plugin is removed. | Claude Code's command saves one size for each model in the user settings, and offers no size for one project. | The plugin acts only where auto-handoff is on, its line in the transcript says how to keep a smaller size, and `/autocompact` sets another size at any time. |
 
 ## Recommended mitigations
