@@ -4939,9 +4939,9 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     // started meanwhile. a record kept before it kept its handoff has nothing
     // to send it with: it is said, and shown, and the next input carries it.
     const { value: due, version: dueVersion } = await $.state.get(owed)
-    // a /handoff's prompt that came before this start (admit) is on its way
-    // through this module's own hook, which settles its claim (owedPrompt): that
-    // one is not undone.
+    // a prompt that this module's own hook still holds (a /handoff's that came
+    // before this start, or any that came while it ran) settles its claim itself
+    // (owedPrompt): that one is not undone.
     const isOnItsWay = due?.isClaimed === true || due?.isSent === true
     const isGivenBack = isOnItsWay && claiming !== due?.text
     isUndelivered = due != null && (!due.isGiven || isOnItsWay)
