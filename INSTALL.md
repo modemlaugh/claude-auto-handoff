@@ -31,7 +31,7 @@ top, when there is one, is not a version.
 
 ## 1. Check the system (every job)
 
-The plugin runs only in an interactive session, with an operator at the
+The plugin hands off only in an interactive session, with an operator at the
 prompt. If you know this session runs under `claude -p` or in an SDK host,
 stop now. If you cannot tell, go on: the steps that need the operator stop
 without one.
@@ -239,7 +239,15 @@ Tell the operator, in a few lines:
 - After 3 of its own handoffs that each freed little room, with no input
   from the operator since the first of them, Claude stops handing off until
   the operator sends something, a `/handoff` arrives, or a `/clear` other
-  than a handoff's runs.
+  than a handoff's runs. The handoff that takes the place of Claude Code's
+  idle compaction is the exception.
+- Claude Code compacts a session by itself at the auto-compact window, a
+  size that can be far below the model's window. Where auto-handoff is on,
+  the plugin raises it to the model's full window with Claude Code's own
+  `/autocompact`. Claude Code saves that size in the operator's user
+  settings, for every project, and it stays there when the plugin is
+  removed. To keep a smaller size, turn auto-handoff off, then set it with
+  `/autocompact`.
 - By default the plugin calibrates the context size Claude hands off
   around from each project's own handoffs, from the fifth on; until then
   it is 400K tokens (or half the window, if that is smaller).
@@ -255,7 +263,7 @@ Tell the operator, in a few lines:
   `~/.claude/auto-handoff/` (in `CLAUDE_CONFIG_DIR` when that is set),
   which it makes private to the operator's account, with a folder for each
   project named by the project's full path (see the README). Versions
-  before this one wrote `.claude/state/auto-handoff/` in each project: that
+  before 0.3.0 wrote `.claude/state/auto-handoff/` in each project: that
   folder is no longer used and can be deleted. A SessionStart hook or status
   line of the operator's that still reads it gets nothing from the plugin
   now, and anything written there now is not the plugin's (Claude's file
@@ -306,7 +314,7 @@ goes on at "Check the move".
      { curl -fsSL https://raw.githubusercontent.com/modemlaugh/claude-auto-handoff/main/INSTALL.md ||
        gh api -H 'Accept: application/vnd.github.raw+json' repos/modemlaugh/claude-auto-handoff/contents/INSTALL.md; } >"$d/INSTALL.md" &&
      awk '/^## / {s = ($0 == "## Move from a link install")} s && /^```/ {if (c) exit; f = !f; next} f && $0 == "#!/bin/bash" {c = 1} c {print}' "$d/INSTALL.md" >"$d/move.sh" &&
-     echo "d8afc782c888c688ed2cdd1b9318cc35f63d20699887f7912c84b59e3529c972  $d/move.sh" | shasum -a 256 -c
+     echo "cdb5a632fb7cc1e535c7b60bfbf465eda5bf8453e82b2bd447f8f2a65d59d807  $d/move.sh" | shasum -a 256 -c
    ```
 
    Below, `<file>` is the path that `shasum` prints before `OK`, written
@@ -343,8 +351,9 @@ goes on at "Check the move".
    install", "Check the move".
 
    The script's last lines say what it did and the next step. Exit 2 means
-   it refused and changed nothing; exit 1 means a step after the backup
-   failed, and it lists what is left. A run that cannot write its output
+   it refused and moved nothing (where it could not remove a backup folder
+   that it had just made, it names that folder); exit 1 means a step after
+   the backup failed, and it lists what is left. A run that cannot write its output
    from the start also exits 1: it stops at its first line of output,
    before the backup, and changes nothing.
    Each stop names one next step:
@@ -414,7 +423,7 @@ The script:
 # operator's default, the calibration) to it. Run it with bash, in a
 # terminal of your own, with every Claude Code session closed. It acts at
 # once: there is no dry run. Exit 0: done. Exit 2: refused, nothing
-# changed. Exit 1: a step after the backup failed; the output says what
+# moved. Exit 1: a step after the backup failed; the output says what
 # is left. A run that cannot write its output from the start also exits
 # 1: it stops at its first line of output, before the backup, and changes
 # nothing.
@@ -970,9 +979,12 @@ and check it runs" passes.
 
 ## Uninstall
 
-This removes everything the plugin and its install put on the machine. It
-works in three parts: remove the installs, unload the plugin, then remove
-what the installs leave. Before you delete anything the operator may want
+This removes everything the plugin and its install put on the machine, but
+for one setting of Claude Code's own: the auto-compact window that the
+plugin set with `/autocompact`, which stays in the operator's user settings
+(the last part says what to tell them). It works in three parts: remove the
+installs, unload the plugin, then remove what the installs leave. Before you
+delete anything the operator may want
 to keep (the clone, the plugin's records, each project's state), list it
 and wait for their yes.
 
@@ -1046,7 +1058,9 @@ at "Uninstall", part 3.
    prints `ef85af157a73`). A plugin loaded with `--plugin-dir` has the
    marketplace name `inline`. A way of loading that never stored anything
    has no file. They hold the calibration's records and figure, the model prices,
-   each project's setting, and the operator's default. A move from a link
+   each project's setting, the operator's default, and the Claude Code
+   version on which a handoff under a `/goal` last worked, with the time and
+   that session's id, and the version last noted to Claude. A move from a link
    install also left copies of them, in a backup folder for each run of
    its script (`find ~/.claude/plugins -maxdepth 1 -name 'store-backup-*'`),
    and may have left the folders its script was fetched into
@@ -1066,7 +1080,7 @@ at "Uninstall", part 3.
    project's folder in it: a project's folder can hold another project's
    beneath it.
 
-   Versions before this one wrote a `.claude/state/auto-handoff/` folder in
+   Versions before 0.3.0 wrote a `.claude/state/auto-handoff/` folder in
    each project's root instead (for a git worktree, in its main checkout's
    root). Find them from the projects Claude Code knows. The search prints
    one folder per line, so it passes over a path that is not absolute or
@@ -1144,6 +1158,10 @@ the settings search must print `0` for each file it names.
 A registry file that does not exist (`grep` says "No such file or
 directory") counts as `0`: a machine that never had a marketplace install
 has none. Only what the operator chose to keep may be left.
+
+Tell the operator that the auto-compact window the plugin set, the size at
+which Claude Code compacts by itself, stays saved in their user settings,
+and that `/autocompact` sets another.
 
 Each backup that step 4 made still holds the entries it removed. Name each
 one to the operator (`ls <file>.bak.*` for each file you backed up), and

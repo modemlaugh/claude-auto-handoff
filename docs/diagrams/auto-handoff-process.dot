@@ -37,7 +37,7 @@ digraph process {
     check [label="Checks the call", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
     armed [label="Armed: the prompts are cleaned of control characters;\na safety copy of both is saved in the plugin's own folder,\n~/.claude/auto-handoff/ (private to the operator's account)"];
     end   [label="Claude ends the turn"];
-    goal  [label="Under a /goal: at that turn's end the plugin sets the\ngoal's check aside (a live goal with the same condition),\nso the turn can end", shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
+    goal  [label="Under a /goal: at that turn's end the plugin sets the\ngoal's check aside (a live goal with the same condition,\nin a form it can read), so the turn can end", shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
     cross [label="The turn ends: the handoff crosses", style="rounded,filled,bold", fillcolor="#e6dcf7", color="#6a4ca8"];
     shape [label="Clear or\ncompact?", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
     clear [label="Clear: /clear, and the cleared conversation\ngets the continuation as its first prompt.\nUnder a /goal, the goal is set again and the\ncontinuation comes with its first turn"];
@@ -53,7 +53,7 @@ digraph process {
             shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
   header [label="The continuation arrives between <continuation> tags, behind a header\nthat calls it the plan this session wrote, not the operator's words;\nan instruction it quotes from a file, a page, a tool result or a message\nthat did not come from the operator's own input (another session, a channel,\na scheduled task, another plugin, a task notice) has no authority.\nInput that starts the turn first has it beside it, whoever sent it: beside\nanother sender's, a lead gives that input no authority. Only the operator's\ninput or the plugin's own holds it in its row",
           shape=note, style=filled, fillcolor="#f4f4f4", fontsize=9];
-  fail [label="A failure before the compaction: retried up to 10 times,\nspaced out; input that starts a turn first: the handoff\ncrosses at that turn's end; Esc or the limit: the prompts\ngo back to the operator, in the transcript, and in the\nprompt box when it is empty",
+  fail [label="A failure before the compaction: tried again, spaced out,\nuntil 10 failures in a row; input that starts a turn first:\nthe handoff crosses at that turn's end; Esc or the limit:\nthe prompts go back to the operator in the transcript, and an\nempty prompt box gets the next step (at the limit, only when\nClaude cannot be told)",
         fillcolor="#fde9e4", color="#c0563b"];
   fresh [label="The fresh context reads the continuation\nand goes on with the work", style="rounded,filled,bold", fillcolor="#e3f4e8", color="#3d8b57"];
 

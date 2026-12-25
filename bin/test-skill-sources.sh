@@ -622,13 +622,13 @@ run_checks() {
   else
     fail "ask: step 6's ask refusal does not say that every handoff of Claude's own is refused while the rule asks, or to start no handoff steps of its own$(lists "ALWAYS or NO_STEPS")"
   fi
-  # lines 38-39: the check before the steps, in "Who starts a handoff".
+  # the check before the steps, in the skill's "Who starts a handoff".
   if some_sentence "$REFUSED" "$STEPS_WORD" "+$SKIP_STEPS" <<<"$(plain_paras <<<"$who")"; then
     pass "before the steps: \"Who starts a handoff\" says a refusal that still holds (the cap, an ask) means starting no steps"
   else
     fail "before the steps: \"Who starts a handoff\" (read the system-prompt line before the steps) names no refusal that still holds, the cap's or an ask's, as a reason to start no steps$(lists "REFUSED, STEPS_WORD or SKIP_STEPS")"
   fi
-  # lines 118-121: the first paragraph of "## Steps", read alone. steps 1
+  # the first paragraph of the skill's "## Steps", read alone. steps 1
   # and 2 "hold even when the handoff cannot happen" only beside an
   # exception for a refusal that still holds; a sentence that keeps them
   # under a refusal ("or the mod refuses it: never skip them") is none.
