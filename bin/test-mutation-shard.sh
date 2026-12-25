@@ -398,7 +398,7 @@ truth "control: the digests are 64 hex digits and differ per list" t_control_sha
 truth "control: the stub gate prints the verdicts and other lines" t_control_stub
 truth "control: the fixture set holds each of the 14 lines once" t_control_fixture
 
-# ---- 7: the partition, on the real list ----
+# ---- the partition, on the real list ----
 
 t_partition() {
   local n=1
@@ -466,7 +466,7 @@ PY
 truth "partition: for each N from 1 to $REALCOUNT, one line per mutation line, \
 its list line number, a shard in 1..N" t_partition
 
-# ---- 8: the same split twice ----
+# ---- the same split twice ----
 
 t_same_split() {
   local n
@@ -518,7 +518,7 @@ t_assign_no_git() {
 }
 truth "assignment: needs no git repository" t_assign_no_git
 
-# ---- 6: N larger than the list ----
+# ---- N larger than the list ----
 
 t_n_too_large() {
   local c=$1
@@ -563,7 +563,7 @@ t_n_boundary_run() {
 }
 truth "N equal to the list's count: shard 14 of 14 runs one mutation" t_n_boundary_run
 
-# ---- 9, 10: the stub gate's verdicts, and the file the gate gets ----
+# ---- the stub gate's verdicts, and the file the gate gets ----
 
 t_verdicts() {
   local n=$1 s res
@@ -625,7 +625,7 @@ t_gate_input_real() {
 truth "the real list, 7 shards: the gate's file is the shard's lines, the \
 records are the shard's lines, the list is untouched" t_gate_input_real
 
-# ---- 11: --full-suite ----
+# ---- --full-suite ----
 
 t_full_suite() {
   local res=$WORK/res/mode.tsv
@@ -660,7 +660,7 @@ t_full_suite() {
 }
 truth "--full-suite reaches the gate only when given, and sets the mode" t_full_suite
 
-# ---- 15: other MUTATION_* variables ----
+# ---- other MUTATION_* variables ----
 
 t_env_passthrough() {
   newstub
@@ -675,7 +675,7 @@ t_env_passthrough() {
 }
 truth "another MUTATION_* variable reaches the gate unchanged" t_env_passthrough
 
-# ---- 12: the result file's fields ----
+# ---- the result file's fields ----
 
 t_fields() {
   local s n=3 res mode
@@ -736,7 +736,7 @@ t_fields_default() {
 truth "the default list and the default gate are the script's repository's, \
 run from another folder" t_fields_default
 
-# ---- 13: the exit codes of the shard script ----
+# ---- the exit codes of the shard script ----
 
 t_exit_run() {
   # t_exit_run <want exit> <gate exit> <plan: all|none|some> <mutation outcome>
@@ -903,7 +903,7 @@ t_no_head() {
 truth "usage: no git HEAD (a repository with no commit) exits 2" t_no_head empty
 truth "usage: no git HEAD (no repository) exits 2" t_no_head none
 
-# ---- the summary: the positive cases (14) ----
+# ---- the summary: the positive cases ----
 
 t_sum_good() {
   fresh
@@ -970,7 +970,7 @@ t_sum_one() {
 }
 truth "summary: N = 1 passes with one full file, and fails on a part" t_sum_one
 
-# ---- 1 to 5: the summary's refusals ----
+# ---- the summary's refusals ----
 
 t_sum_missing() {
   fresh
@@ -1180,7 +1180,7 @@ t_sum_no_files() {
 }
 truth "summary: no files at all does not pass" t_sum_no_files
 
-# ---- 6: the summary's usage errors, each paired with a good run ----
+# ---- the summary's usage errors, each paired with a good run ----
 
 t_sum_usage() {
   # t_sum_usage <args before the files...>: the good twin passes, then the

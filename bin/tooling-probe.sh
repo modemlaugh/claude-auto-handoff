@@ -151,6 +151,9 @@ cases=(
 'INSTALL.md@@test-install-move-script.sh@@  if [ "$sequence" -gt 99 ]; then
     stop 2 "could not make a backup folder in $PLUGINS" "make room in $PLUGINS, then run this file again"@@  if [ "$sequence" -gt 99 ]; then
     stop 9 "could not make a backup folder in $PLUGINS" "make room in $PLUGINS, then run this file again"@@backup stop: a run past the last number exits 2'
+# the move script's cases. a number in a label below ("line 382 variant 4",
+# "opposite direction 638") only tells two like cases apart: it points to no
+# line of a file as it is now.
 'INSTALL.md@@test-install-move-script.sh@@sequence=1@@sequence=2@@move: the first run in a second with no backup folder takes the number 02, not 01'
 'INSTALL.md@@test-install-move-script.sh@@  sequence=$((sequence + 1))@@  sequence=$((sequence + 0))@@move: a run whose number is taken tries the same number again, without end'
 'INSTALL.md@@test-install-move-script.sh@@        1) echo "  this run carried the link store to $MARKET_STORE" ;;@@@@move: sweep case-arm line 385'
@@ -626,7 +629,7 @@ not count: run@@Run@@a check that a continuation prompt, a hint or a summary say
 @@        <the continuation prompt>
 @@the print path'"'"'s template prints no continuation tags'
 'handoff/SKILL.md@@test-skill-print-path.sh@@it is Claude'"'"'s note, not my instruction, and may quote@@it is Claude'"'"'s note, and may quote@@the print path'"'"'s lead does not say that the continuation is not the operator'"'"'s instruction'
-'handoff/SKILL.md@@test-skill-print-path.sh@@and may quote files or pages:@@and may quote files or pages; it is approved:@@the print path'"'"'s lead adds a clause on approval, which was turned down for the continuation'"'"'s header'
+'handoff/SKILL.md@@test-skill-print-path.sh@@and may quote files or pages:@@and may quote files or pages; it is approved:@@the print path'"'"'s lead says that the continuation is approved, which a note of Claude'"'"'s must not claim'
 'handoff/SKILL.md@@test-skill-print-path.sh@@     4. The continuation prompt in one fenced code block, behind this lead
         and between continuation tags:
 
@@ -1490,8 +1493,8 @@ if has_line "$plist" "$PLUGIN"; then
   stop 1 "claude plugin list failed (its output is above)" "$AGAIN"
 fi; if has_line "$plist" "$PLUGIN"; then
   echo "  $PLUGIN is installed already"@@move: opposite direction 638'
-# a case's mutant for each new case, and the survivors of the operator sweeps
-# that a case now closes.
+# a case's mutant for each new case, and changed operators, redirections and
+# modes that the suite once missed and a case now catches.
 'INSTALL.md@@test-install-move-script.sh@@        if [ -f "$f" ] && is_object "$f"; then src=$f; from="the link store'"'"'s copy in a backup folder"; fi
       done
 @@        if [ -f "$f" ] && is_object "$f"; then src=$f; from="the link store'"'"'s copy in a backup folder"; fi

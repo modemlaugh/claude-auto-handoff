@@ -10,8 +10,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import { HINT, LAST, NEXT, arm, attempt, begin, end, session, settle } from './harness'
 
 // the lead's words: the text is Claude's note or plan, not the operator's
-// instruction or words; and no clause on approval, which was turned down
-// for the continuation's header.
+// instruction or words; and no clause on approval, as the continuation's
+// header has none.
 const NOTE_OF = /\b(claude'?s|your|this session'?s|the session'?s)\s+(own\s+)?(note|plan|work\s+plan)\b|\bclaude\s+wrote\b/i
 const NOT_MINE = /\bnot\s+(my|the\s+operator'?s|your|an?)\s+(own\s+)?(instructions?|words|orders?|requests?)\b/i
 const IS_LEAD = (text: string) => NOTE_OF.test(text) && NOT_MINE.test(text) && !/approv/i.test(text)

@@ -770,7 +770,7 @@ fi
 # contents API does. Route 1: curl serves the file, and gh fails, as it
 # does for a user with no GitHub sign-in (exit 4, nothing on its stdout), so
 # the run's OK can come only from curl and the raw URL. Route 2: the raw URL
-# answers 404, as it does while the release repository is private (curl -f
+# answers 404, as it does for a repository that needs a sign-in (curl -f
 # exits 22 and writes nothing; without -f, curl writes the error page and
 # exits 0), and gh serves the file's bytes only when it is asked for the raw
 # media type; else it prints the API's JSON object, as gh api does without

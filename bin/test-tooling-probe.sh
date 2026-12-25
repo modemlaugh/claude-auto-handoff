@@ -122,7 +122,7 @@ run_probe --list
 real=$out
 expect_rc "--list on the real cases exits 0" 0
 real_n=$(echo "$real" |grep -c .)
-if [ "$real_n" -ge 856 ]; then pass; else fail "the probe lists $real_n cases, fewer than the 856 it holds from the move"; fi
+if [ "$real_n" -ge 856 ]; then pass; else fail "the probe lists $real_n cases, fewer than the 856 expected at least"; fi
 bad_fields=$(echo "$real" |awk -F'\t' 'NF != 4 || $1 !~ /^[0-9]+$/ || $2 == "" || $3 == "" || $4 == "" || $1 <= last { n++ } { last = $1 } END { print n + 0 }')
 expect_eq "each listed line has an index (rising), a file, a suite and a label, tab separated" 0 "$bad_fields"
 missing_files=$(echo "$real" |cut -f2 |sort -u |while IFS= read -r f; do [ -e "$f" ] || echo "$f"; done)

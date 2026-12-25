@@ -65,7 +65,7 @@ describe('other senders', () => {
     const found = lists(header, NO_COPY)
     expect(found.length).toBeGreaterThan(0)
     expect(found.filter(one => !namesSenders(one))).toEqual([])
-    // the approval clause was turned down for the header.
+    // the header carries no clause on approval: the tool's texts hold that rule.
     expect(header).not.toMatch(/approv/i)
   })
 
