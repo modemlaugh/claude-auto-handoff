@@ -135,7 +135,7 @@ jobs:
       # and skips that case without it.
       - name: Install macOS tools
         run: |
-          brew install shellcheck coreutils graphviz bash pandoc
+          brew install shellcheck coreutils graphviz bash pandoc exiftool
           shellcheck --version
           dot -V
           pandoc --version | head -n 1
@@ -324,7 +324,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y graphviz jq pandoc locales
+          sudo apt-get install -y graphviz jq pandoc locales libimage-exiftool-perl
           sudo locale-gen en_US.UTF-8
           dot -V
           jq --version
@@ -336,7 +336,7 @@ jobs:
       - name: Install macOS tools
         if: runner.os == 'macOS'
         run: |
-          brew install bash coreutils graphviz jq pandoc
+          brew install bash coreutils graphviz jq pandoc exiftool
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           "$(brew --prefix)/bin/bash" --version
           dot -V

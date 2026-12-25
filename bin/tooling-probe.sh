@@ -1020,7 +1020,7 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 # git-hooks/pre-push).
 'bin/privacy-gate.py@@test-privacy-gate.sh@@if path and not listed(path, names) and ('"'"'off'"'"', path) not in seen:@@if False:@@the gate: a file off the published list is pushed'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@new = git('"'"'rev-list'"'"', '"'"'--reverse'"'"', *tips, '"'"'--not'"'"', *known).decode().split()@@new = git('"'"'rev-list'"'"', '"'"'-n1'"'"', *tips, '"'"'--not'"'"', *known).decode().split()@@the gate: only the newest commit is checked, so a file or a keyword in an earlier commit is pushed'
-'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(git('"'"'cat-file'"'"', '"'"'blob'"'"', blob), path, path)]@@for hit in []]@@the gate: a keyword in a pushed file is not seen'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(data, path, path)]@@for hit in []]@@the gate: a keyword in a pushed file is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@what = home.hit(path)@@what = None@@the gate: a keyword in a pushed file'"'"'s path is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@for hit in home.scan(git('"'"'log'"'"', '"'"'-1'"'"', '"'"'--format=%B'"'"', commit), '"'"'message'"'"')]@@for hit in []]@@the gate: a keyword in a commit message is not seen'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@if os.path.isdir(os.path.join(folder, n)):@@if False:@@the gate: the folder names are no keywords'
@@ -1136,6 +1136,57 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 'bin/privacy-gate.py@@test-privacy-gate.sh@@{1,32};?)'"'"')@@{1,32};*)'"'"')@@the gate: a named reference takes each semicolon after its name, so a second semicolon right after a named reference with its semicolon comes from the reference, not from itself'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@return any(line.find(t, max(0, end - len(t)), start + len(t)) != -1 for t in texts)@@return any(-1 < line.find(t) <= start and end <= line.find(t) + len(t) for t in texts)@@the gate: a decoded match is excused only by the first occurrence of an allowed text on its line, so a keyword that only a later occurrence of its allowed spelling covers is a hit'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@what, note = self.decoded(line, rel), DECODED@@what, note = self.decoded(line, label), DECODED@@the gate: the decoded matching takes the allowed texts of the file whose path is the label that the report gives the scanned text, so the allowed text of a file called message excuses a decoded match in a commit'"'"'s message'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    return b'"'"'\0'"'"' in data@@    return False@@hidden details: NUL-bearing UTF-8 files skip metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        return True
+    return b'"'"'\0'"'"' in data@@        return False
+    return b'"'"'\0'"'"' in data@@hidden details: non UTF-8 files skip metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'-u'"'"', '"'"'-ee'"'"',@@'"'"'-u'"'"', '"'"'-fast'"'"',@@hidden details: metadata is not fully extracted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@if result.returncode != 0 and not (result.returncode == 1 and unknown):@@if False:@@hidden details: metadata tool failure is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        records = json.loads(answer, object_pairs_hook=lambda pairs: pairs)@@        records = [[]]@@hidden details: invalid metadata JSON is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            found += home.scan(text.encode('"'"'utf-8'"'"', '"'"'replace'"'"'), label, path)@@            found += []@@hidden details: metadata keywords bypass the gate home'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if LOCAL.search(text):@@            if False:@@hidden details: metadata local paths pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if NOT_GIVEN.search(text) and@@            if False and@@hidden details: a value that exiftool names and does not give passes unread'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@: holds data that no check reads'"'"')@@: holds data that no check reads {text}'"'"')@@hidden details: a refusal prints the value that a file put there'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        return [text for element in value for text in strings(element)]@@        return [json.dumps(value)]@@hidden details: a list of values is checked as one text, with its accents and backslashes escaped'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if any(pattern.search(text) for pattern in names):@@            if False:@@hidden details: metadata machine identities pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if POSITION.search(field):@@        if False:@@hidden details: metadata GPS positions pass'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    sections.extend(details)@@    sections.extend([])@@hidden details: the reader never sees metadata'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    return [(k, v) for k, v in fields if k != '"'"'SourceFile'"'"' and not k.startswith('"'"'System:'"'"')]@@    return fields@@hidden details: disk properties reach the reader'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'-api'"'"', '"'"'LimitLongValues=0'"'"',@@@@hidden details: a long value is cut short'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'-all'"'"', '"'"'-Trailer'"'"', '"'"'-'"'"']@@'"'"'-'"'"']@@hidden details: the data after a JPEG'"'"'s end is not asked for'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(?<!ISOSpeed)Latitude|Longitude|@@(?:^|:)GPSLatitude|(?:^|:)GPSLongitude|@@hidden details: a position in a field of another name passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(?<!ISOSpeed)Latitude@@Latitude@@hidden details: an exposure tag is taken for a position'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@home|Volumes|private|@@home|@@hidden details: a path on another disk is no local path'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(?:Users|Documents and Settings)@@(?:Users)@@hidden details: a home folder of an old Windows is no local path'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(Binary data |[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]'"'"')@@(Binary data '"'"')@@hidden details: a value given as raw bytes passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@ and not PICTURE.fullmatch(field):@@:@@hidden details: the picture'"'"'s own data refuses'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if EMBEDDED.search(text):@@            if False:@@hidden details: a file embedded in a field passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if WARNING.fullmatch(field) and@@            if False and@@hidden details: a warning that a part was not read passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@ and not HARMLESS.fullmatch(text):@@:@@hidden details: a harmless warning refuses'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        found += home.scan(field.encode('"'"'utf-8'"'"', '"'"'replace'"'"'), label, path)@@        found += []@@hidden details: a keyword in a field'"'"'s name passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if NAMELESS.search(field):@@        if False:@@hidden details: a field that exiftool has no name for passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if name not in CHUNKS:@@        if False:@@hidden details: a PNG'"'"'s private chunk passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    if kind not in KINDS:@@    if False:@@hidden details: a kind of file that can hold unread data passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'image/avif'"'"'}@@'"'"'image/avif'"'"', '"'"'text/plain'"'"'}@@hidden details: a file that exiftool calls text passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(ANSWER + 1, ANSWER + 1)@@(1 << 40, 1 << 40)@@hidden details: exiftool can answer without end'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(DOCUMENT if binary(data) else DOCUMENT_TEXT)@@DOCUMENT@@hidden details: a text that names a PDF is refused as one'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    if document(data):
+        return [f@@    if False:
+        return [f@@hidden details: a PDF is not refused as one'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@data[:1024]@@data[:4]@@hidden details: a PDF with leading bytes is no PDF'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@            if binary(data) or document(data):@@            if binary(data):@@hidden details: a PDF of plain text skips the check'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@                    if not document(data):
+                        raise@@                    raise@@hidden details: a PDF that exiftool cannot read gives no reason'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@for line in embedded(data)]@@for line in []]@@hidden details: a file embedded in a text passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@section.encode('"'"'utf-8'"'"', '"'"'backslashreplace'"'"').decode('"'"'utf-8'"'"')@@section@@hidden details: a path that is not UTF-8 stops the gate'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    except FileNotFoundError:@@    except ZeroDivisionError:@@hidden details: a missing exiftool is not named with its install'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], list):@@        if False:@@hidden details: metadata JSON of another shape is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        if any(k.endswith('"'"':Error'"'"') and not unknown for k, v in fields):@@        if False:@@hidden details: an error field is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@timeout=60,@@timeout=None,@@hidden details: exiftool has no time limit'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@    identities += [n.split('"'"'.'"'"')[0] for n in identities]
+@@@@hidden details: the host name'"'"'s first label is no identity'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@ if len(n) >= 4 and n.lower() not in generic]@@ if n]@@hidden details: a short or generic name is an identity'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'=== metadata '"'"', @@@@hidden details: a metadata section starts no part'
 'git-hooks/pre-push@@test-privacy-gate.sh@@exec python3 -I "$top/bin/privacy-gate.py" push "$@"@@exit 0@@the public repo'"'"'s pre-push hook runs no gate'
 # the public repo's commit check (bin/privacy-gate.py commit,
 # git-hooks/pre-commit and pre-merge-commit).
@@ -1599,14 +1650,22 @@ if ! plist=$(claude plugin list 2>/dev/null); then@@move: the second plugin list
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo "failure ${2:-setup}"@@echo "failure $2"@@everyday setup fallback is lost'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo "failure ${4:-setup}"@@echo "failure setup"@@macos failed step is lost'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo "failure ${4:-setup}"@@echo "failure $4"@@macos setup fallback is lost'
-'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || [ "$6" = failure ]; then@@elif [ "$6" = failure ]; then@@mutation job failure is ignored'
-'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || [ "$6" = failure ]; then@@elif [ "$5" = failure ]; then@@missing mutation coverage is ignored'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || { [ "$5" = success ] && [ "$6" = failure ]; }; then@@elif [ "$5" = success ] && [ "$6" = failure ]; then@@mutation job failure is ignored'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || { [ "$5" = success ] && [ "$6" = failure ]; }; then@@elif [ "$5" = failure ]; then@@missing mutation coverage is ignored'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || { [ "$5" = success ] && [ "$6" = failure ]; }; then@@elif [ "$5" = failure ] || [ "$6" = failure ]; then@@a shard with no answer is read as a failed gate'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo '"'"'failure mutation-gate'"'"'@@echo '"'"'failure setup'"'"'@@mutation failures have the wrong step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@echo '"'"'success none'"'"'@@echo '"'"'failure no-verdict'"'"'@@a complete pass is rejected'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$1" = failure ]; then@@if [ "$3" = cancelled ] || [ "$3" = skipped ] || [ -z "$3" ]; then
   echo "failure no-verdict"
 elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$3" = failure ]; then@@elif [ "$3" = failure ] && [ "$1" = success ]; then@@a macos failure beside a missing answer loses its step'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@for status in "$1" "$3" "$5" "$6"; do@@for status in "$1" "$5" "$6"; do@@a macOS job alone without an answer is read as a pass'
+# a mark tells a shard that failed from one with no answer.
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ -e "$mark" ]; then echo failure; exit 0; fi@@:@@the mark of a failed shard is ignored'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if true; then@@marks that could not be downloaded are read as no failed shard'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if [ "$3" = success ]; then@@shards that all passed count as failed when the marks could not be downloaded'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@if [ "$3" = success ] || [ "$2" = success ]; then@@if [ "$2" = success ]; then@@a shard with no answer counts as failed when no shard left a mark'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@[ $# -eq 4 ] ||@@true ||@@the result of the shards is read with a wrong argument count'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@  '"'"''"'"'|*[!0-9]*) exit 2 ;;@@  '"'"''"'"') exit 2 ;;@@nondecimal retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "${#limit}" -le 9 ] || exit 2@@:@@unbounded retry limits are accepted'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@      *[!0-9]*) ;;@@      -) ;;@@cache expressions enter arithmetic'
@@ -1623,7 +1682,7 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@if [ "$result" != success ]; then report=true; fi@@if true; then report=true; fi@@a pass opens an issue'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ $# -eq 6 ] ||@@true ||@@wrong retry argument count is accepted'
 # what the retry decision does with a missing verdict, and the workflow's wiring.
-'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || [ "$6" = failure ]; then@@elif { [ "$5" = failure ] || [ "$6" = failure ]; } && [ "$1" = success ] && [ "$3" = success ]; then@@a mutation failure beside a job with no answer names no-verdict'
+'bin/ci-version-result.sh@@test-ci-version-result.sh@@elif [ "$5" = failure ] || { [ "$5" = success ] && [ "$6" = failure ]; }; then@@elif { [ "$5" = failure ] || { [ "$5" = success ] && [ "$6" = failure ]; }; } && [ "$1" = success ] && [ "$3" = success ]; then@@a mutation failure beside a job with no answer names no-verdict'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@[ "$result" != success ] && [ "$step" = no-verdict ]@@[ "$result" = failure ] && [ "$step" = no-verdict ]@@a run with an empty result is read as a real failure'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@if [ -z "$result" ] && [ $# -eq 11 ]; then@@if false; then@@a failed job beside an absent verdict is counted as no answer'
 'bin/ci-version-retry.sh@@test-ci-version-retry.sh@@result=${line%% *} step=${line#* }@@result=${line%% *} step=no-verdict@@a failed job read from the job results names no-verdict'
@@ -1763,10 +1822,10 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@        if: steps.decide.outputs.save == '"'"'true'"'"'@@        if: needs.row.result == '"'"'success'"'"'@@the row is saved on the answer of the row job, not on the decision of the script'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          persist-credentials: false
 
-      # the marker is built@@          persist-credentials: false
+      # the marks that failed shards left in this attempt. a check job@@          persist-credentials: false
         if: needs.verdict.result == '"'"'success'"'"'
 
-      # the marker is built@@the report job checks out only after a verdict, so a failed check job beside no verdict is not reported'
+      # the marks that failed shards left in this attempt. a check job@@the report job checks out only after a verdict, so a failed check job beside no verdict is not reported'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@ && needs.report.outputs.record == '"'"'true'"'"'@@ && needs.report.outputs.record == '"'"'true'"'"' && needs.verdict.result == '"'"'success'"'"'@@a reported failure saves no record, so the schedule reports it again'
 '.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@if: always() && needs.which.outputs.action == '"'"'check'"'"'
     runs-on: ubuntu-latest
@@ -1775,6 +1834,124 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # job-level@@the report job is skipped when the checks job was cancelled'
+# a failed shard leaves its mark, and the verdict and report jobs count it.
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Mark the failed shard
+        if: failure()
+@@      - name: Mark the failed shard
+@@a shard that passed writes a mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      - name: Upload the mark
+        if: failure()
+@@      - name: Upload the mark
+@@a failed shard does not upload its mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          name: failed-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+@@          name: failed-shard-${{ matrix.shard }}
+@@a mark does not name its attempt, so a re-run finds the mark of an earlier one'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          name: failed-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+@@          name: failed-shard-${{ github.run_attempt }}
+@@two failed shards share the name of one mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          path: ${{ runner.temp }}/failed-shard
+          if-no-files-found: error
+@@          path: ${{ runner.temp }}/failed-shard
+          if-no-files-found: error
+
+      - name: Show the result
+        run: cat result.json
+@@a step after the mark can fail and leave none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          pattern: mutation-*
+@@          pattern: '"'"'*'"'"'
+@@the summary takes a mark for the result of a shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
+          line=$(bin/ci-version-result.sh@@          line=$(bin/ci-version-result.sh@@the verdict job reads only the combined result, which can hide a failed shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MARKS: ${{ steps.marks.outcome }}
+          SUMMARY: ${{ steps.summary.outcome }}
+@@          MARKS: ${{ steps.marks.conclusion }}
+          SUMMARY: ${{ steps.summary.outcome }}
+@@the verdict job takes marks that could not be downloaded for none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+@@the verdict job stops when the marks cannot be downloaded'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        if: needs.mutations.result == '"'"'failure'"'"'
+@@the verdict job does not look for the marks that a combined result hides'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+@@      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-1-*
+@@the verdict job looks for the marks of the first attempt alone'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          skip-decompress: true
+
+      - name: Decide the verdict
+@@
+      - name: Decide the verdict
+@@the verdict job unpacks a mark'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
+          marker="$VERSION@@          marker="$VERSION@@the report job reads only the combined result, which can hide a failed shard'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          MARKS: ${{ steps.marks.outcome }}
+          PRIOR: ${{ needs.row.outputs.count }}
+@@          MARKS: ${{ steps.marks.conclusion }}
+          PRIOR: ${{ needs.row.outputs.count }}
+@@the report job takes marks that could not be downloaded for none'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+@@the report job stops when the marks cannot be downloaded'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        if: needs.mutations.result == '"'"'failure'"'"'
+@@the report job does not look for the marks that a combined result hides'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+@@      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-1-*
+@@the report job looks for the marks of the first attempt alone'
+'.github/workflows/new-claude-code.yml@@test-ci-version-workflow.sh@@          skip-decompress: true
+
+      # the marker is built from this run'"'"'s version and commit and the row
+@@
+      # the marker is built from this run'"'"'s version and commit and the row
+@@the report job unpacks a mark'
 # the version gate (bin/ci-version-gate.sh), by its suite: each guard.
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif false; then@@a recorded pass no longer skips the run'
 'bin/ci-version-gate.sh@@test-ci-version-gate.sh@@elif [ "$passed" = true ]; then@@elif [ -n "$passed" ]; then@@any non-empty pass lookup (false too) counts as a hit'
@@ -1798,6 +1975,7 @@ elif [ "$1" = failure ]; then@@missing answer hides a failed step'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--jq '"'"'.[].title'"'"') || {@@--jq '"'"'.[].title'"'"') || :; false || {@@a failed list is ignored, and the create goes on'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--body "$body" || {@@--body "$body" || :; false || {@@a failed create exits 0'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@title="Claude Code $version: $step fails"@@title="Claude Code $version: $step failed"@@the title reads differently'
+'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--app github-actions --state open@@--state open@@the list is not limited to the workflow'"'"'s own issues'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--state open@@--state all@@closed issues count as open ones in the title check'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--limit 100@@--limit 30@@the list is cut at 30 titles'
 'bin/ci-report-failure.sh@@test-ci-report-failure.sh@@--search "$version in:title"@@--search "$version"@@the search is not limited to titles'
