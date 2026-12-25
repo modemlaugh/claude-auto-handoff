@@ -149,6 +149,11 @@ export type Seen = {
   usage: { tokens?: number; window: number; percent?: number }
   // the plugin's store, kept between sessions.
   store: Map<string, unknown>
+  // what happens between a write of the mod's to the store and the store's
+  // answer, before the write's condition is looked at: another session's
+  // write lands there, between the mod's read and its write. it is told the
+  // key and the version the write asks for, undefined for a plain write.
+  inStoreSet?: (key: string, ifVersion: number | undefined) => void
   // how the engine answers the next compaction; a test may change it.
   compact: CompactAnswer
   // what happens while the next compaction runs (a prompt typed, a /clear):
@@ -414,6 +419,25 @@ export function acrossReload(
   })
 }
 
+// the version each key of a stand-in store stands at, as the engine keeps
+// them: 0 while unset, and another after every write, a test's own write to
+// seen.store (another session's) too. each write stores a new object, so a
+// value not seen here before stands at a new version.
+const versions = new WeakMap<Map<string, unknown>, Map<string, { value: unknown; version: number }>>()
+let lastVersion = 0
+
+function versionOf(store: Map<string, unknown>, key: string): number {
+  if (!store.has(key)) return 0
+  const seenHere = versions.get(store) ?? new Map<string, { value: unknown; version: number }>()
+  versions.set(store, seenHere)
+  const value = store.get(key)
+  const was = seenHere.get(key)
+  if (was !== undefined && was.value === value) return was.version
+  lastVersion += 1
+  seenHere.set(key, { value, version: lastVersion })
+  return lastVersion
+}
+
 export function settingText(enabled: boolean): string {
   return `${JSON.stringify({ enabled })}\n`
 }
@@ -507,10 +531,23 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   })
   on('classic.Stop', () => (seen.stopBlock === undefined ? {} : { block: seen.stopBlock, stopReason: 'not met' }))
   on('classic.SessionStart', () => ({}))
-  on('store.get', (_$, e) => ({ value: seen.store.get(e.key) }))
+  // the store as the engine keeps it: a versioned read answers the version
+  // beside the value, and a conditional write lands only while the key
+  // stands at that version.
+  on('store.get', (_$, e) => {
+    const value = seen.store.get(e.key)
+    return e.isVersioned ? { value, version: versionOf(seen.store, e.key) } : { value }
+  })
   on('store.set', (_$, e) => {
+    seen.inStoreSet?.(e.key, e.ifVersion)
+    if (e.ifVersion === undefined) {
+      seen.store.set(e.key, e.value)
+      return { value: undefined }
+    }
+    const version = versionOf(seen.store, e.key)
+    if (e.ifVersion !== version) return { value: { isSet: false, version } }
     seen.store.set(e.key, e.value)
-    return { value: undefined }
+    return { value: { isSet: true, version: versionOf(seen.store, e.key) } }
   })
   on('fs.exists', (_$, e) => ({ value: isThere(seen, options, e.path) }))
   on('fs.read', (_$, e) => {

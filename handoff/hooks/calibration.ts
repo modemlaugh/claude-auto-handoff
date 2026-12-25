@@ -2,7 +2,7 @@
 // cost model and the figure, and the text of /auto-handoff metrics. this
 // file holds no session state and no hook: the hooks module
 // (register.ts) keeps both, and calls in here.
-import type { EngineInterface, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, SessionRateLimit, StoreRead } from 'claude-code'
 import type { Calibration, HandoffRecord, HandoffShape, ModelPrice, PriceBook, PriceSource, Spend } from '../types'
 import {
   BOOTSTRAP, CEILING_PERCENT, FLOOR_MARGIN, METRICS_WORD, SHAPES, ceilingTokens, isTarget, kilo, loadSetting, log, projectRoot, quoted,
@@ -44,6 +44,11 @@ const TOLERANCE = 0.02
 // 10,000 requests of work make.
 const TABLE_STEP = 50_000
 const PER_REQUESTS = 10_000
+// the tries of one change of the calibration to land on the value it read,
+// before it is written as it is. a miss takes a version that moved between one
+// read and its write, or a refused read, so five in a row are not expected;
+// the bound is there so that no run of misses can hold a hook in the loop.
+const CHANGE_TRIES = 5
 // why the handoff cost leaves a record out, as metrics says it.
 const UNFINISHED_WHY = 'a recovery is whole at the first edit or commit'
 // the prices, in the plugin's store for every project, and the page they
@@ -145,7 +150,7 @@ let knownModels: Set<string> | null = null
 // the day. a reload of the module forgets it, which costs one fetch.
 let lastTried: number | null = null
 
-export function calibrationKey(root: string): string {
+function calibrationKey(root: string): string {
   return `calibration:${root}`
 }
 
@@ -196,15 +201,9 @@ function asRecord(value: unknown): HandoffRecord | null {
   }
 }
 
-// the project's calibration; empty when the store holds none, or none
-// that reads. a record that does not read is left out.
-export async function readCalibration($: EngineInterface, root: string): Promise<Calibration> {
-  let value: unknown
-  try {
-    value = await $.store.get(calibrationKey(root))
-  } catch {
-    value = undefined
-  }
+// the calibration as stored; empty when the value is not one. a record that
+// does not read is left out.
+function asCalibration(value: unknown): Calibration {
   const held = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
   return {
     records: Array.isArray(held.records) ? held.records.flatMap(one => asRecord(one) ?? []) : [],
@@ -212,6 +211,60 @@ export async function readCalibration($: EngineInterface, root: string): Promise
     changedAt: isAmount(held.changedAt) ? held.changedAt : null,
     ...(typeof held.isPlan === 'boolean' ? { isPlan: held.isPlan } : {}),
   }
+}
+
+// the project's calibration; empty when the store holds none, or none
+// that reads.
+export async function readCalibration($: EngineInterface, root: string): Promise<Calibration> {
+  let value: unknown
+  try {
+    value = await $.store.get(calibrationKey(root))
+  } catch {
+    value = undefined
+  }
+  return asCalibration(value)
+}
+
+// whether a read that asked for the version got one. a Claude Code whose
+// store has no versions answers the bare value instead: a calibration, which
+// always holds its records and never a version, or nothing.
+function isVersionedRead(answer: unknown): answer is StoreRead {
+  if (typeof answer !== 'object' || answer === null) return false
+  const held = answer as Record<string, unknown>
+  return typeof held.version === 'number' && !('records' in held)
+}
+
+// one change of the project's calibration; every write of its key is made
+// here. two sessions of a project can change it at the same moment, and a
+// write of the whole value would then undo the other's. so the value is read
+// with its version and written only while that version stands; on a miss it
+// is read and changed again, at once. a refused read is a miss too: a read
+// with the version may write, so it can fail where a plain read does not,
+// while another session holds the store. `change` may run several times, so
+// it only works the new value out.
+// after the last miss, and where the store gives no versions, the change is
+// written whatever the store holds by then: the last write wins. where the
+// plain read after the last miss fails too, nothing is written: a change of
+// an empty calibration would drop every record the store holds. that error,
+// and one of the write, is the caller's to handle.
+export async function changeCalibration($: EngineInterface, root: string, change: (now: Calibration) => Calibration) {
+  const key = calibrationKey(root)
+  for (let tries = 0; tries < CHANGE_TRIES; tries++) {
+    let held: unknown
+    try {
+      held = await $.store.get(key, { isVersioned: true })
+    } catch {
+      continue
+    }
+    if (!isVersionedRead(held)) {
+      // no versions: what came back is the value itself.
+      await $.store.set(key, change(asCalibration(held)))
+      return
+    }
+    const { isSet } = await $.store.set(key, change(asCalibration(held.value)), { ifVersion: held.version })
+    if (isSet) return
+  }
+  await $.store.set(key, change(asCalibration(await $.store.get(key))))
 }
 
 // the first request after a handoff: the floor and the recovery so far go
@@ -228,30 +281,33 @@ export async function readCalibration($: EngineInterface, root: string): Promise
 // the process ends first, or the context never edits.
 export async function measuredFloor($: EngineInterface, after: number, size: number, first: Spend, isWhole: boolean) {
   const root = await projectRoot($)
-  const now = await readCalibration($, root)
   const mark = isWhole ? {} : { isPartial: true }
-  const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first, ...mark } : one))
   const { context, rateLimits } = await usageNow($)
   const isPlan = isSubscription(rateLimits)
-  const result = calibrate(records, await readBook($), isPlan, context.window)
-  const figure = 'kept' in result ? result.kept : now.figure
+  const book = await readBook($)
   const isAuto = (await loadSetting($, root)).target === undefined
-  const isMoved = 'kept' in result && (now.figure === null || result.figure !== Math.min(now.figure, result.upper))
-  const changedAt = isMoved && isAuto ? await $.clock.now() : now.changedAt
-  await $.store.set(calibrationKey(root), { records, figure, changedAt, isPlan })
+  const at = await $.clock.now()
+  await changeCalibration($, root, now => {
+    const records = now.records.map(one => (one.at === after ? { ...one, floor: size, recovery: first, ...mark } : one))
+    const result = calibrate(records, book, isPlan, context.window)
+    const figure = 'kept' in result ? result.kept : now.figure
+    const isMoved = 'kept' in result && (now.figure === null || result.figure !== Math.min(now.figure, result.upper))
+    const changedAt = isMoved && isAuto ? at : now.changedAt
+    return { records, figure, changedAt, isPlan }
+  })
 }
 
 // the first edit after a handoff: the recovery is whole, and the record's
 // mark that it was not comes off.
 export async function recovered($: EngineInterface, after: number, recovery: Spend) {
-  const root = await projectRoot($)
-  const now = await readCalibration($, root)
-  const records = now.records.map(one => {
-    if (one.at !== after) return one
-    const { isPartial, ...rest } = one
-    return { ...rest, recovery }
+  await changeCalibration($, await projectRoot($), now => {
+    const records = now.records.map(one => {
+      if (one.at !== after) return one
+      const { isPartial, ...rest } = one
+      return { ...rest, recovery }
+    })
+    return { ...now, records }
   })
-  await $.store.set(calibrationKey(root), { ...now, records })
 }
 
 // -- the prices --

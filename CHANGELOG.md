@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Two sessions of one project at work at once no longer undo each other's
+  changes to its calibration. When both changed it within the same moment,
+  the later write could lose a handoff's record, or put a finished recovery
+  back to its first request. On a Claude Code whose plugin store has no
+  versions, the calibration is written as before.
+- A calibration that cannot be read for a moment is no longer written over.
+  The next change to it started from an empty one, so every record of the
+  project's handoffs was lost. Now that change is left out, and the
+  transcript says so, though not every time.
 - A `/handoff` that another sender sends (another session, a channel, a
   schedule, another plugin) reaches Claude with only its shape word, `clear`
   or `compact`, or with no words, from the first moment of a session on.

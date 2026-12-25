@@ -8,7 +8,7 @@ import type {
   ProjectSetting, Spend, WindowNote, WindowNotes,
 } from '../types'
 import {
-  CALIBRATE_AFTER, CALIBRATE_LAST, calibrationKey, fetchForModel, hasPrice, measuredFloor, metricsText, readCalibration, recovered,
+  CALIBRATE_AFTER, CALIBRATE_LAST, changeCalibration, fetchForModel, hasPrice, measuredFloor, metricsText, readCalibration, recovered,
   refreshAnswer, refreshIfDue,
 } from './calibration'
 
@@ -1903,8 +1903,8 @@ export async function targetState($: EngineInterface, setting: ProjectSetting, {
 async function markChanged($: EngineInterface) {
   try {
     const root = await projectRoot($)
-    const now = await readCalibration($, root)
-    await $.store.set(calibrationKey(root), { ...now, changedAt: await $.clock.now() })
+    const changedAt = await $.clock.now()
+    await changeCalibration($, root, now => ({ ...now, changedAt }))
   } catch (error) {
     log($, `could not keep when the context target changed in the plugin's store: ${reason(error)}`)
   }
@@ -2602,15 +2602,14 @@ async function crossingRecord(
 }
 
 // keeps a crossing's record, the last 20 in all, and counts the context
-// that follows as its recovery. another session of the project may write
-// its record at the same moment, and one of the two is then lost: the
-// store has no versions, and a lost record costs one sample.
+// that follows as its recovery. another session of the project may write at
+// the same moment: the record joins what the store holds when it is written
+// (changeCalibration).
 async function keepRecord($: EngineInterface, record: HandoffRecord | null) {
   if (record === null) return
   try {
     const root = await projectRoot($)
-    const now = await readCalibration($, root)
-    await $.store.set(calibrationKey(root), { ...now, records: [...now.records, record].slice(-CALIBRATE_LAST) })
+    await changeCalibration($, root, now => ({ ...now, records: [...now.records, record].slice(-CALIBRATE_LAST) }))
     const { value: counted } = await $.state.get(meter)
     await $.state.set(meter, { ...(counted ?? freshMeter(null)), after: record.at, recovery: {} })
   } catch (error) {
