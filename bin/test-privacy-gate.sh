@@ -273,12 +273,17 @@ elif kind == 'jpeg-tail':
     data = jpeg(b'\xfe', b'fine') + zlib.compress(value.encode())
 elif kind == 'gif':
     data = b'GIF89a\1\0\1\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\1\0\1\0\0\2\2D\1\0;' + zlib.compress(value.encode())
+elif kind == 'after-text':
+    data = b'a line of a long script\n' * 3000 + jpeg(b'\xfe', b'fine')
+elif kind == 'after-mark':
+    data = b'\xff\xfe' + jpeg(b'\xfe', b'fine')
 elif kind == 'postscript':
     data = b'%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 1 1\n%%EOF\n'
 elif kind == 'utf16':
     data = ('<svg><image href="data:image/png;base64,' + 'A' * 40 + '"/></svg>\n').encode('utf-16-le')
-elif kind in ('pdf', 'text-pdf', 'late-pdf'):
-    data = {'pdf': b'%PDF-1.4\n%' + bytes([255]) + b'\n', 'text-pdf': b'%PDF-1.4\n', 'late-pdf': b'fine\n%PDF-1.4\n'}[kind]
+elif kind in ('pdf', 'text-pdf', 'late-pdf', 'marked-pdf'):
+    data = {'pdf': b'%PDF-1.4\n%' + bytes([255]) + b'\n', 'text-pdf': b'%PDF-1.4\n', 'late-pdf': b'fine\n%PDF-1.4\n',
+            'marked-pdf': b'\xef\xbb\xbf%PDF-1.4\n'}[kind]
     offsets = [0]
     for number, body in enumerate(('<< /Type /Catalog /Pages 3 0 R >>', '<< /Author (' + value + ') >>', '<< /Type /Pages /Count 0 /Kids [] >>'), 1):
         offsets.append(len(data))
@@ -351,11 +356,11 @@ fixture jpeg-tail fine || exit 1
 check "data after a JPEG's end refuses" 1 "metadata File:Trailer: holds data that no check reads" push
 fixture chunk fine || exit 1
 check "a PNG's private chunk refuses" 1 "metadata PNG:prVW: is a chunk that no check reads" push
-for kind in unknown gif; do
+for kind in unknown gif after-text after-mark; do
   fixture "$kind" fine || exit 1
   check "a kind of file that can hold unread data refuses ($kind)" 1 "metadata File:MIMEType: a file of this kind" push
 done
-for kind in pdf text-pdf late-pdf; do
+for kind in pdf text-pdf late-pdf marked-pdf; do
   fixture "$kind" fine || exit 1
   check "a clean PDF refuses ($kind)" 1 "is a PDF, which is never published" push
 done
@@ -363,6 +368,8 @@ fixture text-pdf secretproject || exit 1
 check "a PDF of plain text has its details read" 1 "metadata PDF:Author" push
 fixture postscript fine || exit 1
 check "a clean PostScript file refuses" 1 "is a PostScript file, which is never published" push
+on details-named && put handoff/about.md 'Its first line is %PDF-1.7, or %!PS-Adobe-3.0.' && commit "a note" || exit 1
+check "a text that names the first line of a PDF in a sentence passes" 0 "" push
 # A path that is not UTF-8: made in the index, since a Mac's disk refuses the name.
 odd_path() {
   local blob tree
@@ -447,6 +454,9 @@ check "tool JSON of another shape refuses" 1 "expected one JSON object" env PATH
 truth "  and a tool that is there is not to be installed" sh -c '! grep -qF "brew install" "$1"' sh "$WORK/out"
 printf '#!/bin/sh\nprintf "%%s" "[{\\"File:MIMEType\\":\\"image/png\\",\\"PNG:Error\\":\\"fine\\"}]"\n' >"$WORK/tool-bin/exiftool"
 check "an error field refuses" 1 "metadata error" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-error
+printf '#!/bin/sh\nprintf "%%2000000d" 1\n: >"%s"\n' "$WORK/tool-went-on" >"$WORK/tool-bin/exiftool"
+check "an answer longer than a check can read refuses" 1 "holds more hidden details than a check can read" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-long
+truth "  and the tool is ended there" [ ! -e "$WORK/tool-went-on" ]
 printf '#!/bin/sh\nsleep 5\nprintf "%%s" "[{\\"File:MIMEType\\":\\"image/png\\"}]"\n' >"$WORK/tool-bin/exiftool"
 sed 's/timeout=60/timeout=1/' "$GATE" >"$pub/bin/privacy-gate.py"
 check "a tool that gives no answer in its time refuses" 1 "timed out after 1 seconds" env PATH="$WORK/tool-bin:$PATH" git -C "$pub" push -q origin HEAD:refs/heads/details-slow
@@ -606,11 +616,12 @@ on attrs && printf '.gitattributes\n' >>"$pub/release/published-paths.txt" && g 
   put .gitattributes "handoff/*.md -diff" && put handoff/n.md "a note the reader must see" && commit "notes"
 check "a listed file that .gitattributes marks -diff passes" 0 "" push
 truth "  and the reader still read its text" grep -qF "a note the reader must see" "$WORK/reader-last"
-on nulbyte && printf 'a note with a NUL byte\0 that the reader must see\n' >"$pub/handoff/nul.txt" && g add handoff/nul.txt && commit "nul"
-check "a listed file with a NUL byte (git calls it binary) passes" 0 "" push
-truth "  and the reader read its text, not 'Binary files differ'" grep -qF "that the reader must see" "$WORK/reader-last"
-on nulflag && printf 'FLAGME\0\n' >"$pub/handoff/nul2.txt" && g add handoff/nul2.txt && commit "nul2"
-check "the reader's findings on a file with a NUL byte refuse the push" 1 "it names a private thing" push
+on nulbyte && printf 'a note with a NUL byte\0 in it\n' >"$pub/handoff/nul.txt" && g add handoff/nul.txt && commit "nul"
+check "a listed file with a NUL byte refuses, and the refusal says what to do" 1 "the file is not UTF-8 text, or holds a NUL byte. publish a PNG, a JPEG or text in UTF-8 in its place" push
+truth "  and the push did not reach the remote" not_on_remote nulbyte
+on nulword && printf 'secretproject\0\n' >"$pub/handoff/nul2.txt" && g add handoff/nul2.txt && commit "nul2"
+check "  and a keyword in it is named beside the refusal" 1 "handoff/nul2.txt:1: holds a match of 'secretproject'" push
+on main    # the next case starts from the tree that is checked out.
 
 # -- the reader's verdict --
 # a new root commit (an orphan branch): its patch reaches the reader, even
@@ -804,31 +815,32 @@ on plainword && put handoff/plainword.txt "see ticket-123 here" && commit "a not
 check "a keyword written plainly is reported once, with no note" 0 "" plain_hit "handoff/plainword.txt:1:" push
 on bothways && put handoff/both.txt "see ticket-123 and ticket${hyphen}123 here" && commit "a note"
 check "  and so is a line that holds the keyword both ways" 0 "" plain_hit "handoff/both.txt:1:" push
-# each reading of a file gets the decoded matching. a file that is not UTF-8
-# is read with replacement characters.
-on notutf8 && printf 'x\377\nsee ticket%s123 here\n' "$hyphen" >"$pub/handoff/rep.txt" && g add -- handoff/rep.txt && commit "a note"
-check "a keyword spelled with a reference in a file that is not UTF-8 refuses the push" 0 "" noted_hit "handoff/rep.txt:2: holds a match of 'ticket-[0-9]+'" " (read as utf-8, with replacement characters)" push
-# a file with a NUL byte is also read as UTF-16, in each byte order, from
-# byte 0 and from byte 1. each file here gives the keyword in one of those
+# each reading of a text gets the decoded matching (in the text mode: a push
+# refuses a file that is not UTF-8 text whatever it says). a text that is not
+# UTF-8 is read with replacement characters.
+printf 'x\377\nsee ticket%s123 here\n' "$hyphen" >"$WORK/rep.txt"
+check "a keyword spelled with a reference in a text that is not UTF-8 refuses it" 0 "" noted_hit "$WORK/rep.txt:2: holds a match of 'ticket-[0-9]+'" " (read as utf-8, with replacement characters)" text "$WORK/rep.txt"
+# a text with a NUL byte is also read as UTF-16, in each byte order, from
+# byte 0 and from byte 1. each text here gives the keyword in one of those
 # four readings only: with the keyword first in the file, a reading that
 # pairs the bytes one byte off loses the keyword's first character; with the
 # keyword last, with one digit and no line ending after it, such a reading
 # loses that digit.
-# wide <path> <byte order> <prefix> <first|last>: write such a file, and stage it.
+# wide <name> <byte order> <prefix> <first|last>: write such a text.
 wide() {
   python3 -I -c 'import sys
 name, word = sys.argv[5], "caf" + chr(233)
 text = name + "23 here\n" + word + "\n" if sys.argv[4] == "first" else word + "\nsee " + name
-open(sys.argv[1], "wb").write(sys.argv[3].encode() + text.encode(sys.argv[2]))' "$pub/$1" "$2" "$3" "$4" "ticket${hyphen}1" && g add -- "$1"
+open(sys.argv[1], "wb").write(sys.argv[3].encode() + text.encode(sys.argv[2]))' "$WORK/$1" "$2" "$3" "$4" "ticket${hyphen}1"
 }
-on widele0 && wide handoff/le0.json utf-16-le '' first && commit "a note"
-check "  and in UTF-16, little-endian, from byte 0" 0 "" noted_hit "handoff/le0.json:1: holds a match of 'ticket-[0-9]+'" " (read as utf-16-le, from byte 0)" push
-on widebe0 && wide handoff/be0.bin utf-16-be '' last && commit "a note"
-check "  and big-endian, from byte 0" 0 "" noted_hit "handoff/be0.bin:2: holds a match of 'ticket-[0-9]+'" " (read as utf-16-be, from byte 0)" push
-on widele1 && wide handoff/le1.dat utf-16-le x first && commit "a note"
-check "  and little-endian, from byte 1" 0 "" noted_hit "handoff/le1.dat:1: holds a match of 'ticket-[0-9]+'" " (read as utf-16-le, from byte 1)" push
-on widebe1 && wide handoff/be1.xml utf-16-be x last && commit "a note"
-check "  and big-endian, from byte 1" 0 "" noted_hit "handoff/be1.xml:2: holds a match of 'ticket-[0-9]+'" " (read as utf-16-be, from byte 1)" push
+wide le0.json utf-16-le '' first
+check "  and in UTF-16, little-endian, from byte 0" 0 "" noted_hit "$WORK/le0.json:1: holds a match of 'ticket-[0-9]+'" " (read as utf-16-le, from byte 0)" text "$WORK/le0.json"
+wide be0.bin utf-16-be '' last
+check "  and big-endian, from byte 0" 0 "" noted_hit "$WORK/be0.bin:2: holds a match of 'ticket-[0-9]+'" " (read as utf-16-be, from byte 0)" text "$WORK/be0.bin"
+wide le1.dat utf-16-le x first
+check "  and little-endian, from byte 1" 0 "" noted_hit "$WORK/le1.dat:1: holds a match of 'ticket-[0-9]+'" " (read as utf-16-le, from byte 1)" text "$WORK/le1.dat"
+wide be1.xml utf-16-be x last
+check "  and big-endian, from byte 1" 0 "" noted_hit "$WORK/be1.xml:2: holds a match of 'ticket-[0-9]+'" " (read as utf-16-be, from byte 1)" text "$WORK/be1.xml"
 # the decoder follows a browser's rules: a reference with no semicolon, and
 # a named reference that XML does not have, are decoded too. the keyword
 # list gets three keywords for these cases and the next ones.
