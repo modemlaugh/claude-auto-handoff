@@ -31,12 +31,14 @@ shown only its bytes. The same holds for bytes in the few places of a
 picture that `exiftool` says nothing about: after the packed pixels of a
 PNG, in a JPEG segment with a reserved marker, in a WebP chunk that it
 skips, or in an item of a kind that it does not know inside a HEIC's
-picture data. And it holds for a file
-embedded in a text in another form than a base64 data address (a picture
-in a notebook's JSON, say): the gate refuses only that form. The maintainer or a session
-meets it when such a picture lands under a published folder (`handoff/` is
-published whole); no other party is needed. No published file is binary
-today.
+picture data. And it holds for a file embedded in a text in another form
+than a base64 data address (a picture in a notebook's JSON, say): the gate
+refuses only that form. A PDF written as plain text whose mark does not
+stand at the start of a line in the first 1024 bytes goes out as a text
+too; the scan and the reader see its characters, not what a hexadecimal
+string in it says. The maintainer or a session meets one of these when
+such a file lands under a published folder (`handoff/` is published
+whole); no other party is needed. No published file is binary today.
 
 The limit of the evidence: the places were tried on small pictures made for
 the check. How the reader answers on a picture was not tried.
