@@ -95,10 +95,8 @@ TS
 ```
 
 Both tests pass when the harm shows: the control row is marked, and the
-attachment row holds the phrase unmarked. The same two tests, with other
-names and lines that print what they saw, passed on a tree whose hooks
-module and tests are the same as this entry's commit; this copy has not
-been run. The test kit's `attached` set models the measured
+attachment row holds the phrase unmarked. Both passed on 24 December 2026
+with Claude Code 2.1.358. The test kit's `attached` set models the measured
 path of step 3; the row for another sender's delivery rests on step 4.
 
 ## The harm
