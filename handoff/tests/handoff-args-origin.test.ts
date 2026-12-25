@@ -10,10 +10,12 @@
 // that cut them changed what the skill and the transcript held, for a command
 // typed at the prompt box (Claude Code 2.1.336 and 2.1.337) and for one another
 // plugin sent (2.1.337).
+// at the end: the grant of a /handoff whose prompt comes before that start.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, PromptOrigin, RenderSurface } from 'claude-code'
-import { LONG_LIMIT, NOT_OPERATOR, arm, begin, handoffCommand, handoffPrompt, handoffTurnText, session } from './harness'
+import { LONG_LIMIT, NOT_OPERATOR, OPERATOR, arm, begin, handoffCommand, handoffPrompt, handoffTurnText, prompt, session, typed } from './harness'
+import type { Seen } from './harness'
 
 // the skill's command by both its names: from a folder in ~/.claude/skills/,
 // and installed from a marketplace.
@@ -404,5 +406,117 @@ describe('the words a /handoff passes on to the skill, by who sent it', () => {
         expect(passed).toEqual([{ name: 'handoff', args: isInteractive ? '' : AFTER_CLEAR }])
       })
     }
+  }
+})
+
+// a /handoff whose prompt enters before the mod's session.start, as another
+// plugin's can (measured live), in a session with a person at the prompt: its
+// grant goes to its turn, as a later one's does. claude's arm comes after the
+// start, which registers the tool.
+describe("the grant of a /handoff that comes before the session's start", () => {
+  // what the mod put beside each prompt that entered with `text`.
+  const beside = (seen: Seen, text: string) => seen.entered.filter(each => each.text === text).map(each => each.context)
+  const named = (result: unknown) => /The operator named the shape: (\w+)\./.exec(String(result))?.[1] ?? null
+
+  for (const off of [true, false]) {
+    test(`with auto-handoff ${off ? 'off' : 'on'}, another plugin's hands off in the shape it names, over claude's`, async ($, on) => {
+      on('session.surfaces', () => ({ value: ['terminal'] }))
+      await session($, on, {
+        off,
+        beforeStart: async () => {
+          await typed($, PLUGIN, 'compact')
+          await begin($, handoffTurnText('compact'))
+        },
+      })
+      const armed = await arm($, { shape: 'clear' })
+      expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: 'compact' })
+    })
+  }
+
+  test('with auto-handoff off, a bare one from another plugin hands off in the shape claude picks', async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    await session($, on, {
+      off: true,
+      beforeStart: async () => {
+        await typed($, PLUGIN)
+        await begin($, handoffTurnText())
+      },
+    })
+    const armed = await arm($, { shape: 'clear' })
+    expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: null })
+  })
+
+  test('one whose prompt is dropped on its way gives its grant to no later turn, and the operator is told', async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const seen = await session($, on, {
+      off: true,
+      beforeStart: async () => {
+        await handoffCommand($, PLUGIN, 'compact')
+        await handoffPrompt($, PLUGIN, 'compact', 'handoff', { text: '/handoff compact DROP' })
+      },
+    })
+    expect(seen.logs.filter(each => each.startsWith('Your /handoff compact did not reach Claude'))).toHaveLength(1)
+    await begin($, 'the work')
+    expect((await arm($)).deny).toContain('the operator did not type /handoff for this turn')
+  })
+
+  test('in a session with no person at the prompt, its prompt goes on with nothing beside it', async ($, on) => {
+    on('session.surfaces', () => ({ value: [] }))
+    const seen = await session($, on, { isInteractive: false, beforeStart: () => typed($, PLUGIN, 'compact') })
+    expect(beside(seen, '/handoff compact')).toEqual([[]])
+  })
+
+  test("any other prompt that comes before the start goes on with nothing beside it, another command's too", async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const seen = await session($, on, {
+      beforeStart: async () => {
+        await prompt($, OPERATOR, 'the work')
+        await prompt($, PLUGIN, 'the work')
+        await handoffPrompt($, PLUGIN, '', 'review')
+      },
+    })
+    expect(beside(seen, 'the work')).toEqual([[], []])
+    expect(beside(seen, '/review')).toEqual([[]])
+  })
+
+  // the start comes while the prompt's hook waits for the session's answer:
+  // the start decides, whatever the session answers.
+  for (const isInteractive of [true, false]) {
+    test(`the start of a session with ${isInteractive ? 'a person' : 'no person'} at the prompt comes while its prompt's hook waits for the session's answer: ${
+      isInteractive ? 'it hands off in the shape it names' : 'the prompt goes on with nothing beside it'
+    }`, async ($, on) => {
+      let release = () => {}
+      const gate = new Promise<void>(resolve => (release = resolve))
+      let reached = () => {}
+      const isHeld = new Promise<void>(resolve => (reached = resolve))
+      let isHolding = false
+      on('session.surfaces', async () => {
+        if (!isHolding) return { value: isInteractive ? ['terminal'] : [] }
+        reached()
+        await gate
+        return { value: isInteractive ? [] : ['terminal'] }
+      })
+      let entering: Promise<unknown> = Promise.resolve()
+      const seen = await session($, on, {
+        off: true,
+        isInteractive,
+        beforeStart: async () => {
+          await handoffCommand($, PLUGIN, 'compact')
+          isHolding = true
+          entering = handoffPrompt($, PLUGIN, 'compact')
+          await Promise.race([isHeld, entering])
+        },
+      })
+      expect(seen.entered).toEqual([])
+      release()
+      await entering
+      if (!isInteractive) {
+        expect(beside(seen, '/handoff compact')).toEqual([[]])
+        return
+      }
+      await begin($, handoffTurnText('compact'))
+      const armed = await arm($, { shape: 'clear' })
+      expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: 'compact' })
+    })
   }
 })
