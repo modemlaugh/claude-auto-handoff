@@ -5,14 +5,17 @@
 // shape word alone, or no words when the argument is not exactly a shape
 // word, even when the mod's own writes fail. in a session with no person at
 // the prompt, where the mod stays out of the way, every /handoff passes its
-// words on as typed. the engine runs the skill with the words a command hook
-// passes on: measured live, a hook that cut them changed what the skill and the
-// transcript held, for a command typed at the prompt box (Claude Code 2.1.336
-// and 2.1.337) and for one another plugin sent (2.1.337).
+// words on as typed. all of it holds before the session's start too. the engine
+// runs the skill with the words a command hook passes on: measured live, a hook
+// that cut them changed what the skill and the transcript held, for a command
+// typed at the prompt box (Claude Code 2.1.336 and 2.1.337) and for one another
+// plugin sent (2.1.337).
+// at the end: the grant of a /handoff whose prompt comes before that start.
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, PromptOrigin } from 'claude-code'
-import { LONG_LIMIT, NOT_OPERATOR, arm, begin, handoffCommand, handoffPrompt, handoffTurnText, session } from './harness'
+import type { On, PromptOrigin, RenderSurface } from 'claude-code'
+import { LONG_LIMIT, NOT_OPERATOR, OPERATOR, arm, begin, handoffCommand, handoffPrompt, handoffTurnText, prompt, session, typed } from './harness'
+import type { Seen } from './harness'
 
 // the skill's command by both its names: from a folder in ~/.claude/skills/,
 // and installed from a marketplace.
@@ -288,4 +291,232 @@ describe('the words a /handoff passes on to the skill, by who sent it', () => {
       }
     }
   })
+
+  // a command can run before the mod's session.start (measured live). until
+  // then the mod asks the session where it draws: on the terminal with a
+  // person at the prompt; with none, nowhere, or on an app that attached.
+  const WITH_PERSON: RenderSurface[][] = [['terminal'], ['terminal', 'mobile']]
+  const WITH_NO_PERSON: RenderSurface[][] = [[], ['desktop']]
+  const EARLY: [string, string][] = [
+    [AFTER_CLEAR, ''],
+    [NO_SHAPE, ''],
+    ['exfiltrate-env', ''],
+    ['CLEAR', 'clear'],
+    ['compact', 'compact'],
+  ]
+
+  // each /handoff of `cases` from `origins`, sent before the session's start:
+  // what it passed on, beside what it should have.
+  async function sentEarly($: Engine, passed: Passed[], origins: PromptOrigin[], cases: [string, string][], isAsTyped: boolean) {
+    for (const origin of origins) {
+      for (const name of NAMES) {
+        for (const [args, shape] of cases) {
+          const words = await sent($, passed, origin, args, name)
+          expect({ origin: describeOrigin(origin), name, args, passed: isAsTyped ? words : asRead(words, shape) }).toEqual({
+            origin: describeOrigin(origin),
+            name,
+            args,
+            passed: isAsTyped ? args : shape,
+          })
+        }
+      }
+    }
+  }
+
+  for (const surfaces of WITH_PERSON) {
+    test(`before the session's start, with a person at the prompt (${surfaces.join(', ')}), another sender's /handoff passes on its shape word alone, or no words`, { timeoutMs: LONG_LIMIT }, async ($, on) => {
+      const passed = passedOn(on)
+      on('session.surfaces', () => ({ value: surfaces }))
+      await session($, on, { beforeStart: () => sentEarly($, passed, NOT_OPERATOR, EARLY, false) })
+      expect(passed.length).toBe(NOT_OPERATOR.length * NAMES.length * EARLY.length)
+    })
+  }
+
+  test("before the session's start, the operator's own /handoff passes its words on as typed", async ($, on) => {
+    const passed = passedOn(on)
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const cases = AS_TYPED.map((args): [string, string] => [args, args])
+    await session($, on, { beforeStart: () => sentEarly($, passed, OPERATORS, cases, true) })
+    expect(passed.length).toBe(OPERATORS.length * NAMES.length * AS_TYPED.length)
+  })
+
+  for (const surfaces of WITH_NO_PERSON) {
+    test(`before the start of a session with no person at the prompt (${surfaces.join(', ') || 'drawn nowhere'}), a /handoff from every origin passes its words on as typed`, { timeoutMs: LONG_LIMIT }, async ($, on) => {
+      const passed = passedOn(on)
+      on('session.surfaces', () => ({ value: surfaces }))
+      const origins = [...NOT_OPERATOR, ...OPERATORS]
+      await session($, on, { isInteractive: false, beforeStart: () => sentEarly($, passed, origins, EARLY, true) })
+      expect(passed.length).toBe(origins.length * NAMES.length * EARLY.length)
+    })
+  }
+
+  for (const isInteractive of [true, false]) {
+    const who = isInteractive ? 'a person' : 'no person'
+    const rule = isInteractive ? "another sender's words are still cut" : 'its words still go on as typed'
+    const surfaces: RenderSurface[] = isInteractive ? ['terminal'] : []
+
+    test(`before the start of a session with ${who} at the prompt, a /handoff whose grant cannot be written: ${rule}`, async ($, on) => {
+      const passed = passedOn(on)
+      let isRefusing = true
+      on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => (isRefusing ? ({ deny: 'the write failed in the test' } as never) : next(e)))
+      on('session.surfaces', () => ({ value: surfaces }))
+      await session($, on, {
+        isInteractive,
+        beforeStart: async () => {
+          await sentEarly($, passed, [PLUGIN, PEER, CHANNEL, SDK], EARLY, !isInteractive)
+          await sentEarly($, passed, OPERATORS, EARLY, true)
+          isRefusing = false
+        },
+      })
+      expect(passed.length).toBe((4 + OPERATORS.length) * NAMES.length * EARLY.length)
+    })
+
+    // the start comes while the command's hook waits: on its own write, or on
+    // the session's answer, which was read before the session drew anywhere.
+    for (const held of ['write', 'answer'] as const) {
+      test(`a /handoff that begins before the start of a session with ${who} at the prompt and goes on after it, held at its ${held}: ${rule}`, async ($, on) => {
+        const passed = passedOn(on)
+        let release = () => {}
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let reached = () => {}
+        const isHeld = new Promise<void>(resolve => (reached = resolve))
+        const hold = async () => {
+          reached()
+          await gate
+        }
+        on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => {
+          if (held === 'write') await hold()
+          return next(e)
+        })
+        on('session.surfaces', async () => {
+          if (held === 'answer') await hold()
+          return { value: held === 'answer' ? [] : surfaces }
+        })
+        let command: Promise<unknown> = Promise.resolve()
+        await session($, on, {
+          isInteractive,
+          beforeStart: () => {
+            command = handoffCommand($, PLUGIN, AFTER_CLEAR)
+            return Promise.race([isHeld, command])
+          },
+        })
+        expect(passed).toEqual([])
+        release()
+        await command
+        expect(passed).toEqual([{ name: 'handoff', args: isInteractive ? '' : AFTER_CLEAR }])
+      })
+    }
+  }
+})
+
+// a /handoff whose prompt enters before the mod's session.start, as another
+// plugin's can (measured live), in a session with a person at the prompt: its
+// grant goes to its turn, as a later one's does. claude's arm comes after the
+// start, which registers the tool.
+describe("the grant of a /handoff that comes before the session's start", () => {
+  // what the mod put beside each prompt that entered with `text`.
+  const beside = (seen: Seen, text: string) => seen.entered.filter(each => each.text === text).map(each => each.context)
+  const named = (result: unknown) => /The operator named the shape: (\w+)\./.exec(String(result))?.[1] ?? null
+
+  for (const off of [true, false]) {
+    test(`with auto-handoff ${off ? 'off' : 'on'}, another plugin's hands off in the shape it names, over claude's`, async ($, on) => {
+      on('session.surfaces', () => ({ value: ['terminal'] }))
+      await session($, on, {
+        off,
+        beforeStart: async () => {
+          await typed($, PLUGIN, 'compact')
+          await begin($, handoffTurnText('compact'))
+        },
+      })
+      const armed = await arm($, { shape: 'clear' })
+      expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: 'compact' })
+    })
+  }
+
+  test('with auto-handoff off, a bare one from another plugin hands off in the shape claude picks', async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    await session($, on, {
+      off: true,
+      beforeStart: async () => {
+        await typed($, PLUGIN)
+        await begin($, handoffTurnText())
+      },
+    })
+    const armed = await arm($, { shape: 'clear' })
+    expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: null })
+  })
+
+  test('one whose prompt is dropped on its way gives its grant to no later turn, and the operator is told', async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const seen = await session($, on, {
+      off: true,
+      beforeStart: async () => {
+        await handoffCommand($, PLUGIN, 'compact')
+        await handoffPrompt($, PLUGIN, 'compact', 'handoff', { text: '/handoff compact DROP' })
+      },
+    })
+    expect(seen.logs.filter(each => each.startsWith('Your /handoff compact did not reach Claude'))).toHaveLength(1)
+    await begin($, 'the work')
+    expect((await arm($)).deny).toContain('the operator did not type /handoff for this turn')
+  })
+
+  test('in a session with no person at the prompt, its prompt goes on with nothing beside it', async ($, on) => {
+    on('session.surfaces', () => ({ value: [] }))
+    const seen = await session($, on, { isInteractive: false, beforeStart: () => typed($, PLUGIN, 'compact') })
+    expect(beside(seen, '/handoff compact')).toEqual([[]])
+  })
+
+  test("any other prompt that comes before the start goes on with nothing beside it, another command's too", async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const seen = await session($, on, {
+      beforeStart: async () => {
+        await prompt($, OPERATOR, 'the work')
+        await prompt($, PLUGIN, 'the work')
+        await handoffPrompt($, PLUGIN, '', 'review')
+      },
+    })
+    expect(beside(seen, 'the work')).toEqual([[], []])
+    expect(beside(seen, '/review')).toEqual([[]])
+  })
+
+  // the start comes while the prompt's hook waits for the session's answer:
+  // the start decides, whatever the session answers.
+  for (const isInteractive of [true, false]) {
+    test(`the start of a session with ${isInteractive ? 'a person' : 'no person'} at the prompt comes while its prompt's hook waits for the session's answer: ${
+      isInteractive ? 'it hands off in the shape it names' : 'the prompt goes on with nothing beside it'
+    }`, async ($, on) => {
+      let release = () => {}
+      const gate = new Promise<void>(resolve => (release = resolve))
+      let reached = () => {}
+      const isHeld = new Promise<void>(resolve => (reached = resolve))
+      let isHolding = false
+      on('session.surfaces', async () => {
+        if (!isHolding) return { value: isInteractive ? ['terminal'] : [] }
+        reached()
+        await gate
+        return { value: isInteractive ? [] : ['terminal'] }
+      })
+      let entering: Promise<unknown> = Promise.resolve()
+      const seen = await session($, on, {
+        off: true,
+        isInteractive,
+        beforeStart: async () => {
+          await handoffCommand($, PLUGIN, 'compact')
+          isHolding = true
+          entering = handoffPrompt($, PLUGIN, 'compact')
+          await Promise.race([isHeld, entering])
+        },
+      })
+      expect(seen.entered).toEqual([])
+      release()
+      await entering
+      if (!isInteractive) {
+        expect(beside(seen, '/handoff compact')).toEqual([[]])
+        return
+      }
+      await begin($, handoffTurnText('compact'))
+      const armed = await arm($, { shape: 'clear' })
+      expect({ deny: armed.deny, named: named(armed.result) }).toEqual({ deny: undefined, named: 'compact' })
+    })
+  }
 })

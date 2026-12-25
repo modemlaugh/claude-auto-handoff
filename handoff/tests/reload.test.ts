@@ -6,7 +6,7 @@ import { describe, expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import {
   OWN, HEADER, HOLD, NEXT, OPERATOR, PRESENTATION, SELF, IN_FLIGHT, ROOT, REPO_DOWN, offElsewhere, session, arm, attempt, begin, end, flush,
-  prompt, refuse, refusals, retries, settle, drain, acrossReload, switchLine, beside,
+  prompt, refuse, refusals, retries, settle, drain, acrossReload, switchLine, beside, handoffCommand, handoffPrompt, handoffTurnText,
 } from './harness'
 import type { Seen } from './harness'
 import { CLEARED, start, armedClear, engineClears, fallbacks } from './clear-shared'
@@ -20,6 +20,8 @@ const LATE_CLEAR = 'the /clear the mod asked for came after it compacted instead
 const WORKTREE = `${ROOT}/.claude/worktrees/feature`
 // the handoff an owed record keeps, to send its continuation with.
 const KEPT_HANDOFF = { retentionHint: 'keep the plan', continuationPrompt: NEXT, shape: 'compact', by: 'claude', turnId: 'turn-1', copy: null }
+// another plugin's $.command.run, as the engine names its origin.
+const SENDER = { kind: 'plugin', name: 'other-sender' } as const
 // what the reload says of a continuation on its way, in a record of the
 // older shape that keeps no handoff to send it with.
 const RELOADED_OWED = 'the plugin reloaded while the continuation was on its way; the next input carries it.'
@@ -481,6 +483,54 @@ describe('a reload of the mod', () => {
       expect(seen.logs).not.toContain(RELOADED_OWED)
     },
   )
+
+  // another plugin's /handoff can enter before the new module's start, and takes
+  // the continuation beside it. its hook is the new module's, held here at the
+  // grant's mark while the start runs, so it settles its claim itself.
+  for (const isEntering of [true, false]) {
+    acrossReload(
+      `a continuation still owed that a /handoff takes before the start, on its way as the start comes: ${isEntering ? 'it reaches claude once' : 'dropped, the next input carries it'}`,
+      {},
+      async ($, on, kept) => {
+        const seen = await session($, on, { kept })
+        kept.state.set('auto-handoff/owed/', { value: { text: CONTINUATION, isCompacted: true, isGiven: false, copy: null, held: KEPT_HANDOFF }, version: 3 })
+        return seen
+      },
+      async ($, on, kept) => {
+        let release = () => {}
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let reached = () => {}
+        const isHeld = new Promise<void>(resolve => (reached = resolve))
+        on('session.surfaces', () => ({ value: ['terminal'] }))
+        on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => {
+          if ((e.value as { isEntering?: boolean } | null)?.isEntering === true) {
+            reached()
+            await gate
+          }
+          return next(e)
+        })
+        const text = isEntering ? '/handoff compact' : '/handoff compact DROP'
+        let handoff: Promise<unknown> = Promise.resolve()
+        const seen = await session($, on, {
+          kept,
+          beforeStart: async () => {
+            await handoffCommand($, SENDER, 'compact')
+            handoff = handoffPrompt($, SENDER, 'compact', 'handoff', { text })
+            await Promise.race([isHeld, handoff])
+          },
+        })
+        expect(seen.entered).toEqual([])
+        release()
+        await handoff
+        if (isEntering) await end($, await begin($, handoffTurnText('compact')))
+        await seen.clock.advance(HOLD)
+        await drain(seen)
+        await prompt($, OPERATOR, TYPED)
+        expect(seen.submits).not.toContain(CONTINUATION)
+        expect(seen.entered.filter(each => each.context.join().includes(NEXT)).map(each => each.text)).toEqual([isEntering ? text : TYPED])
+      },
+    )
+  }
 
   // the same in a record of the older shape, which keeps no handoff: nothing
   // can send it, so it is shown, with one line, and the next input carries it.

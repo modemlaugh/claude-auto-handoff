@@ -426,6 +426,9 @@ let claimTurn: { id: string | null; ended: TurnReason | null; isCommitted: boole
 // inert until session.start says a person is there: at a process's start the
 // engine raises the classic SessionStart hooks first (measured live).
 let isInert = true
+// whether session.start has run, so that isInert says who is there: until it
+// has, a /handoff's hook asks the session itself (hasPerson).
+let hasStarted = false
 // what the last classic.Stop of the running main turn said, for a clear's
 // checks at the turn's end; null from a main turn's turn.start until a turn
 // end. the Stop input names no turn, so turn.start resets it, and the last
@@ -2729,15 +2732,27 @@ const grantFromCommand: Hook<'command.run'> = async ($, e, next) => {
   const word = e.args.trim().toLowerCase()
   await $.state.set(grant, SHAPES.has(word) ? { turnId: null, shape: word as HandoffShape } : { turnId: null })
   await endRun($)
-  return next(handoffOnward(e))
+  return next(await handoffOnward($, e))
+}
+
+// whether a person is at the prompt, also before session.start has run: a
+// command can run before it (measured live). until then the session itself
+// says where it draws: on `terminal` with a person at the prompt, and nowhere
+// under claude -p (both measured live in that moment, Claude Code 2.1.358).
+// any other surface is an app that attached, which an sdk session can have
+// too. the start can come while the session answers, so what decides is read
+// after the answer.
+async function hasPerson($: EngineInterface): Promise<boolean> {
+  const surfaces = hasStarted ? [] : await $.session.surfaces()
+  return hasStarted ? !isInert : surfaces.includes('terminal')
 }
 
 // what a /handoff passes on to the skill: the operator's as it came, and
-// every one where the mod stays out of the way (isInert: no person at the
-// prompt, so the sdk host's own /handoff keeps its words); another sender's
-// with its shape word alone, or no words.
-function handoffOnward(e: CommandRunInput): CommandRunInput {
-  if (isInert || OPERATOR.has(e.origin.kind)) return e
+// every one in a session with no person at the prompt, where the mod stays
+// out of the way (so the sdk host's own /handoff keeps its words); another
+// sender's with its shape word alone, or no words.
+async function handoffOnward($: EngineInterface, e: CommandRunInput): Promise<CommandRunInput> {
+  if (OPERATOR.has(e.origin.kind) || !(await hasPerson($))) return e
   const shape = e.args.trim().toLowerCase()
   return { ...e, args: SHAPES.has(shape) ? shape : '' }
 }
@@ -2748,7 +2763,7 @@ function handoffOnward(e: CommandRunInput): CommandRunInput {
 // a .catch (the engine's declarations: command.run, Registration). the engine
 // still reports the failure, naming the hook and why (the test engine's
 // report). once the hook had called next, what it passed on stands.
-const grantFailed: CatchHandler<typeof grantFromCommand> = ($, e, next) => (next.called ? next(e) : next(handoffOnward(e)))
+const grantFailed: CatchHandler<typeof grantFromCommand> = async ($, e, next) => next(next.called ? e : await handoffOnward($, e))
 
 // -- who asked: whose turn this is, and the shape the operator named --
 
@@ -4924,8 +4939,12 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     // started meanwhile. a record kept before it kept its handoff has nothing
     // to send it with: it is said, and shown, and the next input carries it.
     const { value: due, version: dueVersion } = await $.state.get(owed)
-    const isGivenBack = due?.isClaimed === true || due?.isSent === true
-    isUndelivered = due != null && (!due.isGiven || isGivenBack)
+    // a prompt that this module's own hook still holds (a /handoff's that came
+    // before this start, or any that came while it ran) settles its claim itself
+    // (owedPrompt): that one is not undone.
+    const isOnItsWay = due?.isClaimed === true || due?.isSent === true
+    const isGivenBack = isOnItsWay && claiming !== due?.text
+    isUndelivered = due != null && (!due.isGiven || isOnItsWay)
     // the continuation that went with a /goal has only its mark. its turn may
     // have started before this read: then claude has it.
     const { value: isMarked } = await $.state.get(undelivered)
@@ -5149,12 +5168,16 @@ type GrantSteps = {
   intoTurn: () => Promise<void>
 }
 
+// whether a prompt is a /handoff command's own, whoever sent it.
+function isHandoffPrompt(e: PromptIn): boolean {
+  return e.command !== undefined && (HANDOFF_COMMANDS as readonly string[]).includes(e.command.name)
+}
+
 // null for every prompt but a /handoff's own: no other prompt touches the
 // grant, so a turn that other input starts neither takes nor clears it. not
 // async: it makes no call, and each step hands back its own call's promise.
 function grantSteps($: EngineInterface, e: PromptIn, seen: GrantSeen): GrantSteps | null {
-  const isHandoff = e.command !== undefined && (HANDOFF_COMMANDS as readonly string[]).includes(e.command.name)
-  if (!isHandoff) return null
+  if (!isHandoffPrompt(e)) return null
   const { value: granted, version } = seen
   // the /handoff's own prompt, on its way to start a turn, marks the
   // grant waiting for it: the next main turn to start is that prompt's, and
@@ -5196,7 +5219,10 @@ function grantSteps($: EngineInterface, e: PromptIn, seen: GrantSeen): GrantStep
 // session's message) makes that turn go on, so the watch does not count it as
 // a turn end that failed to end.
 const admit: Hook<'prompt.submit'> = async ($, e, next) => {
-  if (isInert) return dropStaleRetry($, e, next)
+  // a /handoff that another plugin sends can enter before session.start has run
+  // (measured live): with a person at the prompt it goes on as a later one
+  // does, so that its turn takes the grant.
+  if (isInert && !(isHandoffPrompt(e) && (await hasPerson($)))) return dropStaleRetry($, e, next)
   // read together: each round trip here, ahead of next, delays the entry.
   const [found, seen, granted] = await Promise.all([reading($), owedRead($), grantRead($)])
   // the /handoff's own prompt: the grant's steps; null for any other prompt.
@@ -6375,6 +6401,7 @@ function restoreClear($: EngineInterface, crossed: ClearWait, now: number) {
 
 const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
   isInert = !e.isInteractive
+  hasStarted = true
   if (isInert) return next(e)
   const { tool } = await $.tool.register({
     name: 'handoff',
