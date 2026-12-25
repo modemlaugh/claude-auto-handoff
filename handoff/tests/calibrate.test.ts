@@ -10,6 +10,9 @@ import {
   CONTEXT, EARLIER, EDIT_CALL, SKILL_CALL, ARM_CALL, OPERATOR, ROOT, session, arm, attempt, begin, end, flush, prompt, request, settle, typed, switchLine,
   turnEnd, command, acrossReload,
 } from './harness'
+import type { Seen } from './harness'
+import type { EngineInterface } from 'claude-code'
+import { SNAPSHOT, calibrate, recovered } from '../hooks/calibration'
 import { CALIBRATION, SEEDED, SUMMARY, counts, seeded, liveRecord, handOff, liveHandoff, idleHandoff, idleRecord, stored, twenty, unfinished } from './calibrate-shared'
 import type { Rec } from './calibrate-shared'
 import { start, engineClears } from './clear-shared'
@@ -914,5 +917,200 @@ describe('the calibrated figure', () => {
     await request($, seen, next, 96_000, { write: 70_000, output: 800 })
     expect(stored(seen).records).toHaveLength(5)
     expect(stored(seen).figure).toBe(245_000)
+  })
+})
+
+// another session of the project keeps a record of its own between this
+// session's read of the calibration and its write of it, at each of the first
+// `times` writes: the record joins what the store holds then. returns the
+// version each of this session's writes asked for, undefined for a plain one.
+function otherSession(seen: Seen, times = 1): (number | undefined)[] {
+  const asked: (number | undefined)[] = []
+  seen.inStoreSet = (key, ifVersion) => {
+    if (key !== CALIBRATION) return
+    asked.push(ifVersion)
+    if (asked.length > times) return
+    const now = stored(seen) ?? { records: [], figure: null, changedAt: null }
+    seen.store.set(CALIBRATION, { ...now, records: [...now.records, theirs(asked.length)] })
+  }
+  return asked
+}
+
+// the other session's nth record: its next context has not run yet, and its
+// contexts grew fast, so it moves the figure worked out with it.
+function theirs(n: number): Rec {
+  return { ...(SEEDED[3] as Rec), at: n, growth: 69_000, floor: null, recovery: null }
+}
+
+// a plugin above the mod that refuses a versioned read of the calibration,
+// as a store whose lock cannot be had in time rejects it.
+const NO_VERSIONED_READS: Plugin = {
+  name: 'no-versioned-reads',
+  tier: 'prepend',
+  register(on) {
+    on('store.get', async (_$, e, next) => (e.key === 'calibration:/projects/demo' && e.isVersioned ? { deny: 'store locked' } : next(e)))
+  },
+}
+
+// the same for the first versioned read alone: the lock is free again after it.
+const ONE_REFUSED_READ: Plugin = {
+  name: 'one-refused-read',
+  tier: 'prepend',
+  register(on) {
+    let isRefused = false
+    on('store.get', async (_$, e, next) => {
+      if (isRefused || e.key !== 'calibration:/projects/demo' || !e.isVersioned) return next(e)
+      isRefused = true
+      return { deny: 'store locked' }
+    })
+  },
+}
+
+// a plugin above the mod that refuses every read of the calibration, while
+// its writes still land.
+const NO_READS: Plugin = {
+  name: 'no-reads',
+  tier: 'prepend',
+  register(on) {
+    on('store.get', async (_$, e, next) => (e.key === 'calibration:/projects/demo' ? { deny: 'store locked' } : next(e)))
+  },
+}
+
+// a Claude Code whose store has no versions: a read answers the bare value
+// whatever its options say, and a write takes no condition and answers
+// nothing. the test calls the calibration's own function with it.
+function olderStore(held: unknown) {
+  const writes: unknown[][] = []
+  const $ = {
+    session: { root: async () => ROOT, repo: async () => ({ root: ROOT }) },
+    store: {
+      get: async () => structuredClone(held),
+      set: async (...given: unknown[]) => {
+        writes.push(given)
+        held = structuredClone(given[1])
+      },
+    },
+  } as unknown as EngineInterface
+  return { $, writes }
+}
+
+describe('two sessions of one project at work at once', () => {
+  test('a record kept while another session writes keeps both records', async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen)
+    await handOff($, seen)
+    expect(stored(seen).records).toEqual([...SEEDED, theirs(1), { ...liveRecord(0), at: expect.any(Number), floor: null, recovery: null }])
+    // the write that missed, and the one after it, each with its version.
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
+  })
+
+  test("a project's first record is written only while nothing is stored yet", async ($, on) => {
+    const seen = await session($, on)
+    const asked = otherSession(seen)
+    await handOff($, seen)
+    expect(stored(seen).records.map(one => one.at)).toEqual([1, expect.any(Number)])
+    expect(asked).toEqual([0, expect.any(Number)])
+  })
+
+  test('the time of a change kept while another session writes keeps both changes', async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen)
+    await command($, 'context-target 300K')
+    expect(stored(seen)).toEqual({ records: [...SEEDED, theirs(1)], figure: null, changedAt: seen.clock.now() })
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
+  })
+
+  test('a floor measured while another session writes works the figure out again with its record', async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const next = await handOff($, seen)
+    const asked = otherSession(seen)
+    await request($, seen, next, 96_000, { write: 70_000, output: 800 })
+    const mine = { ...unfinished(liveRecord(0)), at: expect.any(Number) }
+    expect(stored(seen).records).toEqual([...SEEDED, mine, theirs(1)])
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
+    // the figure is the one the cost model gives for what the store now
+    // holds, and another than it gives without the other session's record.
+    const book = { models: SNAPSHOT, at: 0, source: 'snapshot' as const, tried: null, failure: null, missing: {}, carried: {} }
+    const figureOf = (records: Rec[]) => {
+      const result = calibrate(records, book, false, 1_000_000)
+      return 'kept' in result ? result.kept : null
+    }
+    const merged = stored(seen).records
+    expect(figureOf(merged)).not.toBe(figureOf(merged.filter(one => one.at !== 1)))
+    expect(stored(seen).figure).toBe(figureOf(merged))
+  })
+
+  test('a finished recovery written while another session writes keeps both', async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const next = await liveHandoff($, seen)
+    const asked = otherSession(seen)
+    await request($, seen, next, 100_000, { write: 3_000, output: 500, tools: [EDIT_CALL] })
+    expect(stored(seen).records).toEqual([...SEEDED, { ...liveRecord(0), at: expect.any(Number) }, theirs(1)])
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
+  })
+
+  test('a write that misses every time is tried five times, then written as it is', async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    // twenty writes in its way, far past the tries, so a change with no bound
+    // on them ends too.
+    const asked = otherSession(seen, 20)
+    await command($, 'context-target 300K')
+    const version = expect.any(Number)
+    expect(asked).toEqual([version, version, version, version, version, undefined])
+    // the last write wins: the sixth of the other session's records, which
+    // landed after the plain read, is written over.
+    expect(stored(seen)).toEqual({ records: [...SEEDED, ...[1, 2, 3, 4, 5].map(theirs)], figure: null, changedAt: seen.clock.now() })
+    expect(seen.logs.filter(line => line.startsWith('could not keep'))).toEqual([])
+  })
+
+  test('a versioned read refused once is a used try, and the next one keeps both records', { plugins: [ONE_REFUSED_READ] }, async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen)
+    await handOff($, seen)
+    expect(stored(seen).records).toEqual([...SEEDED, theirs(1), { ...liveRecord(0), at: expect.any(Number), floor: null, recovery: null }])
+    // no write without a version while tries were left.
+    expect(asked).toEqual([expect.any(Number), expect.any(Number)])
+  })
+
+  test('a versioned read that fails leaves a plain read and a plain write', { plugins: [NO_VERSIONED_READS] }, async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen, 0)
+    await handOff($, seen)
+    expect(stored(seen).records).toEqual([...SEEDED, { ...liveRecord(0), at: expect.any(Number), floor: null, recovery: null }])
+    expect(asked).toEqual([undefined])
+  })
+
+  test('a calibration that cannot be read is not written over', { plugins: [NO_READS] }, async ($, on) => {
+    const seen = await session($, on, { store: seeded(SEEDED) })
+    const asked = otherSession(seen, 0)
+    await handOff($, seen)
+    expect(seen.submits).toHaveLength(1)
+    expect(stored(seen).records).toEqual(SEEDED)
+    expect(asked).toEqual([])
+    expect(seen.logs.filter(line => line.startsWith("could not keep the handoff's record for auto calibration: "))).toHaveLength(1)
+  })
+
+  test('a store with no versions is written as it always was', async ($, on) => {
+    await session($, on)
+    const records = [...SEEDED, unfinished(liveRecord(500_000))]
+    const older = olderStore({ records, figure: 245_000, changedAt: 7, isPlan: false })
+    await recovered(older.$, 500_000, counts(1, 2, 3, 4))
+    const whole = { ...liveRecord(500_000), recovery: counts(1, 2, 3, 4) }
+    expect(older.writes).toEqual([[CALIBRATION, { records: [...SEEDED, whole], figure: 245_000, changedAt: 7, isPlan: false }]])
+  })
+
+  test('a store with no versions and nothing stored yet is written too', async ($, on) => {
+    await session($, on)
+    const older = olderStore(undefined)
+    await recovered(older.$, 500_000, counts(1, 2, 3, 4))
+    expect(older.writes).toEqual([[CALIBRATION, { records: [], figure: null, changedAt: null }]])
+  })
+
+  test('a stored calibration that holds a version is not taken for a versioned answer', async ($, on) => {
+    await session($, on)
+    const older = olderStore({ records: [unfinished(liveRecord(500_000))], figure: null, changedAt: null, version: 3 })
+    await recovered(older.$, 500_000, counts(1, 2, 3, 4))
+    const whole = { ...liveRecord(500_000), recovery: counts(1, 2, 3, 4) }
+    expect(older.writes).toEqual([[CALIBRATION, { records: [whole], figure: null, changedAt: null }]])
   })
 })
