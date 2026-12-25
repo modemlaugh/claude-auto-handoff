@@ -924,9 +924,9 @@ Checked by: `handoff/tests/operator-turn.test.ts`, `handoff/tests/who-asked.test
 
 #### Other senders' command words
 
-In an interactive session, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the session is not interactive, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
+In an interactive session, a `/handoff` that another sender sent (a schedule, another session, a channel, another plugin) passes on to the skill only its shape word, `clear` or `compact`, when that word is its whole argument, and no words otherwise; the operator's own `/handoff` passes on as typed. It does the same when its hook fails before passing the command on. It does so from the session's first moment: until the module's own start has run, it asks the session where it draws, and on the terminal a person is at the prompt. This keeps words that another sender wrote out of a command that the skill counts as the operator's. Where the session is not interactive, as in `claude -p` or the SDK, every `/handoff` passes on its words as sent, and a plugin there can already submit text that Claude reads as the operator's.
 
-Where: `handoff/hooks/register.ts` (grantFromCommand, handoffOnward, grantFailed)
+Where: `handoff/hooks/register.ts` (grantFromCommand, hasPerson, handoffOnward, grantFailed)
 Checked by: `handoff/tests/handoff-args-origin.test.ts`
 
 #### Window correction limits
