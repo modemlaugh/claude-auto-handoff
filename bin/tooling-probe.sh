@@ -1139,7 +1139,7 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
     return b'"'"'\0'"'"' in data@@hidden details: non UTF-8 files skip metadata'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'-u'"'"', '"'"'-ee'"'"',@@'"'"'-u'"'"', '"'"'-fast'"'"',@@hidden details: metadata is not fully extracted'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@if result.returncode != 0 and not (result.returncode == 1 and unknown):@@if False:@@hidden details: metadata tool failure is accepted'
-'bin/privacy-gate.py@@test-privacy-gate.sh@@        records = json.loads(result.stdout, object_pairs_hook=lambda pairs: pairs)@@        records = [[]]@@hidden details: invalid metadata JSON is accepted'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@        records = json.loads(answer, object_pairs_hook=lambda pairs: pairs)@@        records = [[]]@@hidden details: invalid metadata JSON is accepted'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@            found += home.scan(text.encode('"'"'utf-8'"'"', '"'"'replace'"'"'), label, path)@@            found += []@@hidden details: metadata keywords bypass the gate home'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@            if LOCAL.search(text):@@            if False:@@hidden details: metadata local paths pass'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@            if NOT_GIVEN.search(text) and@@            if False and@@hidden details: a value that exiftool names and does not give passes unread'
@@ -1164,9 +1164,9 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if NAMELESS.search(field):@@        if False:@@hidden details: a field that exiftool has no name for passes'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if name not in CHUNKS:@@        if False:@@hidden details: a PNG'"'"'s private chunk passes'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@    if kind not in KINDS:@@    if False:@@hidden details: a kind of file that can hold unread data passes'
-'bin/privacy-gate.py@@test-privacy-gate.sh@@    if not CONTROL.search(data.replace(b'"'"'\0'"'"', b'"'"''"'"')):
-        return []@@    if False:
-        return []@@hidden details: a text in another encoding is refused by its kind'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@'"'"'image/avif'"'"'}@@'"'"'image/avif'"'"', '"'"'text/plain'"'"'}@@hidden details: a file that exiftool calls text passes'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(ANSWER + 1, ANSWER + 1)@@(1 << 40, 1 << 40)@@hidden details: exiftool can answer without end'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@(DOCUMENT if binary(data) else DOCUMENT_TEXT)@@DOCUMENT@@hidden details: a text that names a PDF is refused as one'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@    if document(data):
         return [f@@    if False:
         return [f@@hidden details: a PDF is not refused as one'
@@ -1179,7 +1179,7 @@ says to write one.@@a second sentence of the carve-out (Nor is ...) frees an iss
 'bin/privacy-gate.py@@test-privacy-gate.sh@@    except FileNotFoundError:@@    except ZeroDivisionError:@@hidden details: a missing exiftool is not named with its install'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], list):@@        if False:@@hidden details: metadata JSON of another shape is accepted'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@        if any(k.endswith('"'"':Error'"'"') and not unknown for k, v in fields):@@        if False:@@hidden details: an error field is accepted'
-'bin/privacy-gate.py@@test-privacy-gate.sh@@timeout=60)@@timeout=None)@@hidden details: exiftool has no time limit'
+'bin/privacy-gate.py@@test-privacy-gate.sh@@timeout=60,@@timeout=None,@@hidden details: exiftool has no time limit'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@    identities += [n.split('"'"'.'"'"')[0] for n in identities]
 @@@@hidden details: the host name'"'"'s first label is no identity'
 'bin/privacy-gate.py@@test-privacy-gate.sh@@ if len(n) >= 4 and n.lower() not in generic]@@ if n]@@hidden details: a short or generic name is an identity'
