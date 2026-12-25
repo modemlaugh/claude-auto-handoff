@@ -5,7 +5,9 @@
 # short install, validation and unit-test check, plus shellcheck. the aggregate
 # requires every job and every shard result. a failed job opens one public
 # issue at once, naming the version and the failed step, even when another job
-# or the verdict gave no answer. a run with no answer and no failed job opens
+# or the verdict gave no answer; a failed shard leaves a mark of its own, since
+# a shard with no answer hides it in the result that github gives the twelve
+# together. a run with no answer and no failed job opens
 # no issue and saves no failure record, so the schedule tries again; the
 # eighth such run in a row for the version and commit opens one no-verdict
 # issue, and so does each later one (a run forced by hand, or one that follows
@@ -167,7 +169,8 @@ jobs:
   # digits (or 0 when no row matches), and the report job checks it again. a
   # writer that replaces this job's code holds what a check job of the run
   # holds, the run's cache and artifacts: it can set the count, and it can add
-  # to the mutation results that the verdict reads, as a check job can. it
+  # to the mutation results that the verdict reads, and to the marks of failed
+  # shards that the verdict and the report read, as a check job can. it
   # waits only for which, so that a check job with no answer does not skip it.
   # the key is unique to the run, the prefix finds the row before it.
   row:
@@ -361,6 +364,24 @@ jobs:
           path: result.json
           if-no-files-found: error
 
+      # github gives the twelve shards one combined result, and a shard that
+      # got no machine hides one that failed in it. so a failed shard leaves a
+      # mark of its own, whichever step failed: these two steps stay last. an
+      # artifact outlives a re-run of the run, so its name holds the attempt.
+      - name: Mark the failed shard
+        if: failure()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: printf '%s\n' "$SHARD" > "$RUNNER_TEMP/failed-shard"
+
+      - name: Upload the mark
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/failed-shard
+          if-no-files-found: error
+
   # always aggregate after an attempted check, even if a runner never started.
   verdict:
     needs: [which, check, macos, mutations]
@@ -394,6 +415,20 @@ jobs:
           files=(shards/mutation-*/result.json)
           python3 -I bin/mutation-summary.py --of 12 --commit "$COMMIT" "${files[@]}"
 
+      # the marks that failed shards left in this attempt. that one is there
+      # is all that counts, so none is unpacked. when the download fails, the
+      # script does not rule out a failed shard.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+          path: marks
+          merge-multiple: true
+          skip-decompress: true
+
       - name: Decide the verdict
         id: verdict
         if: always()
@@ -403,8 +438,10 @@ jobs:
           MACOS: ${{ needs.macos.result }}
           MACOS_STEP: ${{ needs.macos.outputs.step }}
           MUTATIONS: ${{ needs.mutations.result }}
+          MARKS: ${{ steps.marks.outcome }}
           SUMMARY: ${{ steps.summary.outcome }}
         run: |
+          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
           line=$(bin/ci-version-result.sh "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS" "$SUMMARY")
           echo "$line"
           echo "result=${line%% *}" >> "$GITHUB_OUTPUT"
@@ -416,16 +453,17 @@ jobs:
           RESULT: ${{ steps.verdict.outputs.result }}
         run: test "$RESULT" = success
 
-  # what the run reports and records, decided by bin/ci-version-retry.sh from
-  # the verdict, or from the check jobs' own results when the verdict job left
-  # none: a failed job reports at once, a run with no answer only on the
-  # limit. the count so far comes from the row job, and the new row is saved
-  # here, so no job but this one has to answer for a failed check to be
-  # reported. when the row job gave no count, the script says to save no row
-  # for a run with no answer, so the count goes on from the last saved row
-  # and this run is not counted. this job restores no cache entry, and its
-  # steps run on the script's decisions alone. always() lets the job run even
-  # when an upstream job failed, was cancelled or could not get a runner.
+  # what the run reports and records, decided by bin/ci-version-retry.sh
+  # from the verdict, or from the check jobs' own results and the marks of
+  # failed shards when the verdict job left none: a failed job reports at
+  # once, a run with no answer only on the limit. the count so far comes
+  # from the row job, and the new row is saved here, so no job but this one
+  # has to answer for a failed check to be reported. when the row job gave
+  # no count, the script says to save no row for a run with no answer, so
+  # the count goes on from the last saved row and this run is not counted.
+  # this job restores no cache entry, and its steps run on the script's
+  # decisions alone. always() lets the job run even when an upstream job
+  # failed, was cancelled or could not get a runner.
   report:
     needs: [which, row, check, macos, mutations, verdict]
     if: always() && needs.which.outputs.action == 'check'
@@ -444,6 +482,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # the marks that failed shards left in this attempt. a check job
+      # wrote them, and this job may write issues, so none is unpacked. they
+      # count only when the verdict job left no result.
+      - name: Look for the marks of failed shards
+        id: marks
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: failed-shard-${{ github.run_attempt }}-*
+          path: marks
+          merge-multiple: true
+          skip-decompress: true
+
       # the marker is built from this run's version and commit and the row
       # job's count, so the script checks that count as it checks a cached one.
       - name: Decide and write the row
@@ -458,9 +510,11 @@ jobs:
           MACOS: ${{ needs.macos.result }}
           MACOS_STEP: ${{ needs.macos.outputs.step }}
           MUTATIONS: ${{ needs.mutations.result }}
+          MARKS: ${{ steps.marks.outcome }}
           PRIOR: ${{ needs.row.outputs.count }}
           CI_VERSION_STEP_FILE: ${{ runner.temp }}/issue-step
         run: |
+          MUTATIONS=$(bin/ci-version-result.sh --shards "$MUTATIONS" "$MARKS" marks)
           marker="$VERSION $COMMIT $PRIOR"
           line=$(bin/ci-version-retry.sh "$VERSION" "$COMMIT" "$RESULT" "$STEP" "$NOANSWER_LIMIT" "$marker" "$CHECK" "$CHECK_STEP" "$MACOS" "$MACOS_STEP" "$MUTATIONS")
           for field in $line; do echo "$field" >> "$GITHUB_OUTPUT"; done

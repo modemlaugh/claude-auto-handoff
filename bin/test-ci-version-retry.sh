@@ -55,6 +55,26 @@ for status in cancelled skipped '' unknown; do
     done
   done
 done
+# the shards' result as the report job passes it: a mark that a failed shard
+# left counts, whatever the matrix's combined result hides. with no mark, a
+# shard with no answer is tried again; with no answer about the marks, a
+# failed shard is not ruled out, and the run is reported.
+marks=$(mktemp -d "${TMPDIR:-/tmp}/ci-version-marks.XXXXXX") || exit 1
+trap 'rm -rf "$marks"' EXIT
+: > "$marks/failed-shard-1-3.zip"
+fallback() {
+  local want=$1 shards
+  shift
+  shards=$(bash bin/ci-version-result.sh --shards "$@")
+  expect "$want" 1.2.3 abc '' no-verdict 8 '1.2.3 abc 5' success '' success '' "$shards"
+}
+for status in abandoned cancelled skipped; do
+  fallback 'report=true record=true save=true count=0' "$status" success "$marks"
+  fallback 'report=false record=false save=true count=6' "$status" success "$marks/absent"
+  fallback 'report=true record=true save=true count=0' "$status" failure "$marks/absent"
+done
+fallback 'report=true record=true save=true count=0' failure success "$marks/absent"
+fallback 'report=false record=false save=true count=6' success success "$marks/absent"
 # malformed cache fields restart the row; leading zeros are decimal.
 for value in 08 0007; do
   expect "report=true record=true save=true count=$((10#$value+1))" 1.2.3 abc '' no-verdict 8 "1.2.3 abc $value"
@@ -76,10 +96,10 @@ step_of() {
   if [ "$got" = "$want" ]; then echo "ok step $want"; else echo "FAIL step $want: $got"; fails=$((fails + 1)); fi
 }
 stepfile=$(mktemp "${TMPDIR:-/tmp}/ci-version-step.XXXXXX") || exit 1
-trap 'rm -f "$stepfile"' EXIT
+trap 'rm -rf "$marks"; rm -f "$stepfile"' EXIT
 # cache data must never execute, even in an arithmetic array subscript.
 sentinel="$stepfile.executed"
-trap 'rm -f "$stepfile" "$sentinel"' EXIT
+trap 'rm -rf "$marks"; rm -f "$stepfile" "$sentinel"' EXIT
 payload='limit[$(touch '"$sentinel"')]'
 expect 'report=false record=false save=true count=1' 1.2.3 abc '' no-verdict 8 "1.2.3 abc $payload"
 if [ -e "$sentinel" ]; then echo 'FAIL cache executed'; fails=$((fails + 1)); fi

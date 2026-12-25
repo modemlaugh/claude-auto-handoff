@@ -3,14 +3,17 @@
 # failed step of the new Claude Code version workflow. every case runs the
 # script with a stand-in gh first on a scratch PATH. the stand-in records
 # each call, one line of bracketed arguments, and answers "issue list" with
-# the titles in a file, one per line, as --jq '.[].title' prints them. the
+# the titles in a file, one per line, as --jq '.[].title' prints them: the
+# titles of the workflow's own issues, and those of other accounts' issues
+# too when the call does not ask for the app github-actions alone. the
 # script runs as "$BASH" <script>, so a /bin/bash run of this suite tests it
 # under bash 3.2 too.
 #
 # what is checked: with no open issue, one list call and one create call,
 # each with --repo set to the repository, the create with the exact title
 # and a body that names the version, the step and the run; an open issue with
-# that exact title (among others): no create; open issues whose titles only
+# that exact title (among others): no create; an open issue of another account
+# with that exact title: a create; open issues whose titles only
 # contain the version, or the title, or differ in a space: a create; a step
 # name with spaces and parentheses reaches the title and the body whole; gh
 # failing, on the list and on the create: exit non-zero and no create after a
@@ -38,7 +41,7 @@ count=0
 b=bin
 repo=example/project
 url=https://example.com/example/project/actions/runs/4242
-unset GITHUB_REPOSITORY GH_TEST_LOG GH_TEST_TITLES GH_TEST_FAIL
+unset GITHUB_REPOSITORY GH_TEST_LOG GH_TEST_TITLES GH_TEST_FAIL OTHERS
 
 pass() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
@@ -54,6 +57,10 @@ case "${1-} ${2-}" in
   "issue list")
     if [ "${GH_TEST_FAIL:-}" = list ]; then echo "gh: the list failed" >&2; exit 1; fi
     if [ -n "${GH_TEST_TITLES:-}" ]; then cat "$GH_TEST_TITLES"; fi
+    case " $* " in
+      *' --app github-actions '*) ;;
+      *) if [ -n "${GH_TEST_OTHERS:-}" ]; then printf '%s\n' "$GH_TEST_OTHERS"; fi ;;
+    esac
     exit 0
     ;;
   "issue create")
@@ -70,7 +77,8 @@ chmod +x "$WORK/fakebin/gh"
 # run <titles> <fail> <repo> <arguments...>: runs the script in a fresh
 # scratch folder. <titles> is the text the stand-in answers "issue list" with
 # ("" for none), <fail> is list or create or "", <repo> is the value of
-# GITHUB_REPOSITORY ("-" leaves it unset). sets rc, and leaves the stand-in's
+# GITHUB_REPOSITORY ("-" leaves it unset). OTHERS, when set, is the title of
+# another account's open issue. sets rc, and leaves the stand-in's
 # calls in log and the script's output in out and err.
 run() {
   local titles=$1 failing=$2 repository=$3
@@ -86,7 +94,7 @@ run() {
     unset GITHUB_REPOSITORY
     [ "$repository" = - ] || export GITHUB_REPOSITORY=$repository
     env "PATH=$WORK/fakebin:$PATH" "GH_TEST_LOG=$d/log" "GH_TEST_TITLES=$d/titles" \
-      "GH_TEST_FAIL=$failing" "$BASH" "$SCRIPT" "$@"
+      "GH_TEST_FAIL=$failing" "GH_TEST_OTHERS=${OTHERS:-}" "$BASH" "$SCRIPT" "$@"
   ) >"$d/out" 2>"$d/err"
   rc=$?
   log=$(cat "$d/log")
@@ -114,8 +122,8 @@ rc_is 'no open issue: exit 0' 0
 calls_is 'no open issue: one list call and one create call' 2
 first=$(printf '%s\n' "$log" | sed -n 1p)
 second=$(printf '%s\n' "$log" | sed -n 2p)
-want_list='CALL:[issue][list][--repo][example/project][--state][open][--search][2.1.3 in:title][--limit][100][--json][title][--jq][.[].title]'
-if [ "$first" = "$want_list" ]; then pass 'the list call: repository, open issues, the version searched in titles, 100, titles one per line'; else fail 'the list call'; printf 'want:\n%s\ngot:\n%s\n' "$want_list" "$first" | show; fi
+want_list='CALL:[issue][list][--repo][example/project][--app][github-actions][--state][open][--search][2.1.3 in:title][--limit][100][--json][title][--jq][.[].title]'
+if [ "$first" = "$want_list" ]; then pass 'the list call: repository, the workflow'"'"'s own open issues, the version searched in titles, 100, titles one per line'; else fail 'the list call'; printf 'want:\n%s\ngot:\n%s\n' "$want_list" "$first" | show; fi
 case "$second" in
   'CALL:[issue][create][--repo][example/project][--title][Claude Code 2.1.3: validate fails][--body]['*) pass 'the create call: repository and the exact title' ;;
   *) fail 'the create call: repository and the exact title'; printf '%s\n' "$second" | show ;;
@@ -138,6 +146,15 @@ calls_is 'an open issue with the title: the list call only' 1
 run "$(printf 'Another issue\n%s\nA third issue' "$title")" '' "$repo" 2.1.3 validate "$url"
 rc_is 'the title among other open issues: exit 0' 0
 calls_is 'the title among other open issues: the list call only' 1
+
+# another account's open issue with that exact title: the report is opened.
+OTHERS=$title
+run '' '' "$repo" 2.1.3 validate "$url"
+rc_is "another account's issue with the title: exit 0" 0
+calls_is "another account's issue with the title: a create" 2
+run "$title" '' "$repo" 2.1.3 validate "$url"
+calls_is "another account's issue and the workflow's own with the title: no create" 1
+unset OTHERS
 
 # open issues that only look like it: a create.
 run 'Claude Code 2.1.3: docs-check fails' '' "$repo" 2.1.3 validate "$url"
