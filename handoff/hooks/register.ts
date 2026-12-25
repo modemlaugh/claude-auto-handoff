@@ -426,6 +426,9 @@ let claimTurn: { id: string | null; ended: TurnReason | null; isCommitted: boole
 // inert until session.start says a person is there: at a process's start the
 // engine raises the classic SessionStart hooks first (measured live).
 let isInert = true
+// whether session.start has run, so that isInert says who is there: until it
+// has, a /handoff's hook asks the session itself (hasPerson).
+let hasStarted = false
 // what the last classic.Stop of the running main turn said, for a clear's
 // checks at the turn's end; null from a main turn's turn.start until a turn
 // end. the Stop input names no turn, so turn.start resets it, and the last
@@ -2730,15 +2733,27 @@ const grantFromCommand: Hook<'command.run'> = async ($, e, next) => {
   const word = e.args.trim().toLowerCase()
   await $.state.set(grant, SHAPES.has(word) ? { turnId: null, shape: word as HandoffShape } : { turnId: null })
   await endRun($)
-  return next(handoffOnward(e))
+  return next(await handoffOnward($, e))
+}
+
+// whether a person is at the prompt, also before session.start has run: a
+// command can run before it (measured live). until then the session itself
+// says where it draws: on `terminal` with a person at the prompt, and nowhere
+// under claude -p (both measured live in that moment, Claude Code 2.1.358).
+// any other surface is an app that attached, which an sdk session can have
+// too. the start can come while the session answers, so what decides is read
+// after the answer.
+async function hasPerson($: EngineInterface): Promise<boolean> {
+  const surfaces = hasStarted ? [] : await $.session.surfaces()
+  return hasStarted ? !isInert : surfaces.includes('terminal')
 }
 
 // what a /handoff passes on to the skill: the operator's as it came, and
-// every one where the mod stays out of the way (isInert: no person at the
-// prompt, so the sdk host's own /handoff keeps its words); another sender's
-// with its shape word alone, or no words.
-function handoffOnward(e: CommandRunInput): CommandRunInput {
-  if (isInert || OPERATOR.has(e.origin.kind)) return e
+// every one in a session with no person at the prompt, where the mod stays
+// out of the way (so the sdk host's own /handoff keeps its words); another
+// sender's with its shape word alone, or no words.
+async function handoffOnward($: EngineInterface, e: CommandRunInput): Promise<CommandRunInput> {
+  if (OPERATOR.has(e.origin.kind) || !(await hasPerson($))) return e
   const shape = e.args.trim().toLowerCase()
   return { ...e, args: SHAPES.has(shape) ? shape : '' }
 }
@@ -2749,7 +2764,7 @@ function handoffOnward(e: CommandRunInput): CommandRunInput {
 // a .catch (the engine's declarations: command.run, Registration). the engine
 // still reports the failure, naming the hook and why (the test engine's
 // report). once the hook had called next, what it passed on stands.
-const grantFailed: CatchHandler<typeof grantFromCommand> = ($, e, next) => (next.called ? next(e) : next(handoffOnward(e)))
+const grantFailed: CatchHandler<typeof grantFromCommand> = async ($, e, next) => next(next.called ? e : await handoffOnward($, e))
 
 // -- who asked: whose turn this is, and the shape the operator named --
 
@@ -6376,6 +6391,7 @@ function restoreClear($: EngineInterface, crossed: ClearWait, now: number) {
 
 const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
   isInert = !e.isInteractive
+  hasStarted = true
   if (isInert) return next(e)
   const { tool } = await $.tool.register({
     name: 'handoff',

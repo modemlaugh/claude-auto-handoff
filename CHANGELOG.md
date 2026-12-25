@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A `/handoff` that another sender sends (another session, a channel, a
+  schedule, another plugin) reaches Claude with only its shape word, `clear`
+  or `compact`, or with no words, from the first moment of a session on.
+  Before, one that came while the session was still starting could keep all
+  its words, and Claude could take them for yours. Your own `/handoff` keeps
+  its words as before, and under `claude -p` every `/handoff` does.
+
 ## 0.4.0 - 2026-12-24
 
 - The calibrated figure is now the size the cost model picks, with nothing

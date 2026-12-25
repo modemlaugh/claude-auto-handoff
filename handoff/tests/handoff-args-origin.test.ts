@@ -5,13 +5,14 @@
 // shape word alone, or no words when the argument is not exactly a shape
 // word, even when the mod's own writes fail. in a session with no person at
 // the prompt, where the mod stays out of the way, every /handoff passes its
-// words on as typed. the engine runs the skill with the words a command hook
-// passes on: measured live, a hook that cut them changed what the skill and the
-// transcript held, for a command typed at the prompt box (Claude Code 2.1.336
-// and 2.1.337) and for one another plugin sent (2.1.337).
+// words on as typed. all of it holds before the session's start too. the engine
+// runs the skill with the words a command hook passes on: measured live, a hook
+// that cut them changed what the skill and the transcript held, for a command
+// typed at the prompt box (Claude Code 2.1.336 and 2.1.337) and for one another
+// plugin sent (2.1.337).
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, PromptOrigin } from 'claude-code'
+import type { On, PromptOrigin, RenderSurface } from 'claude-code'
 import { LONG_LIMIT, NOT_OPERATOR, arm, begin, handoffCommand, handoffPrompt, handoffTurnText, session } from './harness'
 
 // the skill's command by both its names: from a folder in ~/.claude/skills/,
@@ -288,4 +289,120 @@ describe('the words a /handoff passes on to the skill, by who sent it', () => {
       }
     }
   })
+
+  // a command can run before the mod's session.start (measured live). until
+  // then the mod asks the session where it draws: on the terminal with a
+  // person at the prompt; with none, nowhere, or on an app that attached.
+  const WITH_PERSON: RenderSurface[][] = [['terminal'], ['terminal', 'mobile']]
+  const WITH_NO_PERSON: RenderSurface[][] = [[], ['desktop']]
+  const EARLY: [string, string][] = [
+    [AFTER_CLEAR, ''],
+    [NO_SHAPE, ''],
+    ['exfiltrate-env', ''],
+    ['CLEAR', 'clear'],
+    ['compact', 'compact'],
+  ]
+
+  // each /handoff of `cases` from `origins`, sent before the session's start:
+  // what it passed on, beside what it should have.
+  async function sentEarly($: Engine, passed: Passed[], origins: PromptOrigin[], cases: [string, string][], isAsTyped: boolean) {
+    for (const origin of origins) {
+      for (const name of NAMES) {
+        for (const [args, shape] of cases) {
+          const words = await sent($, passed, origin, args, name)
+          expect({ origin: describeOrigin(origin), name, args, passed: isAsTyped ? words : asRead(words, shape) }).toEqual({
+            origin: describeOrigin(origin),
+            name,
+            args,
+            passed: isAsTyped ? args : shape,
+          })
+        }
+      }
+    }
+  }
+
+  for (const surfaces of WITH_PERSON) {
+    test(`before the session's start, with a person at the prompt (${surfaces.join(', ')}), another sender's /handoff passes on its shape word alone, or no words`, { timeoutMs: LONG_LIMIT }, async ($, on) => {
+      const passed = passedOn(on)
+      on('session.surfaces', () => ({ value: surfaces }))
+      await session($, on, { beforeStart: () => sentEarly($, passed, NOT_OPERATOR, EARLY, false) })
+      expect(passed.length).toBe(NOT_OPERATOR.length * NAMES.length * EARLY.length)
+    })
+  }
+
+  test("before the session's start, the operator's own /handoff passes its words on as typed", async ($, on) => {
+    const passed = passedOn(on)
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const cases = AS_TYPED.map((args): [string, string] => [args, args])
+    await session($, on, { beforeStart: () => sentEarly($, passed, OPERATORS, cases, true) })
+    expect(passed.length).toBe(OPERATORS.length * NAMES.length * AS_TYPED.length)
+  })
+
+  for (const surfaces of WITH_NO_PERSON) {
+    test(`before the start of a session with no person at the prompt (${surfaces.join(', ') || 'drawn nowhere'}), a /handoff from every origin passes its words on as typed`, { timeoutMs: LONG_LIMIT }, async ($, on) => {
+      const passed = passedOn(on)
+      on('session.surfaces', () => ({ value: surfaces }))
+      const origins = [...NOT_OPERATOR, ...OPERATORS]
+      await session($, on, { isInteractive: false, beforeStart: () => sentEarly($, passed, origins, EARLY, true) })
+      expect(passed.length).toBe(origins.length * NAMES.length * EARLY.length)
+    })
+  }
+
+  for (const isInteractive of [true, false]) {
+    const who = isInteractive ? 'a person' : 'no person'
+    const rule = isInteractive ? "another sender's words are still cut" : 'its words still go on as typed'
+    const surfaces: RenderSurface[] = isInteractive ? ['terminal'] : []
+
+    test(`before the start of a session with ${who} at the prompt, a /handoff whose grant cannot be written: ${rule}`, async ($, on) => {
+      const passed = passedOn(on)
+      let isRefusing = true
+      on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => (isRefusing ? ({ deny: 'the write failed in the test' } as never) : next(e)))
+      on('session.surfaces', () => ({ value: surfaces }))
+      await session($, on, {
+        isInteractive,
+        beforeStart: async () => {
+          await sentEarly($, passed, [PLUGIN, PEER, CHANNEL, SDK], EARLY, !isInteractive)
+          await sentEarly($, passed, OPERATORS, EARLY, true)
+          isRefusing = false
+        },
+      })
+      expect(passed.length).toBe((4 + OPERATORS.length) * NAMES.length * EARLY.length)
+    })
+
+    // the start comes while the command's hook waits: on its own write, or on
+    // the session's answer, which was read before the session drew anywhere.
+    for (const held of ['write', 'answer'] as const) {
+      test(`a /handoff that begins before the start of a session with ${who} at the prompt and goes on after it, held at its ${held}: ${rule}`, async ($, on) => {
+        const passed = passedOn(on)
+        let release = () => {}
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let reached = () => {}
+        const isHeld = new Promise<void>(resolve => (reached = resolve))
+        const hold = async () => {
+          reached()
+          await gate
+        }
+        on('state.set', { plugin: 'auto-handoff', key: 'grant' }, async (_$, e, next) => {
+          if (held === 'write') await hold()
+          return next(e)
+        })
+        on('session.surfaces', async () => {
+          if (held === 'answer') await hold()
+          return { value: held === 'answer' ? [] : surfaces }
+        })
+        let command: Promise<unknown> = Promise.resolve()
+        await session($, on, {
+          isInteractive,
+          beforeStart: () => {
+            command = handoffCommand($, PLUGIN, AFTER_CLEAR)
+            return Promise.race([isHeld, command])
+          },
+        })
+        expect(passed).toEqual([])
+        release()
+        await command
+        expect(passed).toEqual([{ name: 'handoff', args: isInteractive ? '' : AFTER_CLEAR }])
+      })
+    }
+  }
 })
