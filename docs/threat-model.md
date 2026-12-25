@@ -489,9 +489,12 @@ everyday checks on Linux except shellcheck, twelve Linux mutation shards,
 and a short macOS install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. The aggregate requires every job
 and complete shard coverage; a failed job names its step ahead of cancelled,
-skipped or absent results, which otherwise give `no-verdict`. Twelve complete
-shards are required, so a mutation shard that left no result counts as a failed
-`mutation-gate`, not as `no-verdict`. A failure record is saved only after the issue report succeeds,
+skipped or absent results, which otherwise give `no-verdict`, a mutation
+shard's among them. A shard that got no machine hides a failed one in the one
+result that GitHub gives the twelve, so a failed shard leaves a mark of its
+own, an artifact; when the marks cannot be downloaded, the shards count as
+failed unless all passed. Shards that all passed but do not cover the whole
+list count as a failed `mutation-gate`. A failure record is saved only after the issue report succeeds,
 so the schedule skips a reported failure on the same commit, but retries a
 failed report. A run whose version lookup fails opens one issue, for the
 step `version lookup`, and saves no record. Pull requests, npm's version list and the pricing page
@@ -1157,8 +1160,11 @@ that replaces the `row` job's code holds what a check job of the run holds:
 a token that only reads, and the run's cache and artifacts. It can hand the
 `report` job a count, which that job checks again as above, and it can add
 to the artifacts that the `verdict` job reads as the mutation shards'
-results, which can make a run fail; a check job of the run can do both
-already. When the `row` job gives no count, a run with no answer saves no
+results, and to the marks of failed shards that the `verdict` and `report`
+jobs look for, which can make a run fail; a check job of the run can do both
+already. Neither job unpacks a mark: that one is there is all that counts, so
+the `report` job, which may write issues, saves the archives as they are, in
+a folder of their own. When the `row` job gives no count, a run with no answer saves no
 row, so the next run goes on from the last saved row and this run is not
 counted; a verdict still saves its reset, and a failed check job still
 reports at once. Job outputs reach
@@ -1176,7 +1182,7 @@ on runners with no login and no API key.
 This keeps a stranger's code away from secrets and from paid live checks.
 
 Where: `.github/workflows/checks.yml` (on, permissions, each checkout), `.github/workflows/new-claude-code.yml` (on, permissions, row, report, report-lookup, prices); `bin/ci-checks.sh` (its steps); `bin/mutation-shard.sh`; `bin/tooling-probe.sh`
-Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry, that the `row` job names no permissions of its own, passes on only its count and waits only for the `which` job, that the `report` job opens the issue and saves the row on the retry script's decision alone, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
+Checked by: `bin/test-ci-version-workflow.sh` checks that no job of `new-claude-code.yml` that may write issues unpacks a cache entry or an artifact, that the `row` job names no permissions of its own, passes on only its count and waits only for the `which` job, that the `report` job opens the issue and saves the row on the retry script's decision alone, and that the workflow's token only reads the contents; no suite reads the workflows' events or secrets, or `checks.yml`'s permissions: a change to them is read in review (Candidate review)
 
 #### Release branch source
 

@@ -13,7 +13,9 @@
 # no-verdict) counts; its eighth in a row (the limit) reports and records.
 # when the verdict job left no result and the job results come too, the
 # result is read from them with no mutation summary: a failed job is a real
-# failure that reports at once, and anything else is no answer.
+# failure that reports at once, and anything else is no answer. the mutations
+# result is the one that ci-version-result.sh --shards settled from the marks
+# of failed shards.
 # a marker with this run's version and commit and no count means the row job
 # gave no answer; a run with no answer then saves no row, so the next run goes
 # on from the last saved row, and this run is not counted.

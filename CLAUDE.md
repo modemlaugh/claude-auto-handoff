@@ -78,7 +78,9 @@ macOS runs a short install, validation and unit-test check, plus the same
 Homebrew shellcheck as pull request CI. An aggregate requires every job and
 complete mutation coverage. Failed jobs open one issue per version and
 failed step, ahead of missing answers, and a failed job reports at once even
-when the verdict or a later job gives no answer. Runs with no answer and no
+when the verdict or a later job gives no answer. A failed shard leaves a mark
+of its own, since a shard that got no machine hides it in GitHub's one result
+for the twelve. Runs with no answer and no
 failed job retry on the schedule; the eighth such run in a row opens a
 `no-verdict` issue, and so does each later one (a run forced by hand, or one
 that follows an eighth whose report failed). The count is scoped to version
