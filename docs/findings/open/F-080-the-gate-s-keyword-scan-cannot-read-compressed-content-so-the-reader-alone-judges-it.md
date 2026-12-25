@@ -19,18 +19,19 @@ The reproduction is held back until this risk has been scored.
 The gate's keyword scan (`Home.scan` in `bin/privacy-gate.py`) reads each
 file as UTF-8, and also as UTF-16 when it holds a NUL byte, and the judging
 reader is given git's patch as text. Neither reads what is compressed. So
-the push check asks `exiftool` for the hidden details of a binary file,
-refuses what `exiftool` names and does not give, and refuses every kind of
-binary file but a JPEG, a PNG, a WebP, a HEIC and an AVIF picture: an
-archive or a PDF, which can hold a whole document, does not go out. (Text
-in another encoding goes out: the scan and the reader read it.)
+the push check asks `exiftool` for the hidden details of a picture,
+refuses what `exiftool` names and does not give, and refuses every file
+that is neither UTF-8 text nor a JPEG, a PNG, a WebP, a HEIC or an AVIF
+picture: an archive or a PDF, which can hold a whole document, does not go
+out, and neither does a text in another encoding.
 
 What is left is the picture itself. A screenshot that shows a private
 project's name, a path or a message passes the scan, and the reader is
 shown only its bytes. The same holds for bytes in the few places of a
 picture that `exiftool` says nothing about: after the packed pixels of a
-PNG, in a JPEG segment with a reserved marker, or in an item of a kind that
-it does not know inside a HEIC's picture data. And it holds for a file
+PNG, in a JPEG segment with a reserved marker, in a WebP chunk that it
+skips, or in an item of a kind that it does not know inside a HEIC's
+picture data. And it holds for a file
 embedded in a text in another form than a base64 data address (a picture
 in a notebook's JSON, say): the gate refuses only that form. The maintainer or a session
 meets it when such a picture lands under a published folder (`handoff/` is

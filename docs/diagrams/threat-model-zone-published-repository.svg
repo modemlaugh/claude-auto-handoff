@@ -6,7 +6,7 @@
 <!-- Title: zone Pages: 1 -->
 <!-- source sha256 eef955f5e7ead26ee5e6ca03fcfc0e729a04939c63b4aa1a274bd96a7fe468ca -->
 <!-- generator sha256 0fffa8316b4da24292f8cefc74815a8476322de7de1099b465a02de3327132d9 -->
-<!-- lists sha256 60e92c1054c78fa8b5f7960eb06e6083276ab1ff610ac59b824ca801ff57b00e -->
+<!-- lists sha256 da110d5fadec31dd182d98b412285d8ec47039db21438ed1e583f6e1a23f3095 -->
 <!-- figures crossings=0 nearest-places=243.7 steepest-bend=1.60 -->
 <svg width="2268pt" height="1251pt"
  viewBox="0.00 0.00 2268.00 1251.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
@@ -148,8 +148,8 @@
 <polygon fill="none" stroke="#555555" points="953.28,-705.5 953.28,-765.5 1294.28,-765.5 1294.28,-705.5 953.28,-705.5"/>
 <text xml:space="preserve" text-anchor="start" x="959.28" y="-750.5" font-family="Helvetica,sans-Serif" font-size="11.00">The keyword scan matches each line as spelled and with its</text>
 <text xml:space="preserve" text-anchor="start" x="959.28" y="-738.5" font-family="Helvetica,sans-Serif" font-size="11.00">character references decoded, so a name split across a line</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-726.5" font-family="Helvetica,sans-Serif" font-size="11.00">break, joined by a no&#45;break space or two spaces, or written in</text>
-<text xml:space="preserve" text-anchor="start" x="959.28" y="-714.5" font-family="Helvetica,sans-Serif" font-size="11.00">UTF&#45;32, a JSON escape or percent&#45;encoding passes it.</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-726.5" font-family="Helvetica,sans-Serif" font-size="11.00">break, joined by a no&#45;break space or two spaces, or written as</text>
+<text xml:space="preserve" text-anchor="start" x="959.28" y="-714.5" font-family="Helvetica,sans-Serif" font-size="11.00">a JSON escape or in percent&#45;encoding passes it.</text>
 <polygon fill="none" stroke="#555555" points="912.78,-645.5 912.78,-705.5 953.28,-705.5 953.28,-645.5 912.78,-645.5"/>
 <text xml:space="preserve" text-anchor="start" x="918.78" y="-690.05" font-family="Helvetica,sans-Serif" font-weight="bold" font-size="11.00">F&#45;080</text>
 <polygon fill="none" stroke="#555555" points="953.28,-645.5 953.28,-705.5 1294.28,-705.5 1294.28,-645.5 953.28,-645.5"/>
