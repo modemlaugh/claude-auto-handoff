@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Two sessions of one project at work at once no longer undo each other's
+  changes to its calibration. When both changed it within the same moment,
+  the later write could lose a handoff's record, or put a finished recovery
+  back to its first request. On a Claude Code whose plugin store has no
+  versions, the calibration is written as before.
+- A calibration that cannot be read for a moment is no longer written over.
+  The next change to it started from an empty one, so every record of the
+  project's handoffs was lost. Now that change is left out, and the
+  transcript says so, though not every time.
+
 ## 0.4.0 - 2026-12-24
 
 - The calibrated figure is now the size the cost model picks, with nothing
@@ -12,15 +24,6 @@
   use it. `/auto-handoff metrics` still says how far past the figure
   Claude's own handoffs landed, as a fact that does not move it, and its
   table no longer has a "figure" column.
-- Two sessions of one project at work at once no longer undo each other's
-  changes to its calibration. When both changed it within the same moment,
-  the later write could lose a handoff's record, or put a finished recovery
-  back to its first request. On a Claude Code whose plugin store has no
-  versions, the calibration is written as before.
-- A calibration that cannot be read for a moment is no longer written over.
-  The next change to it started from an empty one, so every record of the
-  project's handoffs was lost. Now that change is left out, and the
-  transcript says so, though not every time.
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
   starts the first turn after a handoff. That turn ran without it, on the
