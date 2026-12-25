@@ -17,6 +17,10 @@
   Before, one that came while the session was still starting could keep all
   its words, and Claude could take them for yours. Your own `/handoff` keeps
   its words as before, and under `claude -p` every `/handoff` does.
+- A `/handoff` that another plugin sends while the session is still starting
+  now counts as asked for, as a later one does. Before, it was refused with
+  auto-handoff off, and with it on, Claude's shape could win over the one the
+  command named.
 
 ## 0.4.0 - 2026-12-24
 

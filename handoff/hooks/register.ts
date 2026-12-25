@@ -4939,8 +4939,12 @@ async function owedMoment($: EngineInterface, moment: OwedMoment): Promise<void>
     // started meanwhile. a record kept before it kept its handoff has nothing
     // to send it with: it is said, and shown, and the next input carries it.
     const { value: due, version: dueVersion } = await $.state.get(owed)
-    const isGivenBack = due?.isClaimed === true || due?.isSent === true
-    isUndelivered = due != null && (!due.isGiven || isGivenBack)
+    // a /handoff's prompt that came before this start (admit) is on its way
+    // through this module's own hook, which settles its claim (owedPrompt): that
+    // one is not undone.
+    const isOnItsWay = due?.isClaimed === true || due?.isSent === true
+    const isGivenBack = isOnItsWay && claiming !== due?.text
+    isUndelivered = due != null && (!due.isGiven || isOnItsWay)
     // the continuation that went with a /goal has only its mark. its turn may
     // have started before this read: then claude has it.
     const { value: isMarked } = await $.state.get(undelivered)
@@ -5164,12 +5168,16 @@ type GrantSteps = {
   intoTurn: () => Promise<void>
 }
 
+// whether a prompt is a /handoff command's own, whoever sent it.
+function isHandoffPrompt(e: PromptIn): boolean {
+  return e.command !== undefined && (HANDOFF_COMMANDS as readonly string[]).includes(e.command.name)
+}
+
 // null for every prompt but a /handoff's own: no other prompt touches the
 // grant, so a turn that other input starts neither takes nor clears it. not
 // async: it makes no call, and each step hands back its own call's promise.
 function grantSteps($: EngineInterface, e: PromptIn, seen: GrantSeen): GrantSteps | null {
-  const isHandoff = e.command !== undefined && (HANDOFF_COMMANDS as readonly string[]).includes(e.command.name)
-  if (!isHandoff) return null
+  if (!isHandoffPrompt(e)) return null
   const { value: granted, version } = seen
   // the /handoff's own prompt, on its way to start a turn, marks the
   // grant waiting for it: the next main turn to start is that prompt's, and
@@ -5211,7 +5219,10 @@ function grantSteps($: EngineInterface, e: PromptIn, seen: GrantSeen): GrantStep
 // session's message) makes that turn go on, so the watch does not count it as
 // a turn end that failed to end.
 const admit: Hook<'prompt.submit'> = async ($, e, next) => {
-  if (isInert) return dropStaleRetry($, e, next)
+  // a /handoff that another plugin sends can enter before session.start has run
+  // (measured live): with a person at the prompt it goes on as a later one
+  // does, so that its turn takes the grant.
+  if (isInert && !(isHandoffPrompt(e) && (await hasPerson($)))) return dropStaleRetry($, e, next)
   // read together: each round trip here, ahead of next, delays the entry.
   const [found, seen, granted] = await Promise.all([reading($), owedRead($), grantRead($)])
   // the /handoff's own prompt: the grant's steps; null for any other prompt.
