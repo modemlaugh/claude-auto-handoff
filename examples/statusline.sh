@@ -7,8 +7,8 @@
 # Use it whole (set it as the status line command), or copy the block
 # between the two "auto-handoff" marker lines into a status line script you
 # already have. The block needs the JSON in $input and sets $dot and $size.
-# Both stay empty when a file cannot be read, so a missing dot never claims
-# a state.
+# Both stay empty when the context file cannot be read, and $dot alone when
+# the setting file cannot, so a missing dot never claims a state.
 
 input=$(cat)
 

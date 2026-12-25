@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Two sessions of one project at work at once no longer undo each other's
+  changes to its calibration. When both changed it within the same moment,
+  the later write could lose a handoff's record, or put a finished recovery
+  back to its first request. On a Claude Code whose plugin store has no
+  versions, the calibration is written as before.
+- A calibration that cannot be read for a moment is no longer written over.
+  The next change to it started from an empty one, so every record of the
+  project's handoffs was lost. Now that change is left out, and the
+  transcript says so, though not every time.
+
+## 0.4.0 - 2026-12-24
+
 - The calibrated figure is now the size the cost model picks, with nothing
   taken off it. The plugin used to subtract how far past the figure
   handoffs landed, so that they would land on that size. But a lower figure
@@ -12,15 +24,6 @@
   use it. `/auto-handoff metrics` still says how far past the figure
   Claude's own handoffs landed, as a fact that does not move it, and its
   table no longer has a "figure" column.
-- Two sessions of one project at work at once no longer undo each other's
-  changes to its calibration. When both changed it within the same moment,
-  the later write could lose a handoff's record, or put a finished recovery
-  back to its first request. On a Claude Code whose plugin store has no
-  versions, the calibration is written as before.
-- A calibration that cannot be read for a moment is no longer written over.
-  The next change to it started from an empty one, so every record of the
-  project's handoffs was lost. Now that change is left out, and the
-  transcript says so, though not every time.
 - The continuation no longer comes late when a background task's notice, or
   a message from another session, a channel, a schedule or another plugin,
   starts the first turn after a handoff. That turn ran without it, on the
@@ -39,22 +42,27 @@
   such input started with the continuation ends in an API error or a safety
   refusal, the plugin sends it once on its own, so that a session with nobody
   at the keyboard does not stop there.
-- Claude Code no longer compacts a session before Claude can hand off. It
-  compacts by itself at the auto-compact window, which can be 400K tokens on
-  a model with a 1M window: under the ceiling, with no retention hint and no
-  continuation prompt. Where auto-handoff is on, the plugin now sets that
-  size to the model's full window with Claude Code's own `/autocompact`, and
-  says why in the transcript. It raises a smaller size that you set, too, and
+- The plugin keeps Claude Code from compacting a session before Claude can
+  hand off, where it can. Claude Code compacts by itself at the auto-compact
+  window, which can be 400K tokens on a model with a 1M window: under the
+  ceiling, with no retention hint and no continuation prompt. Where
+  auto-handoff is on, the plugin now sets that size to the model's full window
+  with Claude Code's own `/autocompact`, and says why in the transcript. It
+  raises a smaller size that you set, too, and
   Claude Code saves the size in your user settings, for every project. To
   keep a smaller one, turn auto-handoff off, then set it with `/autocompact`.
-  Where a smaller size holds all the same, the context gauge, the figures in
-  the system prompt, the notes at 65% and 70% and `/auto-handoff status`
-  count against it.
+  Where a smaller size holds all the same (an environment variable sets it,
+  say), the context gauge, the figures in the system prompt, the notes at 65%
+  and 70% and `/auto-handoff status` count against it. The command waits until
+  the session is idle, so a long turn that is under way when the size gets
+  smaller can still be compacted.
 - Installs follow the `stable` branch. The plugin list fetches the plugin
   from `stable`, which moves only at a release, so work merged to `main`
-  reaches you at the next release. An install made before this change
-  keeps following `main` until you install it once more: uninstall it,
-  then install it again (its settings are kept).
+  reaches you at the next release. An install from the plugin marketplace
+  made before this change keeps following `main` until you install it once
+  more: uninstall it, then install it again (its settings are kept). For a
+  link install, follow INSTALL.md's "Move from a link install", which
+  carries its settings over.
 - Only your own input counts as yours. The handoff skill says who you
   are (the person at the session: what you type, send from a remote
   control client, or ping from Slack), and every list of sources whose
@@ -80,7 +88,7 @@
   while a session sits idle. The README's steps now give the `statusLine`
   setting `"refreshInterval": 5`, since Claude Code does not run the command
   again when the switch flips. A status line set up before needs that field
-  added; the example script is unchanged.
+  added; what the example script runs is unchanged.
 - The handoff skill has Claude say, in the continuation prompt, which
   commands it hands over without having run them in that form, so that the
   next context checks one before it relies on it.
@@ -96,12 +104,28 @@
   (no tracker writes or commits) for a handoff of its own that would be
   refused. In the turn of your own `/handoff`, the notes and the context
   tool send Claude to hand off as before, unless a deny rule is set.
+- Input or an `/auto-handoff` command of yours that comes while a handoff's
+  clear waits to run now sets the small-handoff count back for good: the
+  clear used to bring the old count back.
 - With auto-handoff off and a deny rule for the handoff tool set, the
   system-prompt line and the notes at 65% and 70% no longer have Claude
   tell you that you can type `/handoff`, which the rule refuses too, and
   the context tool no longer calls a clean seam a good time to hand off:
   each says that the rule stops every handoff, yours too. With no such
-  rule, or under an ask rule, they are as before.
+  rule, or under an ask rule, they are as before. Under a deny rule, the
+  answers to `/auto-handoff status`, `/auto-handoff off` and
+  `/auto-handoff default`, the word that a `/handoff` of yours did not go
+  through, and the message that a handoff of Claude's was cancelled say so
+  too.
+- Claude is no longer told that its handoff was cancelled when a newer one
+  was armed, or the session ended, while the plugin prepared that message;
+  the transcript says that it was not sent.
+- When a turn goes on after Claude armed a handoff, the transcript's line
+  and the note for Claude no longer blame a change in Claude Code where
+  there is none. They now say when a live `/goal`'s own check came through
+  because its condition has a form that the plugin does not set aside (a
+  line break, or brackets that do not pair or stand two deep), and when the
+  plugin could not tell the goal's state from the transcript.
 - The handoff skill and the tool's `shape` field say that a shape you name
   with `/handoff clear` or `/handoff compact` is used whatever Claude
   passes, and that a shape you name in words reaches the plugin only if
@@ -120,7 +144,7 @@
   with the command, where Claude could take them as yours. Your own
   `/handoff` passes on its words as you typed them. Under `claude -p`,
   where the plugin stays out of the way, a `/handoff` keeps every word.
-- Where the plugin cannot run (`claude -p`), the handoff skill's printed
+- Where the plugin hands nothing off (`claude -p`), the handoff skill's printed
   prompts are safer to paste. The continuation prompt comes in one code
   block behind a lead line that calls it Claude's note, not your
   instruction, between `<continuation>` tags, and you paste the whole
@@ -167,6 +191,17 @@
   and a compaction does not. The handoff skill tells Claude to
   choose compact while a job that it started of such a plugin runs,
   a detached one included, which this plugin cannot see.
+- A handoff's clear no longer takes away what comes in the last moment
+  before it. When input, a new turn or a `/goal` command with words after
+  it comes while the plugin checks whether it can clear, or while its
+  `/clear` waits to run, the plugin compacts instead: the clear would have
+  wiped that turn, or set again a goal that had just changed.
+- A handoff armed in the running turn is no longer dropped as an old one
+  when an earlier turn's end is reported late. It crosses at the end of its
+  own turn.
+- What the plugin holds to tell Claude, such as the word to try a failed
+  handoff again, goes with a tool call of Claude's own. Another plugin's
+  tool call could take it before, so Claude never read it.
 - INSTALL.md installs the plugin only from the plugin marketplace. A new
   section, "Move from a link install", moves a link install to the
   marketplace install with a script the operator runs while no session
@@ -189,13 +224,14 @@
 - The calibrated context target no longer counts a half-recorded recovery as
   a small one. A handoff's record takes the next context's catching up (its
   recovery) in two steps: the first request at once, and the whole at the
-  first edit. A session that ended in between, or a context that never
-  edited, left the first request alone, and the newest record is as a rule
-  in that state when the figure is worked out. A record now says whether its
-  recovery is whole, and the handoff cost is taken from the whole ones, or
-  from the unfinished ones only for compactions or clears that have none, so
-  as a rule the figure comes out higher. `/auto-handoff metrics` says how many
-  it left out. Records kept before this change count as whole, as they did.
+  first edit or commit. A session that ended in between, or a context that
+  did neither, left the first request alone, and the newest record is as a
+  rule in that state when the figure is worked out. A record now says
+  whether its recovery is whole, and the handoff cost is taken from the whole
+  ones, or from the unfinished ones only for compactions or clears that have
+  none, so as a rule the figure comes out higher. `/auto-handoff metrics`
+  says how many it left out. Records kept before this change count as whole,
+  as they did.
 - On an API key or a cloud provider, the calibration prices a cache write at
   the 5-minute rate, which Claude Code asks for there, not at the 1-hour
   rate, so the figure comes out somewhat lower. A subscription is priced as
