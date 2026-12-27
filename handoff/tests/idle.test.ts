@@ -34,7 +34,7 @@ const ASK_QUEUE: Plugin = {
   register(on) {
     const held: (() => void)[] = []
     on('prompt.submit', async (_$, e, next) => {
-      const isAsk = e.text.startsWith('auto-handoff: this session has been idle long enough that Claude Code was about to compact it')
+      const isAsk = e.text.startsWith('auto-handoff: this session has been idle long enough that its prompt cache is about to expire')
       if (e.origin.kind === 'plugin' && e.origin.name === 'auto-handoff' && isAsk) {
         await new Promise<void>(resolve => held.push(resolve))
       }
@@ -570,8 +570,8 @@ describe('/auto-handoff idle', () => {
     expect((await command($, 'idle')).text).toBe(IDLE_OFF)
     expect((await command($, 'status')).text).toBe(`${ON} ${IDLE_OFF} ${AUTO_TARGET}`)
     expect((await command($, 'idle on')).text).toBe(
-      'Idle handoff is now ON for this project: when Claude Code is about to compact this session while you are away, ' +
-        'Claude hands off instead, so the summary keeps what Claude chooses.',
+      'Idle handoff is now ON for this project: when this session sits idle for almost an hour, Claude hands off before its ' +
+        "prompt cache expires, so the summary keeps what Claude chooses (until 99% of your plan's usage is used).",
     )
     expect(saved(seen)).toEqual({ enabled: true })
   })
