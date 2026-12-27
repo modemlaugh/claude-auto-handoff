@@ -966,7 +966,9 @@ const IDLE_ASK =
 // the skip's reason, which the operator sees as a notice.
 const IDLE_SKIP = 'auto-handoff: Claude hands off in place of this idle compaction, with a retention hint of its own.'
 // claude's own handoff in the turn of a request that came too late (staleAsk).
-const IDLE_STALE = 'This request is out of date: the session has been used since it was sent. There is nothing to do: end your turn now.'
+const IDLE_STALE =
+  'This request is out of date: the session has been used since it was sent. Do not hand off in this turn. If other ' +
+  'input has come into it, go on with that input; if none has, there is nothing to do: end your turn now.'
 // what the arm in the asked turn says.
 const IDLE_ARMED =
   "This idle handoff compacts. Your continuation prompt goes with the next input: the operator's, or other input that " +

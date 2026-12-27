@@ -146,7 +146,9 @@ const ASK_CONTEXT = ruled('ask-context', on => {
 })
 
 // claude's own handoff in a turn that a request out of date started.
-const STALE = 'This request is out of date: the session has been used since it was sent. There is nothing to do: end your turn now.'
+const STALE =
+  'This request is out of date: the session has been used since it was sent. Do not hand off in this turn. If other ' +
+  'input has come into it, go on with that input; if none has, there is nothing to do: end your turn now.'
 
 describe("the idle handoff on the mod's own timer", () => {
   test('near the usage limit, with no idle compaction from Claude Code, claude is asked once, four minutes before the cache expires', async ($, on) => {
@@ -559,6 +561,16 @@ describe('a request of the timer that other input came ahead of', () => {
     expect(seen.compacts).toEqual([])
     expect(seen.ran).toEqual([])
     expect(seen.submits).toHaveLength(1)
+  })
+
+  test("where the operator's prompt joined its turn, the refusal has claude go on with that prompt", async ($, on) => {
+    const { seen, ask } = await overtaken($, on)
+    const turnId = await begin($, ask)
+    await prompt($, OPERATOR, 'now the other module', turnId)
+    expect((await arm($)).deny).toContain('If other input has come into it, go on with that input;')
+    await end($, turnId)
+    await flush($)
+    expect(seen.compacts).toEqual([])
   })
 
   test('the next turn can hand off, and the next idle stretch is asked again', async ($, on) => {
