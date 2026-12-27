@@ -501,8 +501,34 @@ and the next idle compaction asks again.
 Claude Code runs no idle compaction unless the account's usage-limit status
 is `allowed`, and the status leaves `allowed` once the 7-day window passes
 its warning threshold (75% when this was seen, on Claude Code 2.1.302). No hook sees a
-compaction that never starts, so the session then stays as it is, at its
-full size, until the status is `allowed` again.
+compaction that never starts, and the next input would then write the whole
+conversation to the cache again, at the time when usage is scarcest. So the
+module has a timer of its own. At each main turn's end, and after a reload,
+it reads when the prompt cache expires (`$.session.usage()`'s
+`promptCache`) and sets the timer four minutes before that: after Claude
+Code's own idle compaction, which comes six minutes before the expiry, and
+early enough for the request's turn to start on the warm cache. When the
+timer fires, the module reads the cache again. If something read it since, the
+timer is set anew; with less than a minute left (the machine slept, and the
+timer came late), nothing is asked. Otherwise it makes the same request,
+once per idle stretch, under the same switches, with no turn running and no
+prompt on its way. Where Claude Code's compaction came first, the stretch
+has had its request, and the timer adds none.
+
+The timer keeps to Claude Code's own conditions: the one-hour cache, a context of at least 200K tokens (or
+`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, never under 100K), and Claude Code's
+compaction not turned off (`idleCompaction` or `autoCompactEnabled` false, or
+`DISABLE_COMPACT` or `DISABLE_AUTO_COMPACT` set). No plugin can read why
+Claude Code's compaction stayed away, so the timer asks where the reason was
+another one than the limit, too. One such reason is that the operator was
+just at the keyboard (read from Claude Code 2.1.303's code): a draft in the
+prompt box does not stop the timer's request. A permission rule that denies
+the handoff tool does. It asks until a usage window of the plan
+reaches 99%, as the last response reported it: the request's turn and the
+compaction need some of what is left. A window whose reset time has passed
+does not count. With no plan window to read (an API key, a cloud provider),
+no such limit stops Claude Code's own idle compaction, and the timer asks
+nothing.
 
 ## Who asked
 

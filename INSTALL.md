@@ -239,8 +239,8 @@ Tell the operator, in a few lines:
 - After 3 of its own handoffs that each freed little room, with no input
   from the operator since the first of them, Claude stops handing off until
   the operator sends something, a `/handoff` arrives, or a `/clear` other
-  than a handoff's runs. The handoff that takes the place of Claude Code's
-  idle compaction is the exception.
+  than a handoff's runs. The handoff of a session left idle (an idle
+  handoff) is the exception.
 - Claude Code compacts a session by itself at the auto-compact window, a
   size that can be far below the model's window. Where auto-handoff is on,
   the plugin raises it to the model's full window with Claude Code's own

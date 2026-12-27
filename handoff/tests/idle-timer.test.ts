@@ -5,7 +5,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, SessionPromptCache } from 'claude-code'
 import type { Options, Seen } from './harness'
-import { HOME, OPERATOR, OWN, SESSION_ID, START, acrossReload, arm, begin, command, drain, end, flush, prompt, session, settle } from './harness'
+import { EARLIER, HOME, OPERATOR, OWN, SESSION_ID, START, acrossReload, arm, begin, command, drain, end, flush, prompt, session, settle } from './harness'
 import { IDLE_AFTER, asks, idleCompact } from './idle-shared'
 
 const MINUTE = 60_000
@@ -123,6 +123,13 @@ describe("the idle handoff on the mod's own timer", () => {
       expect(asks(seen)).toHaveLength(times)
     })
   }
+
+  test('after a compaction, with no response since, claude is asked nothing, whatever size the engine still reports', async ($, on) => {
+    const seen = await idle($, on)
+    await $.session.compact({ trigger: 'manual', messages: EARLIER } as Parameters<Engine['session']['compact']>[0])
+    await pass($, seen, HOUR)
+    expect(asks(seen)).toEqual([])
+  })
 
   test('a five-minute cache is not waited for', async ($, on) => {
     const seen = await session($, on)

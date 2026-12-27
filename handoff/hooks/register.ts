@@ -2412,9 +2412,9 @@ async function watchCache($: EngineInterface) {
 }
 
 // the timer fired: claude is asked to hand off, where Claude Code has not
-// compacted the idle session and would have, had the usage limit not been
-// near. what turns Claude Code's idle compaction off (its settings, the
-// variables that disable compaction, a small context) stops this one too.
+// compacted the idle session. no plugin can read why it has not, so what turns
+// its idle compaction off (its settings, the variables that disable
+// compaction, a small context) is checked here, and stops this request too.
 async function askBeforeExpiry($: EngineInterface) {
   idleTimer = null
   try {

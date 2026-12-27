@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The idle handoff now also works near your plan's usage limit. Claude Code
+  skips its idle compaction there (seen from 75% of the week's usage on), so
+  no idle handoff came, and your next message sent the whole conversation
+  again, uncached. The plugin now asks Claude to hand off by itself, four
+  minutes before the prompt cache expires, until 99% of a usage window of
+  your plan is used. It keeps to Claude Code's own conditions: 200K tokens or
+  `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, the one-hour cache, and
+  `idleCompaction`. `/auto-handoff idle off` still turns it off, and
+  `/auto-handoff status` says how far it goes.
 - Two sessions of one project at work at once no longer undo each other's
   changes to its calibration. When both changed it within the same moment,
   the later write could lose a handoff's record, or put a finished recovery

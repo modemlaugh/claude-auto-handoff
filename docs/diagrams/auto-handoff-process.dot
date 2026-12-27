@@ -21,7 +21,7 @@ digraph process {
     label=<<b>Who starts it</b>>; style="rounded,filled"; fillcolor="#fff8e6"; color="#c9a227"; fontname="Helvetica";
     self [label="Claude, with auto-handoff on:\na clean seam past the figure\n(calibrated from the project's handoffs;\n400K, or half the window, until there are five;\nor the operator's context target);\n65% of the window is the ceiling"];
     cmd  [label="/handoff [clear | compact]: typed by the operator,\nor sent by a schedule, another session,\na channel or a plugin: any size,\nauto-handoff on or off, in the shape it names"];
-    idle [label="Idle: Claude Code is about to compact a session\nleft idle (about 54 minutes); with auto-handoff\nand the idle handoff on, the plugin skips that\ncompaction and asks Claude for a compact handoff"];
+    idle [label="Idle: a large session left idle for almost an hour.\nWith auto-handoff and the idle handoff on, the plugin\nasks Claude for a compact handoff, in place of Claude\nCode's idle compaction, or from its own timer where\nthat does not come (until 99% of the plan's usage)"];
   }
 
   subgraph cluster_skill {
@@ -42,7 +42,7 @@ digraph process {
     shape [label="Clear or\ncompact?", shape=diamond, style=filled, fillcolor="#e6dcf7", color="#6a4ca8", margin="0.05,0.03"];
     clear [label="Clear: /clear, and the cleared conversation\ngets the continuation as its first prompt.\nUnder a /goal, the goal is set again and the\ncontinuation comes with its first turn"];
     compact [label="Compact: compacts with the retention hint,\nthen sends the continuation as the next prompt"];
-    idlec [label="Idle handoff: compacts in the idle compaction's\nplace; the continuation waits for the next input,\nfrom anyone; if a turn starts without it,\nthe plugin sends it once that turn ends"];
+    idlec [label="Idle handoff: compacts before the prompt cache\nexpires; the continuation waits for the next input,\nfrom anyone; if a turn starts without it,\nthe plugin sends it once that turn ends"];
   }
 
   denied [label="Denied, and Claude keeps working (and tells the operator):\na permission rule denies the tool, or asks to confirm\nClaude's own handoff; auto-handoff is off and no /handoff\nasked for this one; three of Claude's own handoffs each\nfreed little room since the operator's last input;\na bad prompt or shape: fix it and call again",
