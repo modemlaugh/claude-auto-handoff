@@ -94,7 +94,10 @@ import {
 // the idle handoff: when Claude Code is about to compact the session because
 // it has been idle (before its prompt cache expires), the mod holds that
 // compaction back and asks claude to hand off in its place, so the summary
-// keeps what claude chooses. that handoff compacts, and its continuation
+// keeps what claude chooses. where that compaction does not come (near the
+// plan's usage limit), the mod asks from a timer of its own, four minutes
+// before a one-hour cache expires, until 99% of the plan's usage is used
+// (watchCache). that handoff compacts, and its continuation
 // goes with the next input, whoever sends it, or on its own once a turn that
 // started without it ends. once per idle stretch; with
 // auto-handoff on, and the operator's /auto-handoff idle on (the default).
@@ -304,7 +307,8 @@ const REFRESH_WORD = 'refresh'
 // 54 minutes after the last request by default, and never under 30. a
 // compaction at the window's threshold runs inside a turn, and a turn starts
 // once its prompt is through the prompt hooks, the mod's among them. 20
-// minutes leaves room on both sides. the mod's own resends of a refused
+// minutes leaves room on both sides. the mod's own timer waits for the same
+// stillness before it asks (isTimerStill). the mod's own resends of a refused
 // continuation skip its prompt hook and chain, so one can start a turn up to
 // about 48 minutes after the first send. a crossing from the hold timer sends
 // that first one from a timer too, so there the last can come later after the
@@ -414,6 +418,20 @@ let sessionEnds = 0
 // the first since the module loaded. a module variable, as entering is: a
 // compaction's hook must see what a prompt hook of another dispatch wrote.
 let lastMoved: number | null = null
+// when the module loaded, by the mod's clock: the session's start, or a reload
+// in the middle of it (afterReload); null until then. somebody was there for
+// either, so until the main loop moves, the idle handoff's timer counts from
+// here (isTimerStill).
+let loadedAt: number | null = null
+// a prompt of another sender's that quotes the idle request passed the mod's
+// prompt hook and is about to start its turn, so the next turn with that text
+// is not the request's own (turn.start). a module variable, as entering is.
+let isAskQuoted = false
+// the main turn that the mod's own idle request started too late: other input
+// had started a turn since the request was sent, or the conversation had ended.
+// claude's own handoff there is refused (armHandoff). a module variable, as
+// lastStarted is: only that turn's own calls read it.
+let staleAsk: string | null = null
 // the continuation a crossing left to the input on its way; null when none.
 let waiting: { held: PendingHandoff; text: string } | null = null
 // the continuation a send of the mod's copy left to other input's claim (it
@@ -926,7 +944,8 @@ const USAGE =
 
 // the idle handoff's states, spelled out.
 const IDLE_ON_MEANS =
-  'when this session sits idle for almost an hour, Claude hands off before its prompt cache expires, ' +
+  `when a session of ${kilo(IDLE_TOKENS)} tokens or more (or the minimum you set for Claude Code) sits idle for almost an hour, ` +
+  'Claude hands off before its one-hour prompt cache expires, ' +
   `so the summary keeps what Claude chooses (until ${IDLE_USED_LIMIT}% of your plan's usage is used)`
 const IDLE_OFF_MEANS = "Claude Code's idle compaction runs on its own, with its own summary"
 
@@ -946,6 +965,8 @@ const IDLE_ASK =
   `go on unattended, and to stop for decisions that need the operator. ${FROM_WHOM} Then end your turn.`
 // the skip's reason, which the operator sees as a notice.
 const IDLE_SKIP = 'auto-handoff: Claude hands off in place of this idle compaction, with a retention hint of its own.'
+// claude's own handoff in the turn of a request that came too late (staleAsk).
+const IDLE_STALE = 'This request is out of date: the session has been used since it was sent. There is nothing to do: end your turn now.'
 // what the arm in the asked turn says.
 const IDLE_ARMED =
   "This idle handoff compacts. Your continuation prompt goes with the next input: the operator's, or other input that " +
@@ -2414,7 +2435,8 @@ async function watchCache($: EngineInterface) {
 // the timer fired: claude is asked to hand off, where Claude Code has not
 // compacted the idle session. no plugin can read why it has not, so what turns
 // its idle compaction off (its settings, the variables that disable
-// compaction, a small context) is checked here, and stops this request too.
+// compaction, a small context) is checked here, and stops this request too. so
+// does a session in use lately (isTimerStill).
 async function askBeforeExpiry($: EngineInterface) {
   idleTimer = null
   try {
@@ -2425,10 +2447,12 @@ async function askBeforeExpiry($: EngineInterface) {
     const left = (cache?.expiresAt ?? now) - now
     if (left > IDLE_LEAD) return await watchCache($)
     if (left < IDLE_LEFT || !hasUsageLeft(rateLimits, now)) return
+    if (!isTimerStill(now)) return
     const found = await reading($)
     if (found === null || found.tokens < (await idleMinimum($)) || (await isCompactionOff($))) return
-    // a rule that denies the handoff tool would refuse the asked turn's call.
-    if ((await offRefused($)) !== null) return
+    // a rule that denies the handoff tool, or asks for a confirmation that it
+    // cannot show, would refuse the asked turn's call.
+    if ((await permissionDenied($, TOOL, {})) !== null) return
     if (!(await claimIdle($, turnVersion))) return
     log($, 'Claude Code has not compacted this idle session, and its prompt cache is about to expire; Claude is asked to hand off.')
     send($, IDLE_ASK, 'the request to hand off before the prompt cache expires')
@@ -2446,10 +2470,13 @@ function hasUsageLeft(limits: readonly SessionRateLimit[], now: number): boolean
   return plan.length > 0 && plan.every(limit => limit.percentUsed < IDLE_USED_LIMIT || Date.parse(limit.resetsAt ?? '') <= now)
 }
 
-// the size from which Claude Code compacts an idle session.
+// the size from which Claude Code compacts an idle session. its variable takes
+// a positive whole number, and anything else is ignored
+// (code.claude.com/docs/en/env-vars).
 async function idleMinimum($: EngineInterface): Promise<number> {
-  const set = Number.parseInt((await $.env.get('CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS')) ?? '', 10)
-  return Number.isNaN(set) ? IDLE_TOKENS : Math.max(IDLE_TOKENS_LEAST, set)
+  const set = ((await $.env.get('CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS')) ?? '').trim()
+  const isNumber = /^\d+$/.test(set) && Number(set) > 0
+  return isNumber ? Math.max(IDLE_TOKENS_LEAST, Number(set)) : IDLE_TOKENS
 }
 
 // whether the operator turned Claude Code's idle compaction off, by itself or
@@ -2470,6 +2497,15 @@ function isSetOn(value: string | undefined): boolean {
 async function isStill($: EngineInterface): Promise<boolean> {
   const now = await $.clock.now()
   return lastMoved !== null && now - lastMoved >= IDLE_QUIET
+}
+
+// the same for the mod's own timer, at `now`. the cache's age does not say it:
+// a turn can end long after its last request (a permission prompt waited, and
+// the operator came back and answered it, or pressed Esc). where the mod has
+// seen no move since it loaded, the load counts as one.
+function isTimerStill(now: number): boolean {
+  const since = lastMoved ?? loadedAt
+  return since !== null && now - since >= IDLE_QUIET
 }
 
 // one line in the system prompt so the model knows the switch's state;
@@ -3005,6 +3041,12 @@ const armHandoff: MatchedHook<'tool.call', { tool: typeof TOOL }> = async ($, e)
   const { value: current } = await $.state.get(turn)
   const who = await whoAsked($, current)
   const { named, isIdle } = who
+  // the idle request's own turn, begun too late (turn.start): the session is in
+  // use, and nobody asked for this handoff. the operator's is never refused here.
+  if (who.turnId !== null && who.by === 'claude' && who.turnId === staleAsk) {
+    log($, "refused claude's handoff: the idle request came after other input, so the session is not idle.")
+    return { deny: IDLE_STALE }
+  }
   // the handoff armed now: its version for this arm's compare-and-set, and
   // whether this arm replaces one of this turn's.
   const { value, version } = await $.state.get(pending)
@@ -5180,8 +5222,11 @@ const dropStaleRetry: Hook<'prompt.submit'> = async ($, e, next) => {
 // input queued ahead of it that started a turn first (the operator back, a
 // task's notification) ended the idle stretch (turn.start), and with it the
 // request: a handoff then would compact a session that is not idle, and its
-// continuation would start a turn of its own. this hook sees the request when
-// the engine dequeues it, not when it is queued.
+// continuation would start a turn of its own. this hook sees the request that
+// is sent in place of a held compaction, when the engine dequeues it, not when
+// it is queued. the timer's request skips it (re-entry, as for the retry
+// above), so a request that came too late is also known at its turn's start,
+// and its handoff refused (staleAsk).
 const dropStaleAsk: Hook<'prompt.submit'> = async ($, e, next) => {
   if (e.origin.kind === 'plugin' && e.origin.name === 'auto-handoff' && e.text.includes(IDLE_ASK)) {
     const { value: asked } = await $.state.get(idle)
@@ -5315,8 +5360,8 @@ function grantSteps($: EngineInterface, e: PromptIn, seen: GrantSeen): GrantStep
 }
 
 // a prompt of the main conversation as the mod passes it on: the gauge line
-// rides on it, and a stale idle request or retry message is dropped
-// (dropStaleAsk, dropStaleRetry). the continuation's part, a spare copy's
+// rides on it, and a stale idle request or retry message that passes here is
+// dropped (dropStaleAsk, dropStaleRetry). the continuation's part, a spare copy's
 // drop included, is the section's (owedPrompt), and the /handoff's grant is
 // its own prompt's (grantSteps). input delivered into a
 // running turn (a prompt typed over it, a task's notification, another
@@ -5362,11 +5407,16 @@ const promptEntering: Hook<'prompt.submit'> = async ($, e, next) => {
   const isEntering = !isInert && e.turnId === undefined
   if (!isEntering) return admit($, e, next)
   entering += 1
+  // before the hooks beneath: the prompt's turn can start before they return.
+  const isQuote = !isMine(e.origin) && e.text.includes(IDLE_ASK)
+  if (isQuote) isAskQuoted = true
   let result
   try {
     result = await admit($, e, next)
   } finally {
     entering -= 1
+    // it did not enter (dropped, or failed on its way), so it starts no turn.
+    if (isQuote && (result === undefined || result.drop !== undefined)) isAskQuoted = false
   }
   // before the hook returns, so before the turn this prompt starts begins.
   lastMoved = await $.clock.now()
@@ -6256,6 +6306,11 @@ const turnStarted: Hook<'turn.start'> = async ($, e, next) => {
   if (e.agentId !== undefined) return next(e)
   stopSeen = null
   lastStarted = e.turnId
+  // the request to hand off an idle session, by its text, and not another
+  // sender's quote of it: the mod's own.
+  const isAsk = e.text.includes(IDLE_ASK)
+  const isOwnAsk = isAsk && !isAskQuoted
+  if (isAsk) isAskQuoted = false
   // before any call: this dispatch reads the record as it is now, so a claim
   // committed meanwhile is told by this note alone (claimTurn).
   if (claimTurn?.id === null) claimTurn.id = e.turnId
@@ -6295,11 +6350,14 @@ const turnStarted: Hook<'turn.start'> = async ($, e, next) => {
   await owedMoment($, { turnStarted: e.text, turnId: e.turnId })
   // the turn the idle request starts, known by its text and bound once. any
   // other turn ends the idle stretch, so the next idle compaction asks again,
-  // and a request still queued never enters (dropStaleAsk).
+  // and a request still queued is out of date: the mod's prompt hook drops it
+  // where it sees it (dropStaleAsk), and where its turn starts, that turn hands
+  // off nothing (staleAsk).
   const { value: idleAsked, version: idleVersion } = await $.state.get(idle)
   if (idleAsked && idleAsked.turnId === null && e.text.includes(IDLE_ASK)) {
     await $.state.set(idle, { turnId: e.turnId }, { ifVersion: idleVersion })
   } else if (idleAsked && idleAsked.turnId !== e.turnId) await $.state.set(idle, null, { ifVersion: idleVersion })
+  if (isOwnAsk && (idleAsked == null || (idleAsked.turnId !== null && idleAsked.turnId !== e.turnId))) staleAsk = e.turnId
   return next(e)
 }
 
@@ -6468,6 +6526,7 @@ const turnEnding: Hook<'turn.complete'> = async ($, e, next) => {
 // still holds is armed again. at a process's start the state holds none.
 async function afterReload($: EngineInterface) {
   const now = await $.clock.now()
+  loadedAt = now
   // the continuation's resend that waited for its time.
   await owedMoment($, { reloading: now })
   // the hold timer: a handoff held over for a turn that has not started.
@@ -6558,8 +6617,8 @@ const sessionStarted: Hook<'session.start'> = async ($, e, next) => {
   await $.command.register({
     name: 'auto-handoff',
     description:
-      'Turn auto-handoff (handoffs Claude starts on its own) on or off for this project, turn the handoff in place of ' +
-      'an idle compaction on or off, set the context size it hands off around or let it calibrate, set the default ' +
+      'Turn auto-handoff (handoffs Claude starts on its own) on or off for this project, turn the handoff of a session ' +
+      'left idle on or off, set the context size it hands off around or let it calibrate, set the default ' +
       'for projects with no setting, show the calibration\'s metrics, or show the state',
     argumentHint: '[on|off|status|idle [on|off]|context-target [size|auto]|default [on|off]|metrics [refresh]]',
     immediate: true,

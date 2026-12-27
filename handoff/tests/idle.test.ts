@@ -570,7 +570,8 @@ describe('/auto-handoff idle', () => {
     expect((await command($, 'idle')).text).toBe(IDLE_OFF)
     expect((await command($, 'status')).text).toBe(`${ON} ${IDLE_OFF} ${AUTO_TARGET}`)
     expect((await command($, 'idle on')).text).toBe(
-      'Idle handoff is now ON for this project: when this session sits idle for almost an hour, Claude hands off before its ' +
+      'Idle handoff is now ON for this project: when a session of 200K tokens or more (or the minimum you set for Claude Code) ' +
+        'sits idle for almost an hour, Claude hands off before its one-hour ' +
         "prompt cache expires, so the summary keeps what Claude chooses (until 99% of your plan's usage is used).",
     )
     expect(saved(seen)).toEqual({ enabled: true })

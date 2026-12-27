@@ -83,7 +83,7 @@ export type PendingHandoff = {
 }
 
 // the request the mod sent claude in place of Claude Code's idle
-// compaction, once per idle stretch: the stretch ends when another turn
+// compaction, or from its own timer, once per idle stretch: the stretch ends when another turn
 // starts. `turnId`: the turn the request started, bound once at turn.start;
 // null until then.
 export type IdleRequest = {
@@ -493,8 +493,8 @@ declare module 'claude-code' {
       owed: OwedContinuation | null
       // a message for claude held back while a main turn ran.
       message: PendingMessage | null
-      // the request to hand off in place of an idle compaction, in this idle
-      // stretch.
+      // the request to hand off, in place of an idle compaction or from the
+      // mod's own timer, in this idle stretch.
       idle: IdleRequest | null
       // this context's model requests, for the record of its handoff.
       meter: ContextMeter | null

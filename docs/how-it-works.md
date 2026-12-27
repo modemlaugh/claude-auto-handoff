@@ -493,10 +493,14 @@ summary without a hint, and a threshold compaction held back could stop a
 turn. It asks once per idle stretch: another turn ends the stretch, and a
 request that started no turn, or whose turn did not hand off, lets the next
 idle compaction run as Claude Code's own. Input that starts a turn ahead of
-the request (the operator back, a task's notice) ends the stretch, and the
-request with it: the module's prompt hook drops the request when Claude Code
-dequeues it, since a handoff then would compact a session that is not idle,
-and the next idle compaction asks again.
+the request (the operator back, a task's notice) ends the stretch, and puts
+the request out of date, since a handoff then would compact a session that is
+not idle. The module's prompt hook drops such a request where it sees it,
+when Claude Code dequeues it. A request from the module's timer skips that
+hook, so its turn still runs: the module knows it at the turn's start, by its
+text and by no other sender's prompt having brought it, refuses Claude's own
+handoff in it, and tells Claude to end the turn. The next idle stretch is
+asked again.
 
 Claude Code runs no idle compaction unless the account's usage-limit status
 is `allowed`, and the status leaves `allowed` once the 7-day window passes
@@ -510,24 +514,30 @@ Code's own idle compaction, which comes six minutes before the expiry, and
 early enough for the request's turn to start on the warm cache. When the
 timer fires, the module reads the cache again. If something read it since, the
 timer is set anew; with less than a minute left (the machine slept, and the
-timer came late), nothing is asked. Otherwise it makes the same request,
-once per idle stretch, under the same switches, with no turn running and no
-prompt on its way. Where Claude Code's compaction came first, the stretch
-has had its request, and the timer adds none.
+timer came late), nothing is asked. Nor is it unless the main loop has been
+still for the same 20 minutes: a turn can end long after its last request (a
+permission prompt waited, and the operator came back and pressed Esc), and the
+cache is then old in a session that is in use. After a reload the module does
+not know when the loop last moved, so the reload counts as the last move.
+Otherwise it makes the same request, once per idle stretch, under the same
+switches, with no turn running and no prompt on its way. Where Claude Code's
+compaction came first, the stretch has had its request, and the timer adds
+none.
 
-The timer keeps to Claude Code's own conditions: the one-hour cache, a context of at least 200K tokens (or
-`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, never under 100K), and Claude Code's
-compaction not turned off (`idleCompaction` or `autoCompactEnabled` false, or
-`DISABLE_COMPACT` or `DISABLE_AUTO_COMPACT` set). No plugin can read why
-Claude Code's compaction stayed away, so the timer asks where the reason was
-another one than the limit, too. One such reason is that the operator was
-just at the keyboard (read from Claude Code 2.1.303's code): a draft in the
-prompt box does not stop the timer's request. A permission rule that denies
-the handoff tool does. It asks until a usage window of the plan
-reaches 99%, as the last response reported it: the request's turn and the
+The timer keeps to Claude Code's own conditions: the one-hour cache, a context
+of at least 200K tokens (or `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, a positive
+whole number, never under 100K), and Claude Code's compaction not turned off
+(`idleCompaction` or `autoCompactEnabled` false, or `DISABLE_COMPACT` or
+`DISABLE_AUTO_COMPACT` set). No plugin can read why Claude Code's compaction
+stayed away, so the timer asks where the reason was another one than the
+limit, too. One such reason is that the operator was just at the keyboard
+(read from Claude Code 2.1.303's code): a draft in the prompt box does not
+stop the timer's request. A permission rule that denies the handoff tool, or
+asks for confirmation before it, does. It asks until a usage window of the
+plan reaches 99%, as the last response reported it: the request's turn and the
 compaction need some of what is left. A window whose reset time has passed
-does not count. With no plan window to read (an API key, a cloud provider),
-no such limit stops Claude Code's own idle compaction, and the timer asks
+does not count. With no plan window to read (an API key, a cloud provider), no
+such limit stops Claude Code's own idle compaction, and the timer asks
 nothing.
 
 ## Who asked
@@ -1025,7 +1035,7 @@ show only in live use.
 | A hook's `additionalContext` over the documented 10,000 characters arrived whole; the terminal draws only the first 2,000 characters of a logged row. | Keeps each context string to 9,000 characters or fewer, the continuation beside a prompt and under a `/goal` alike, and logs long lines in rows of 2,000. | Not checked: both choices stay inside the documented or observed limits. |
 | The file API (`$.fs.write`) sets no mode of its own: what it makes takes the mode the process's umask gives. Measured live on 2026-10-29 on macOS with Claude Code 2.1.312, in an interactive session started from a terminal: the plugin's state folder in a project was `drwxr-xr-x` and a safety copy in it `-rw-r--r--`, both made by the file API, from a umask of 022; the user's home folder was `drwxr-x---` with group `staff`, so any account in that group could pass through it and read the copy. | Makes its folder private (`chmod 700`) once the folder is there, at its first write of each load of the module and again when the folder was removed: the ignore file at its top, which holds nothing private, lands first and makes the folder, then the chmod, then the setting file and every file that holds a session's text. When the ignore file cannot be written and the folder is not there, the chmod comes right after the one write that makes it. | The unit tests (`state-folder.test.ts`) model a `chmod` that works only on a folder that is there, and check that each such file, the setting file among them, lands under a private folder; the modes themselves are live behavior only. |
 | A small summarizer model, given only the retention hint, answered the conversation's last request instead of writing the summary. | Starts each compaction's instructions with a line that tells the summarizer not to answer it. | The unit tests pin the line; the behavior was measured live (without the line it answered the request in 11 of 11 runs; with it, it wrote the summary in 3 of 3). |
-| Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
+| Claude Code's idle compaction reaches a plugin's `session.compact` hook between turns as trigger `auto` with no instructions: its idle compactor asks for empty ones, and the compaction it runs on drops an empty string. That is the shape of the compaction at the window's threshold, which runs inside a turn. Its timer fires at the last activity plus a fraction (0.9 by default, never under 0.5) of the time until the prompt cache expires, for the one-hour cache only; read as the last request and that request plus one hour (from the fields' names, which fits the live timing below), that is 54 minutes by default and never under 30. It honours a skip, and a prompt submitted from inside the skipped compaction starts a turn when it ends. It does not run while the usage-limit status is not `allowed`. The skip and that prompt: read from Claude Code 2.1.301's code, the skip again from 2.1.303's. The shape and the timer: read from 2.1.303's code; the line that drops the empty instructions reads the same in 2.1.301 and 2.1.302, and the timer was first read in 2.1.300. The usage check: read from 2.1.302's code, and seen live. Seen live on 2.1.303: the idle compaction ran with trigger `auto` about 54 minutes after the last response, and the plugin, which then matched empty instructions, let it through. Seen live again on 2.1.303 on 2026-10-19, with the plugin as this row describes it: it held the idle compaction back (trigger `auto`, about 54 minutes after the last turn), Claude handed off in its place, the compaction ran with Claude's hint, and the continuation waited for the next input. The plugin also relies on its own `prompt.submit` hook seeing that prompt when Claude Code dequeues it, not when it is submitted, as it does for a prompt submitted at a turn's end; that is not yet seen for a prompt submitted from a compaction. | Holds back only a compaction of that shape that comes after the main loop has been still for 20 minutes by the plugin's clock, with no turn running and no prompt on its way, and asks Claude to hand off in its place; drops its request at dequeue when other input started a turn first, and refuses Claude's handoff in the request's turn where it entered all the same. | The unit tests (`idle.test.ts`) model it; a live idle session checks the skip and the turn that hands off, not when the request is dequeued. |
 | With no auto-compact window saved for the model, a session starts with the model's full window (`autocompactSource` `model-default`), and after the first reply works against a smaller one. Measured live on Claude Code 2.1.354 on 2026-12-21, one account, Opus 5.6 and Sonnet 5.6: 1M at the start, 400K with source `experiment` after the first reply, with compaction at 367K. | Sets the full window at the session's start when no size is saved and the window is over 400K, though nothing looks wrong yet. | The unit tests (`auto-compact*.test.ts`) |
 | A saved auto-compact window reads as source `settings`, and still holds after the first reply (the same runs). | Takes `settings` with a size no smaller than the window as done, after its own command too. | The unit tests (`auto-compact*.test.ts`) |
 | `$.config.list()` has no row for the auto-compact window, only the switch that turns auto-compact on and off (the same version). | Runs `/autocompact`, Claude Code's own command, in place of `$.config.set`. | None |

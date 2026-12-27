@@ -780,20 +780,24 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
   continuation comes with that input instead: it has already woken Claude.
   Claude Code skips its idle compaction near your plan's usage limit (seen
   from 75% of the week's usage on), when a full reprocessing costs you most.
-  There the plugin does not wait for it: four minutes before the cache
-  expires, it asks Claude to hand off by itself, until 99% of a usage window
-  of your plan is used. Above that, or when the computer slept through that
-  moment, nothing is compacted.
-  The plugin asks once per idle stretch; if that turn does not hand off, the next idle compaction
-  runs as Claude Code's own. Input that starts a turn before Claude's does
-  ends the idle stretch: the plugin drops its request, and the next idle
-  compaction asks again. With `/auto-handoff idle off`, or
-  with auto-handoff off, the idle compaction runs as Claude Code's own,
-  with no retention hint. To keep the whole conversation instead, at the
-  cost of that reprocessing when you come back, set `"idleCompaction":
-  false` in settings.json; `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes
-  its 200K minimum. Both need Claude Code 2.1.290 or later, and the plugin's
-  own request keeps to both.
+  There the plugin does not wait for it: four minutes before the cache expires,
+  with the session still for at least 20 minutes, it asks Claude to hand off
+  by itself, until 99% of a usage window of your plan is used. Above that,
+  when the computer slept through that moment, or under a permission rule that
+  denies the handoff tool or asks before it, nothing is compacted. With no
+  usage window of a plan to read (an API key, a cloud provider), the plugin
+  does not ask by itself. The plugin asks once per idle stretch; if that turn
+  does not hand off, the next idle compaction runs as Claude Code's own. Input
+  that starts a turn before Claude's does ends the idle stretch: the plugin's
+  request is then out of date, and the next idle stretch gets a new one. A
+  request that still reaches Claude after that starts a short turn, and the
+  plugin refuses the handoff in it. With `/auto-handoff idle off`, or with
+  auto-handoff off, the idle compaction runs as Claude Code's own, with no
+  retention hint. To keep the whole conversation instead, at the cost of that
+  reprocessing when you come back, set `"idleCompaction": false` in
+  settings.json; `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes its 200K
+  minimum. Both need Claude Code 2.1.290 or later, and the plugin's own
+  request keeps to both.
 
 ## How it works
 
