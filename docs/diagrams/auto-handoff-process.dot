@@ -45,7 +45,7 @@ digraph process {
     idlec [label="Idle handoff: compacts before the prompt cache\nexpires; the continuation waits for the next input,\nfrom anyone; if a turn starts without it,\nthe plugin sends it once that turn ends"];
   }
 
-  denied [label="Denied, and Claude keeps working (and tells the operator):\na permission rule denies the tool, or asks to confirm\nClaude's own handoff; auto-handoff is off and no /handoff\nasked for this one; three of Claude's own handoffs each\nfreed little room since the operator's last input;\nthe idle request came after other input (Claude then\nends the turn); a bad prompt or shape: fix it and call again",
+  denied [label="Denied, and Claude keeps working (and tells the operator):\na permission rule denies the tool, or asks to confirm\nClaude's own handoff; auto-handoff is off and no /handoff\nasked for this one; three of Claude's own handoffs each\nfreed little room since the operator's last input;\nthe idle request came after other input (Claude then\nends the turn, or goes on with input that joined it);\na bad prompt or shape: fix it and call again",
           fillcolor="#fde9e4", color="#c0563b"];
   notool [label="No tool (claude -p, or the plugin is not loaded):\nthe print path, only for a handoff the operator asked for;\nthe operator runs /clear or /compact and pastes the continuation",
           fillcolor="#fde9e4", color="#c0563b"];

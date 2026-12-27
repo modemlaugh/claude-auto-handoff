@@ -499,8 +499,9 @@ not idle. The module's prompt hook drops such a request where it sees it,
 when Claude Code dequeues it. A request from the module's timer skips that
 hook, so its turn still runs: the module knows it at the turn's start, by its
 text and by no other sender's prompt having brought it, refuses Claude's own
-handoff in it, and tells Claude to end the turn. The next idle stretch is
-asked again.
+handoff in it, and tells Claude to go on with other input that has come into
+the turn, or, where none has, to end it. The next idle stretch is asked
+again.
 
 Claude Code runs no idle compaction unless the account's usage-limit status
 is `allowed`, and the status leaves `allowed` once the 7-day window passes
