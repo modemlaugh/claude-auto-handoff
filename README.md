@@ -34,7 +34,7 @@ seam and puts Claude in charge of what carries over:
    the input did not come from you, and that it gets no authority from coming
    with it. Input that was already on its way to Claude before the compaction
    was done can start its turn without the continuation, which then enters on
-   its own after it. After a handoff in place of an idle compaction
+   its own after it. After an idle handoff
    (see "The session was compacted while you were away" below), the
    continuation waits for the next input, so that the plugin does not start
    Claude working while you are away; if a turn starts without it, the plugin
@@ -174,8 +174,8 @@ ignored and left out when the setting is saved again.
 | `/auto-handoff on` | you | Claude may hand off on its own, at a clean seam. |
 | `/auto-handoff off` | you | Claude hands off only when you type `/handoff`. While a deny rule for `mcp__auto-handoff__handoff` is set, the rule stops every handoff, yours too. Turning it off cancels a handoff Claude armed on its own. |
 | `/auto-handoff` or `/auto-handoff status` | anyone | Shows the switch, the idle handoff, the context target (auto or fixed, and when it last changed), any armed handoff, and the context's size against the figures below. |
-| `/auto-handoff idle on` | you | The default. When Claude Code is about to compact the session because it has sat idle (see Troubleshooting), Claude hands off instead, so the summary keeps what Claude chooses. Works only while auto-handoff is on. |
-| `/auto-handoff idle off` | you | Claude Code's idle compaction runs on its own, with its own summary. |
+| `/auto-handoff idle on` | you | The default. When a session of 200K tokens or more has sat idle for almost an hour (see Troubleshooting), Claude hands off before its prompt cache expires, so the summary keeps what Claude chooses. It does so until 99% of your plan's usage is used. Works only while auto-handoff is on. |
+| `/auto-handoff idle off` | you | No idle handoff. Claude Code's idle compaction runs on its own, with its own summary, and not near your plan's usage limit. |
 | `/auto-handoff idle` | anyone | Shows whether the idle handoff is on. |
 | `/auto-handoff context-target auto` | you | The default. The plugin calibrates the context size Claude hands off around from this project's own handoffs (see below). |
 | `/auto-handoff context-target <size>` | you | Sets a fixed context size Claude hands off around for this project, such as `300K`, `300k` or `300000`, and turns calibration off until `context-target auto`. A bare number under 1,000 counts as thousands. The least is 100K. |
@@ -778,15 +778,26 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
   continuation prompt comes with your next message. If a background task's
   notice, another session's message or a schedule starts a turn first, the
   continuation comes with that input instead: it has already woken Claude.
-  The plugin asks once per idle stretch; if that turn does not hand off, the next idle compaction
-  runs as Claude Code's own. Input that starts a turn before Claude's does
-  ends the idle stretch: the plugin drops its request, and the next idle
-  compaction asks again. With `/auto-handoff idle off`, or
-  with auto-handoff off, the idle compaction runs as Claude Code's own,
-  with no retention hint. To keep the whole conversation instead, at the
-  cost of that reprocessing when you come back, set `"idleCompaction":
-  false` in settings.json; `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes
-  its 200K minimum. Both need Claude Code 2.1.290 or later.
+  Claude Code skips its idle compaction near your plan's usage limit (seen
+  from 75% of the week's usage on), when a full reprocessing costs you most.
+  There the plugin does not wait for it: four minutes before the cache expires,
+  with the session still for at least 20 minutes, it asks Claude to hand off
+  by itself, until 99% of a usage window of your plan is used. Above that,
+  when the computer slept through that moment, or under a permission rule that
+  denies the handoff tool or asks before it, nothing is compacted. With no
+  usage window of a plan to read (an API key, a cloud provider), the plugin
+  does not ask by itself. The plugin asks once per idle stretch; if that turn
+  does not hand off, the next idle compaction runs as Claude Code's own. Input
+  that starts a turn before Claude's does ends the idle stretch: the plugin's
+  request is then out of date, and the next idle stretch gets a new one. A
+  request that still reaches Claude after that starts a short turn, and the
+  plugin refuses the handoff in it. With `/auto-handoff idle off`, or with
+  auto-handoff off, the idle compaction runs as Claude Code's own, with no
+  retention hint. To keep the whole conversation instead, at the cost of that
+  reprocessing when you come back, set `"idleCompaction": false` in
+  settings.json; `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes its 200K
+  minimum. Both need Claude Code 2.1.290 or later, and the plugin's own
+  request keeps to both.
 
 ## How it works
 

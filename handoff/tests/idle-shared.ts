@@ -5,8 +5,9 @@ import type { On } from 'claude-code'
 import type { Options, Seen } from './harness'
 import { EARLIER, OPERATOR, session, begin, end, prompt, settle } from './harness'
 
-// the request the mod sends claude in place of the idle compaction.
-export const ASK = 'auto-handoff: this session has been idle long enough that Claude Code was about to compact it'
+// the request the mod sends claude, in place of the idle compaction or from
+// its own timer.
+export const ASK = 'auto-handoff: this session has been idle long enough that its prompt cache is about to expire'
 
 // Claude Code's idle compaction, as its code dispatches it (2.1.303; the
 // line that drops the empty string reads the same in 2.1.301 and 2.1.302):

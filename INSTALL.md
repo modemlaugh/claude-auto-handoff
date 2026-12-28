@@ -239,8 +239,17 @@ Tell the operator, in a few lines:
 - After 3 of its own handoffs that each freed little room, with no input
   from the operator since the first of them, Claude stops handing off until
   the operator sends something, a `/handoff` arrives, or a `/clear` other
-  than a handoff's runs. The handoff that takes the place of Claude Code's
-  idle compaction is the exception.
+  than a handoff's runs. The handoff of a session left idle (an idle
+  handoff) is the exception.
+- A session of 200K tokens or more that sits idle for almost an hour hands
+  off before its one-hour prompt cache expires, so the next message does not
+  send the whole conversation again. Claude is asked in place of Claude
+  Code's own idle compaction or, where that does not come (near the plan's
+  usage limit), four minutes before the cache expires, until a usage window
+  of the plan reaches 99%. The continuation waits for the next input. This
+  needs auto-handoff on; `/auto-handoff idle off` turns it off in a project,
+  and `"idleCompaction": false` in Claude Code's settings turns it off
+  together with Claude Code's own.
 - Claude Code compacts a session by itself at the auto-compact window, a
   size that can be far below the model's window. Where auto-handoff is on,
   the plugin raises it to the model's full window with Claude Code's own

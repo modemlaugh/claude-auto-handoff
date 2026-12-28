@@ -2,8 +2,8 @@
 import { mock, test } from 'claude-code/testing'
 import type { Engine, MockClock, Plugin, TestOptions } from 'claude-code/testing'
 import type {
-  AgentInfo, ContextWindowSource, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionContextBreakdown, SessionRateLimit,
-  TurnStepToolUse, TurnUsage,
+  AgentInfo, ContextWindowSource, ModelUsage, On, PromptComposeTrait, PromptOrigin, SessionContextBreakdown, SessionPromptCache,
+  SessionRateLimit, Settings, SettingsSource, TurnStepToolUse, TurnUsage,
 } from 'claude-code'
 
 // the engine side of a session, as hooks beneath the plugin: they record
@@ -52,8 +52,9 @@ export const TELL =
 // the idle handoff's sentence, which follows the switch's in the status:
 // with auto-handoff on, and with it off.
 export const IDLE_ON =
-  'Idle handoff is ON: when Claude Code is about to compact this session while you are away, Claude hands off instead, ' +
-  'so the summary keeps what Claude chooses.'
+  'Idle handoff is ON: when a session of 200K tokens or more (or the minimum you set for Claude Code) sits idle for almost an hour, ' +
+  'Claude hands off before its one-hour prompt cache expires, ' +
+  "so the summary keeps what Claude chooses (until 99% of your plan's usage is used)."
 export const IDLE_UNDER_OFF =
   "Idle handoff is ON, but auto-handoff is OFF, so Claude Code's idle compaction runs on its own, with its own summary."
 // the context target's sentence in the status of a project in auto with no
@@ -297,6 +298,14 @@ export type Seen = {
   duringFetch: (() => void) | null
   // the rate-limit windows $.session.usage() reports: none off a subscription.
   rateLimits: SessionRateLimit[]
+  // the main conversation's prompt cache as $.session.usage() reports it:
+  // none before a test sets one.
+  promptCache: SessionPromptCache | undefined
+  // the settings $.settings.read() answers: `settings`, which stands for no
+  // one source, with what each source in `sources` holds merged over it. a
+  // read of one source answers what `sources` has for it, or nothing.
+  settings: Settings
+  sources: Partial<Record<SettingsSource, Settings>>
   // the response of the next model request a test raises (request), and the
   // index of each turn's next request.
   response: { usage: TurnUsage | null; toolUses: TurnStepToolUse[] }
@@ -325,6 +334,8 @@ export type Options = {
   // that throws, and the next hook answers.
   isChmodMissing?: boolean
   isInteractive?: boolean
+  // the prompt cache the engine reports from the session's start on.
+  promptCache?: SessionPromptCache
   // files the project holds at the start, by absolute path.
   files?: Record<string, string>
   // modification times the engine reports for the files at session start.
@@ -502,6 +513,9 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
     page: 'unreachable',
     duringFetch: null,
     rateLimits: [],
+    promptCache: options.promptCache,
+    settings: {},
+    sources: {},
     response: { usage: null, toolUses: [] },
     steps: new Map(),
     outcome: {
@@ -564,9 +578,15 @@ export async function session($: Engine, on: On, options: Options = {}): Promise
   on('fs.stat', (_$, e) => fsStat(seen, options, e.path, e.resolve))
   on('fs.list', (_$, e) => fsList(seen, options, e.path))
   on('agent.list', () => ({ value: seen.agents }))
+  // the sources rise in precedence from user to policy (the declarations, on
+  // $.settings.read).
+  on('settings.read', (_$, e) => {
+    const { user, project, local, flag, policy } = seen.sources
+    return { value: e.source === undefined ? { ...seen.settings, ...user, ...project, ...local, ...flag, ...policy } : (seen.sources[e.source] ?? {}) }
+  })
   // answered at once, as before inUsage, when the test set nothing inside.
   const usage = (breakdown?: SessionContextBreakdown) => ({
-    value: { startedAt: START, context: { ...seen.usage, ...(breakdown === undefined ? {} : { breakdown }) }, rateLimits: [...seen.rateLimits] },
+    value: { startedAt: START, context: { ...seen.usage, ...(breakdown === undefined ? {} : { breakdown }) }, rateLimits: [...seen.rateLimits], ...(seen.promptCache === undefined ? {} : { promptCache: seen.promptCache }) },
   })
   on('session.usage', (_$, e) => {
     if (e.breakdown !== undefined) {
