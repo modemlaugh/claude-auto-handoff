@@ -27,8 +27,8 @@ another Stop hook blocks at that same turn end (a hook that requires the
 tests to pass, say) and finishes before the goal's check, the plugin
 sees only the goal's block and removes it. The other hook's block is
 lost, the turn ends, and the handoff clears or compacts, though the
-other hook asked for more work. The plugin's documents say that any
-other block passes. This goes further than the case of another hook's
+other hook asked for more work. `docs/how-it-works.md` and the threat
+model name this limit. It goes further than the case of another hook's
 block with the same bracketed condition as the goal.
 
 ## Why it is not remediated

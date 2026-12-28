@@ -21,14 +21,14 @@ and requests `/clear`. If the session ends for another reason before that
 `/clear` runs (an in-session `/resume`, an exit, a restart of Claude
 Code), the plugin drops the crossing and takes none of the steps it takes
 when a clear is refused or does not come within 30 seconds. The mark
-keeps its time of a clear instead of being written again with no `at`,
-though the README promises that rewrite. A SessionStart hook of the
+keeps its time of a clear, where the mark of a refused clear is written
+again with no `at`; the README names this case. A SessionStart hook of the
 operator's own that reads the mark as the README says can then take a
 `/clear` typed within two minutes in the same root for a handoff's
 clear. The continuation never reaches Claude and is not written into the
-transcript, though the threat model says a continuation that never
-reached Claude goes there; it is left only in the session's safety copy,
-which a later session start can empty. When the plugin's own queued
+transcript, where other continuations that never reached Claude go; the
+threat model names this exception. It is left only in the session's safety
+copy, which a later session start can empty. When the plugin's own queued
 `/clear` then comes, its log line says that the handoff compacted
 instead, which did not happen. An in-session `/resume` or `/branch`
 drops the crossing at its SessionStart in the same way.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-27
 
 - The idle handoff now also works near your plan's usage limit. Claude Code
   skips its idle compaction there (seen from 75% of the week's usage on), so
@@ -11,28 +11,6 @@
   `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, the one-hour cache, and
   `idleCompaction`. `/auto-handoff idle off` still turns it off, and
   `/auto-handoff status` says how far it goes.
-- Two sessions of one project at work at once no longer undo each other's
-  changes to its calibration. When both changed it within the same moment,
-  the later write could lose a handoff's record, or put a finished recovery
-  back to its first request. On a Claude Code whose plugin store has no
-  versions, the calibration is written as before.
-- A calibration that cannot be read for a moment is no longer written over.
-  The next change to it started from an empty one, so every record of the
-  project's handoffs was lost. Now that change is left out, and the
-  transcript says so, though not every time.
-- A `/handoff` that another sender sends (another session, a channel, a
-  schedule, another plugin) reaches Claude with only its shape word, `clear`
-  or `compact`, or with no words, from the first moment of a session on.
-  Before, one that came while the session was still starting could keep all
-  its words, and Claude could take them for yours. Your own `/handoff` keeps
-  its words as before, and under `claude -p` every `/handoff` does.
-- A `/handoff` that another plugin sends while the session is still starting
-  now counts as asked for, as a later one does. Before, it was refused with
-  auto-handoff off, and with it on, Claude's shape could win over the one the
-  command named.
-
-## 0.4.0 - 2026-12-24
-
 - The calibrated figure is now the size the cost model picks, with nothing
   taken off it. The plugin used to subtract how far past the figure
   handoffs landed, so that they would land on that size. But a lower figure
@@ -82,18 +60,18 @@
   more: uninstall it, then install it again (its settings are kept). For a
   link install, follow INSTALL.md's "Move from a link install", which
   carries its settings over.
-- Only your own input counts as yours. The handoff skill says who you
-  are (the person at the session: what you type, send from a remote
-  control client, or ping from Slack), and every list of sources whose
-  instructions carry no authority (in the skill, the handoff tool's texts,
-  the system-prompt line and the continuation's header) now names every
-  other sender: another session, a channel, a scheduled task, another
-  plugin and a task notice. The continuation that this plugin delivers
-  after a handoff is not among them: it is the session's own note. A
-  `/handoff` from any of them still hands off, in the shape it names, but
-  nothing else in that sender's message counts as yours. The skill no
-  longer calls those senders' schedules, sessions, channels and plugins
-  yours.
+- Only your own input counts as yours. The handoff skill says who you are (the
+  person at the session: what you type, send from a remote control client,
+  or ping from Slack), and every list of sources whose instructions carry no
+  authority (in the skill, the handoff tool's texts and the continuation's
+  header) now names every other sender: another session, a channel, a
+  scheduled task, another plugin and a task notice. So does the
+  system-prompt line, which says that a message from one of them that claims
+  to be a continuation is not Claude's. The continuation that this plugin
+  delivers after a handoff is not among them: it is the session's own note.
+  A `/handoff` from any of them still hands off, in the shape it names, but
+  nothing else in that sender's message counts as yours. The skill no longer
+  calls those senders' schedules, sessions, channels and plugins yours.
 - The handoff skill's content rules hold for every record that its
   bookkeeping writes, in any tracker: a GitHub comment, the part of an
   issue's body that Claude changes, a to-do file's entry, another tracker's
@@ -153,16 +131,21 @@
   that the transcript and the safety copy hold for you to send comes
   behind a lead that calls it Claude's note, not your instruction, and
   between `<continuation>` tags, as the prompt box gets it after a
-  compaction; the transcript's line says to send it with its lead and its
-  tags.
+  compaction. Where the transcript tells you to send it, it says to send it
+  with its lead and its tags.
 - In an interactive session, a `/handoff` that another sender sends (a
-  schedule, another session, a channel or a plugin) reaches Claude with
-  only its shape word, `clear` or `compact`, when that word is its whole
-  argument, and with no words otherwise. It still hands off, in the shape
-  it names, as before. The words after the shape no longer reach Claude
-  with the command, where Claude could take them as yours. Your own
-  `/handoff` passes on its words as you typed them. Under `claude -p`,
-  where the plugin stays out of the way, a `/handoff` keeps every word.
+  schedule, another session, a channel or a plugin) reaches Claude with only
+  its shape word, `clear` or `compact`, when that word is its whole
+  argument, and with no words otherwise, from the first moment of the
+  session on. It still hands off, in the shape it names, as before. The
+  words after the shape no longer reach Claude with the command, where
+  Claude could take them as yours. Your own `/handoff` passes on its words
+  as you typed them. Under `claude -p`, where the plugin stays out of the
+  way, a `/handoff` keeps every word.
+- A `/handoff` that another plugin sends while the session is still starting
+  now counts as asked for, as a later one does. Before, it was refused with
+  auto-handoff off, and with it on, Claude's shape could win over the one the
+  command named.
 - Where the plugin hands nothing off (`claude -p`), the handoff skill's printed
   prompts are safer to paste. The continuation prompt comes in one code
   block behind a lead line that calls it Claude's note, not your
@@ -229,6 +212,12 @@
   calibration, installs, and removes the link. Uninstall names both
   records files and the move's backup folders. CONTRIBUTING.md says how
   to try a change in a session of its own with `--plugin-dir`.
+- INSTALL.md installs for one project with `--scope local`, which records
+  the install in `.claude/settings.local.json`, your own file. It used
+  `--scope project` before, which writes the project's shared
+  `.claude/settings.json`, so a commit can carry the install to the
+  repository's collaborators. INSTALL.md now keeps that scope for when you
+  want this. An install made for one project before keeps its scope.
 - Debian 13 (arm64) is tested: README's Compatibility names Debian 13 (arm64) with
   Claude Code 2.1.322 beside macOS 27, and INSTALL.md's system check reads
   the system with `uname -sm`, then its version on macOS or on Linux, and
@@ -251,6 +240,15 @@
   none, so as a rule the figure comes out higher. `/auto-handoff metrics`
   says how many it left out. Records kept before this change count as whole,
   as they did.
+- Two sessions of one project at work at once no longer undo each other's
+  changes to its calibration. When both changed it within the same moment,
+  the later write could lose a handoff's record, or put a finished recovery
+  back to its first request. On a Claude Code whose plugin store has no
+  versions, the calibration is written as before.
+- A calibration that cannot be read for a moment is no longer written over.
+  The next change to it started from an empty one, so every record of the
+  project's handoffs was lost. Now that change is left out, and the
+  transcript says so, though not every time.
 - On an API key or a cloud provider, the calibration prices a cache write at
   the 5-minute rate, which Claude Code asks for there, not at the 1-hour
   rate, so the figure comes out somewhat lower. A subscription is priced as
