@@ -253,12 +253,22 @@ describe("the idle handoff on the mod's own timer", () => {
     expect(asks(seen)).toEqual([])
   })
 
+  // a five-minute cache can be kept warm, by a subagent say, for longer than
+  // the main loop must be still, so the stillness does not stop a request on it.
   test('a five-minute cache is not waited for', async ($, on) => {
     const seen = await session($, on)
     const turnId = await begin($, 'the work')
     afterRequest(seen)
-    seen.promptCache = { isWarm: true, ttl: '5m', expiresAt: seen.clock.now() + 5 * MINUTE }
+    const readNow = () => void (seen.promptCache = { isWarm: true, ttl: '5m', expiresAt: seen.clock.now() + 5 * MINUTE })
+    readNow()
     await end($, turnId)
+    // read twice a minute for half an hour, so that a timer on it, set for four
+    // minutes before its end, would find it read since each time, and wait
+    // again. then it is left to expire.
+    for (let halfMinutes = 0; halfMinutes < 60; halfMinutes++) {
+      await pass($, seen, MINUTE / 2)
+      readNow()
+    }
     await pass($, seen, HOUR)
     expect(seen.submits).toEqual([])
   })
