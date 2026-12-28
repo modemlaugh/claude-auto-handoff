@@ -61,7 +61,9 @@ When the main turn that armed the handoff ends normally, the handoff
   turn as this plugin's message. A closing tag inside the continuation's own
   text, in any letter case or spacing, with invisible characters, an
   attribute or fullwidth forms, is changed (`</continuation>` becomes
-  `<\/continuation>`), so it cannot end the block early. The header's words
+  `<\/continuation>`), so it does not end the block early. One with an
+  attribute that holds a `<` is left as it is, a known risk
+  (`docs/threat-model.md`, F-050). The header's words
   were measured live against the earlier header on the models the plugin
   targets, and measured again with the list of senders other than the
   operator in them; a change to them is measured again. When
@@ -1056,7 +1058,7 @@ that is not denied; the unit tests (`gauge-guidance.test.ts`) pin that choice.
 
 ## Checks
 
-`CLAUDE.md` lists each check and how to run it: the unit tests, the type
-check, plugin validation, the mutation gate, the shell suites, the tooling
-probe (which checks that those suites fail when the shell tooling breaks) and
-the canaries.
+`CLAUDE.md` lists each check and how to run it, among them the unit tests, the
+type check, plugin validation, the mutation gate, the shell suites, the
+tooling probe (which checks that those suites fail when the shell tooling
+breaks) and the canaries.

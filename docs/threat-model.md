@@ -119,7 +119,7 @@ imitations.
 | Event | What the plugin sees | What it can change |
 |---|---|---|
 | `session.start` | A session starting, or the module reloading in it. | Registers its tools and its command; writes the context reading's file; keeps five nonempty prompt copies, its own among them, and empties the rest; may start the fetch of model prices; sets the timer of the auto-compact window's check (see "What it writes, and where"), and after a reload the idle handoff's. |
-| `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript, but for one whose handoff still waits for its own `/clear` when the session ends another way: that one stays only in the safety copy (F-052). |
+| `session.end` | A session ending, a `/clear` included. | Stops its timers and drops its state for that session. A continuation that never reached Claude goes into the transcript, but for one whose handoff still waits for its own `/clear` when the session ends another way (F-052), and but for one that your own prompt had taken and was still on its way with: each stays only in the safety copy. |
 | `prompt.compose` | Each render of the system prompt. | Adds one line: whether auto-handoff is on (with it off, also whether a permission rule stops every handoff), the context figures Claude hands off around, and where a continuation comes from. |
 | `prompt.submit` | Each prompt entering the main conversation, with who sent it (the terminal, a remote control client, a peer session, a channel, a scheduled task, a plugin). | Adds a `[Context gauge]` line. Drops its own stale messages, but for those a timer sent, which skip this event. May carry a continuation beside a prompt, from any sender, as plugin context. Marks a waiting `/handoff` permission as its own prompt passes, and tells you when that prompt is dropped beneath the plugin. |
 | `turn.start` | Each turn starting. | Ties a `/handoff` from any origin to the turn its own prompt starts. A main turn that starts while a handoff's `/clear` waits makes that handoff compact instead. In the turn of its own idle request that comes after other input, refuses Claude's handoff. |
@@ -186,7 +186,8 @@ imitations.
   prompt in full; when a handoff cannot finish, both prompts and the full
   path of their copy in the plugin's folder; and whenever a continuation
   cannot reach Claude (its prompt dropped, a reload, a session that ends
-  first), that continuation and its copy's path.
+  first, but for the two cases in the `session.end` row above), that
+  continuation and its copy's path.
 
 ### The processes it runs
 
@@ -503,8 +504,8 @@ outside contributor's pull request starts only after the maintainer
 approves it. No workflow reads a secret or runs the canaries or the evals.
 `checks.yml` also runs the tooling probe, `bin/tooling-probe.sh`, in shards:
 it copies the published files of the pull request's tree into scratch
-folders, changes one line in each copy, and runs the tree's own shell suites
-there, as the other jobs run the tree's own suites.
+folders, makes one small change in each copy, and runs the tree's own shell
+suites there, as the other jobs run the tree's own suites.
 
 Outer trust zones: Candidate change, External content
 Inner trust zone: Check environment

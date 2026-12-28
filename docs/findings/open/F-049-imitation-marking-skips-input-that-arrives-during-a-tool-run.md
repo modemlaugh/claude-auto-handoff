@@ -108,9 +108,9 @@ phrases marked, so it can read to Claude as the plugin's own
 continuation, and Claude may take the sender's instructions for its own
 work plan. What stands against it then is the line in the system prompt
 that says a continuation reaches Claude only from the plugin; it holds
-only as far as the model follows it. The documents say that such copies
-are marked in every row from another sender, and on this path they are
-not. Whether Claude acts on such a row has not been measured.
+only as far as the model follows it. The plugin marks such copies
+in another sender's prompt, command and delivered message, but not on
+this path. Whether Claude acts on such a row has not been measured.
 
 ## Why it is not remediated
 

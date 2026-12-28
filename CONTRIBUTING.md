@@ -50,8 +50,8 @@ mutation gate, `bin/test-auto-handoff-mutations.sh`, plants each bug in
 test named for it to fail. It reads each line of the list as data, never as
 code, and refuses a line that is not a plain substitution. The tooling
 probe, `bin/tooling-probe.sh`, does the same for the shell tooling: each of
-its cases changes one line of one file in a copy of the published files and
-requires that file's suite to fail. CI runs it in shards: a pull request
+its cases makes one small change in one file, in a copy of the published
+files, and requires that file's suite to fail. CI runs it in shards: a pull request
 runs the cases whose file or suite it changes, and the `full-suite` label
 runs every case. `CLAUDE.md`
 lists every check and how to run it, in four groups: the checks to run on

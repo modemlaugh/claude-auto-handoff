@@ -220,11 +220,12 @@ each refresh with the prices last stored, still apply.
 A `/handoff` typed while Claude is working waits for that turn to end,
 then runs in a turn of its own; Claude Code's send-now key (ctrl+x ctrl+s)
 ends the running turn first, and a command running in the foreground goes
-on in the background. Your permission goes to the `/handoff`'s own turn
-alone. A turn that other input starts first, such as a background task's
-notice, another session's message, a schedule or another prompt, gets
-nothing, and your `/handoff` still gets its own turn after it, in the shape
-it names. A prompt that only quotes `/handoff` gets nothing either. When a
+on in the background. Your permission goes to the `/handoff`'s own turn,
+and, where that handoff fails or is held over, to the turn that tries it
+again or holds it. A turn that other input starts ahead of your
+`/handoff`'s, such as a background task's notice, another session's message,
+a schedule or another prompt, gets nothing, and your `/handoff` still gets
+its own turn after it, in the shape it names. A prompt that only quotes `/handoff` gets nothing either. When a
 hook beneath the plugin drops the command's own prompt (a settings hook's
 block, for example), the plugin tells you, with the line to type `/handoff`
 again. A drop the plugin cannot see, by a hook that runs before it or a
@@ -292,14 +293,14 @@ Claude starts none of the handoff steps for one, the notes at 65% and 70%
 and the context tool say so, and Claude tells you to type `/handoff`,
 which still works: in the turn of your `/handoff`, the notes and the
 context tool send Claude to hand off as usual. A deny rule stops Claude's
-handoffs and yours; while one is set, the notes and the context tool say
-so, with auto-handoff on or off (and, with it off, the system-prompt line,
-the message that Claude's handoff was cancelled, the answers of
-`/auto-handoff off` and `status`, the answers of `/auto-handoff default`,
-and the lines that tell you a dropped or failed `/handoff` did not go
-through, which then do not ask you to type it again), and Claude starts
-none of the handoff steps for one of its own. Your
-PreToolUse hooks are not asked about the plugin's tools.
+handoffs and yours, and Claude then starts none of the handoff steps for one
+of its own. While one is set, with auto-handoff on or off, the notes, the
+context tool and the answers of `/auto-handoff default` say so, and so do
+the lines that tell you a dropped or failed `/handoff` did not go through,
+which then do not ask you to type it again. With auto-handoff off, the
+system-prompt line, the message that Claude's handoff was cancelled and the
+answers of `/auto-handoff off` and `status` say so too. Your PreToolUse hooks
+are not asked about the plugin's tools.
 
 ### Claude Code's own compaction
 
@@ -790,7 +791,7 @@ marketplace install is also there, as `handoff@skills-dir`, not loaded).
   does not hand off, the next idle compaction runs as Claude Code's own. Input
   that starts a turn before Claude's does ends the idle stretch: the plugin's
   request is then out of date, and the next idle stretch gets a new one. A
-  request that still reaches Claude after that starts a short turn, and the
+  request that still reaches Claude after that starts a turn, and the
   plugin refuses the handoff in it. With `/auto-handoff idle off`, or with
   auto-handoff off, the idle compaction runs as Claude Code's own, with no
   retention hint. To keep the whole conversation instead, at the cost of that

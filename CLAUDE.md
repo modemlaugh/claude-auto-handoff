@@ -108,7 +108,7 @@ CI runs it in shards on every pull request; a change to `handoff/hooks/`,
 ### Run on every change to the shell tooling
 
 The tooling probe checks that a passing shell suite means something. Each of
-its cases changes one line of one file of the shell tooling (the mutation
+its cases makes one small change in one file of the shell tooling (the mutation
 gate and its helpers, the canaries and their checkers, the privacy gate, the
 type check, the docs check, the CI scripts, the example status line, the move
 script in `INSTALL.md`, the skill's wording) in a fresh copy of the published

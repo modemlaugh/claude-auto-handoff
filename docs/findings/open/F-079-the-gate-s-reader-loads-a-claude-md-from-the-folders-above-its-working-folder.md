@@ -102,8 +102,8 @@ keyword scan misses goes out. The attacker cannot choose or read what
 leaks. On macOS the default temporary folder is the account's own, which
 no other account can write, so the risk there needs a process that runs
 the push with `TMPDIR` unset, where macOS falls back to `/tmp` as well.
-The threat model's control "Gate reader framing" says that the reader
-loads no project's instructions; on this path it does.
+The threat model's control "Gate reader framing" names this path as its
+limit.
 
 The limit of the evidence: the pass made one live run of each prompt,
 with one model, and one wording of the planted text. They show that the
